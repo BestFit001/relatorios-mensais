@@ -345,9 +345,10 @@ export default function RelatorioLivesPage() {
     const dataPagamento = row.data;
     const dh = interpretarDataHora(row.dataHora || row.data, ordemData);
     const statusVenda = String(row.status || "").trim().toLowerCase();
-    // vendedor: o da planilha (coluna "quem gerou a venda"); se vier vazio, quem estava escalado no dia (aba Escala)
+    // vendedor = quem estava escalado no dia (aba Escala das lives). A coluna "vendedor" da planilha costuma ser só o usuário da conta
+    // (ex.: use.bestfit), não quem fez a live; por isso ela não vale. Dia sem ninguém escalado fica "(sem vendedor)".
     const diaEscala = vendedorDoDia(escala, dh ? dh.iso : "");
-    const vendedor = String(row.vendedor || "").trim() || diaEscala.nome;
+    const vendedor = diaEscala.nome;
 
     const custoObj = custosMap.get(skuNorm);
     const custoUnitario = custoObj ? parseNumeroBruto(custoObj.custo_unitario ?? custoObj.custo ?? 0) : 0;
@@ -777,7 +778,7 @@ export default function RelatorioLivesPage() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Coluna Vendedor — quem gerou a venda (Letra):</label>
+                <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Coluna Vendedor — só informativa; o vendedor das vendas vem da aba Escala das lives (Letra):</label>
                 <input
                   type="text"
                   value={colunaVendedor}
