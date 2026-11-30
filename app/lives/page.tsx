@@ -10,6 +10,8 @@ import { detectarOrdemData, interpretarDataHora, dataIsoParaBr, type ItemAnalise
 import AnaliseDesempenho from "./AnaliseDesempenho";
 import { resumirLives } from "@/lib/livesResumo";
 import CustoColaboradora from "./CustoColaboradora";
+import EscalaLivesAba from "./EscalaLives";
+import { ESCALA_VAZIA, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
 import { podeVerCustoColaboradora } from "@/lib/custoColaboradora";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
 
@@ -53,7 +55,8 @@ export default function RelatorioLivesPage() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [subAba, setSubAba] = useState<"dados" | "analise" | "config" | "colab">("dados");
+  const [subAba, setSubAba] = useState<"dados" | "analise" | "config" | "colab" | "escala">("dados");
+  const [escala, setEscala] = useState<EscalaLives>(ESCALA_VAZIA);   // quem faz a live: titular do mês + reservas por dia
   const [perfil, setPerfil] = useState("");
   const [modoPainel, setModoPainel] = useState<"detalhado" | "compacto">("detalhado");
 
@@ -183,6 +186,18 @@ export default function RelatorioLivesPage() {
           idPedido: v.id_pedido || "",
         })));
       }
+
+      // escala das lives (titular do mês + exceções por dia)
+      const [{ data: vend }, { data: tit }, { data: dias }] = await Promise.all([
+        supabase.from("lives_vendedores").select("nome").order("nome"),
+        supabase.from("lives_escala_titular").select("mes, vendedor"),
+        supabase.from("lives_escala_dias").select("data, vendedor"),
+      ]);
+      setEscala({
+        vendedores: (vend || []).map((r: any) => String(r.nome)).sort((a: string, b: string) => a.localeCompare(b, "pt-BR")),
+        titulares: Object.fromEntries((tit || []).map((r: any) => [String(r.mes), String(r.vendedor)])),
+        dias: Object.fromEntries((dias || []).map((r: any) => [String(r.data).slice(0, 10), String(r.vendedor)])),
+      });
 
       const { data: metricasData } = await supabase.from("metricas_lives").select("*");
       if (metricasData && metricasData.length > 0) {
@@ -329,7 +344,9 @@ export default function RelatorioLivesPage() {
     const dataPagamento = row.data;
     const dh = interpretarDataHora(row.dataHora || row.data, ordemData);
     const statusVenda = String(row.status || "").trim().toLowerCase();
-    const vendedor = String(row.vendedor || "").trim();
+    // vendedor: o da planilha (coluna "quem gerou a venda"); se vier vazio, quem estava escalado no dia (aba Escala)
+    const vendedorEscalado = vendedorDoDia(escala, dh ? dh.iso : "").nome;
+    const vendedor = String(row.vendedor || "").trim() || vendedorEscalado;
 
     const custoObj = custosMap.get(skuNorm);
     const custoUnitario = custoObj ? parseNumeroBruto(custoObj.custo_unitario ?? custoObj.custo ?? 0) : 0;
@@ -464,8 +481,8 @@ export default function RelatorioLivesPage() {
     );
   }
 
-  const vendedoresBase = Array.from(new Set(dadosBrutos.map((r) => String(r.vendedor || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const haSemVendedor = dadosBrutos.some((r) => !String(r.vendedor || "").trim());
+  const vendedoresBase = Array.from(new Set(dadosProcessadosTodos.map((r) => r.vendedor).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const haSemVendedor = dadosProcessadosTodos.some((r) => !r.vendedor);
 
   const barraFiltros = (
       <div className="bg-slate-900/90 p-5 rounded-2xl border border-slate-800/80 shadow-xl flex flex-wrap gap-4 items-end">
@@ -571,6 +588,15 @@ export default function RelatorioLivesPage() {
             >
               ⚙️ Configurações Live
             </button>
+            <button
+              data-subaba-escala
+              onClick={() => setSubAba("escala")}
+              className={`px-6 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider cursor-pointer transition-all shadow-md ${
+                subAba === "escala" ? "bg-emerald-600 text-white shadow-emerald-950/50" : "bg-slate-950 text-slate-400 border border-slate-800"
+              }`}
+            >
+              📅 Escala das lives
+            </button>
             {podeVerCustoColaboradora(perfil) && (
               <button
                 data-subaba-colab
@@ -613,6 +639,8 @@ export default function RelatorioLivesPage() {
           />
           </div>
         )}
+
+        {subAba === "escala" && <EscalaLivesAba escala={escala} setEscala={setEscala} />}
 
         {subAba === "colab" && podeVerCustoColaboradora(perfil) && (
           <CustoColaboradora
