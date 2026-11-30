@@ -11,7 +11,7 @@ import AnaliseDesempenho from "./AnaliseDesempenho";
 import { resumirLives } from "@/lib/livesResumo";
 import CustoColaboradora from "./CustoColaboradora";
 import EscalaLivesAba from "./EscalaLives";
-import { ESCALA_VAZIA, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
+import { ESCALA_VAZIA, ehFimDeSemana, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
 import { podeVerCustoColaboradora } from "@/lib/custoColaboradora";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
 
@@ -90,7 +90,8 @@ export default function RelatorioLivesPage() {
   // Filtros
   const [buscaSku, setBuscaSku] = useState("");
   const [filtroMes, setFiltroMes] = useState("");
-  const [filtroVendedor, setFiltroVendedor] = useState("");
+  // vendedores marcados no checklist; null = ainda não mexeu (começa só na Gabryelle); lista vazia = todos
+  const [vendedoresSel, setVendedoresSel] = useState<string[] | null>(null);
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
 
@@ -345,8 +346,8 @@ export default function RelatorioLivesPage() {
     const dh = interpretarDataHora(row.dataHora || row.data, ordemData);
     const statusVenda = String(row.status || "").trim().toLowerCase();
     // vendedor: o da planilha (coluna "quem gerou a venda"); se vier vazio, quem estava escalado no dia (aba Escala)
-    const vendedorEscalado = vendedorDoDia(escala, dh ? dh.iso : "").nome;
-    const vendedor = String(row.vendedor || "").trim() || vendedorEscalado;
+    const diaEscala = vendedorDoDia(escala, dh ? dh.iso : "");
+    const vendedor = String(row.vendedor || "").trim() || diaEscala.nome;
 
     const custoObj = custosMap.get(skuNorm);
     const custoUnitario = custoObj ? parseNumeroBruto(custoObj.custo_unitario ?? custoObj.custo ?? 0) : 0;
@@ -384,9 +385,20 @@ export default function RelatorioLivesPage() {
       timestamp,
       status: statusVenda,
       vendedor,
+      // dia de reserva (outra pessoa que não o titular): fora do Custo da colaboradora
+      diaReserva: diaEscala.reserva,
+      // sábado/domingo sem ninguém escalado: fora da Análise de Desempenho
+      fdsSemEscala: !!dh && ehFimDeSemana(dh.iso) && !diaEscala.nome,
       idPedido: String(row.idPedido || ""),
     };
   });
+
+  const vendedoresBase = Array.from(new Set(dadosProcessadosTodos.map((r) => r.vendedor).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const haSemVendedor = dadosProcessadosTodos.some((r) => !r.vendedor);
+  const ehGabryelle = (n: string) => /^gabr[iy]elle\b/.test(n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase());
+  // ordem do checklist: Gabryelle primeiro, os demais em ordem alfabética
+  const vendedoresOrdem = [...vendedoresBase.filter(ehGabryelle), ...vendedoresBase.filter((n) => !ehGabryelle(n))];
+  const vendedoresMarcados = vendedoresSel ?? vendedoresBase.filter(ehGabryelle);
 
   // vendas válidas (com SKU e status de venda), antes dos filtros da tela: a aba "Custo da colaboradora" parte daqui
   const dadosValidos = dadosProcessadosTodos.filter(item => {
@@ -396,7 +408,7 @@ export default function RelatorioLivesPage() {
   });
 
   const dadosProcessados = dadosValidos.filter(item => {
-    if (filtroVendedor === SEM_VENDEDOR ? item.vendedor !== "" : (filtroVendedor && item.vendedor !== filtroVendedor)) return false;
+    if (vendedoresMarcados.length > 0 && !(item.vendedor ? vendedoresMarcados.includes(item.vendedor) : vendedoresMarcados.includes(SEM_VENDEDOR))) return false;
 
     if (buscaSku && !item.skuNorm.includes(buscaSku.toLowerCase()) && !item.nomeProduto.toLowerCase().includes(buscaSku.toLowerCase())) {
       return false;
@@ -481,9 +493,6 @@ export default function RelatorioLivesPage() {
     );
   }
 
-  const vendedoresBase = Array.from(new Set(dadosProcessadosTodos.map((r) => r.vendedor).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const haSemVendedor = dadosProcessadosTodos.some((r) => !r.vendedor);
-
   const barraFiltros = (
       <div className="bg-slate-900/90 p-5 rounded-2xl border border-slate-800/80 shadow-xl flex flex-wrap gap-4 items-end">
         <div className="flex-1 min-w-[220px]">
@@ -497,17 +506,27 @@ export default function RelatorioLivesPage() {
           />
         </div>
 
-        <div>
-          <label className="block text-[10px] font-bold text-emerald-400 uppercase mb-1">Vendedor:</label>
-          <select
-            value={filtroVendedor}
-            onChange={(e) => { setFiltroVendedor(e.target.value); setPaginaAtual(1); }}
-            className="bg-slate-950 border border-emerald-900/60 rounded-xl p-2.5 text-xs text-emerald-300 outline-none font-mono min-w-[150px]"
-          >
-            <option value="">Todos</option>
-            {vendedoresBase.map((v) => <option key={v} value={v}>{v}</option>)}
-            {haSemVendedor && <option value={SEM_VENDEDOR}>(sem vendedor)</option>}
-          </select>
+        <div data-filtro-vendedores>
+          <label className="block text-[10px] font-bold text-emerald-400 uppercase mb-1">
+            Vendedor: <span className="text-slate-500 normal-case font-normal">(nenhum marcado = todos)</span>
+          </label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[...vendedoresOrdem, ...(haSemVendedor ? [SEM_VENDEDOR] : [])].map((v) => {
+              const marcado = vendedoresMarcados.includes(v);
+              return (
+                <label key={v} data-filtro-vendedor={v}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold cursor-pointer select-none ${marcado ? "bg-emerald-900/50 border-emerald-600 text-emerald-200" : "bg-slate-950 border-slate-800 text-slate-400"}`}>
+                  <input type="checkbox" className="accent-emerald-500" checked={marcado}
+                    onChange={() => { setVendedoresSel(marcado ? vendedoresMarcados.filter((x) => x !== v) : [...vendedoresMarcados, v]); setPaginaAtual(1); }} />
+                  {v === SEM_VENDEDOR ? "(sem vendedor)" : v}
+                </label>
+              );
+            })}
+            {vendedoresOrdem.length > 1 && (
+              <button type="button" data-filtro-vendedor-todos onClick={() => { setVendedoresSel([]); setPaginaAtual(1); }}
+                className="text-[11px] font-bold text-slate-400 hover:text-white underline cursor-pointer px-1">Todos</button>
+            )}
+          </div>
         </div>
 
         <div>
@@ -542,7 +561,7 @@ export default function RelatorioLivesPage() {
 
         <button
           type="button"
-          onClick={() => { setBuscaSku(""); setFiltroMes(""); setFiltroVendedor(""); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
+          onClick={() => { setBuscaSku(""); setFiltroMes(""); setVendedoresSel(null); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
           className="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer"
         >
           Limpar Filtros
@@ -629,9 +648,14 @@ export default function RelatorioLivesPage() {
         {subAba === "analise" && (
           <div className="space-y-6">
           {barraFiltros}
+          {dadosProcessados.some((d) => d.fdsSemEscala) && (
+            <div data-aviso-fds className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-2.5">
+              Sábados e domingos só entram na análise quando alguém está escalado (aba Escala das lives): {dadosProcessados.filter((d) => d.fdsSemEscala).length} venda(s) de fim de semana sem escalação ficaram de fora.
+            </div>
+          )}
           <AnaliseDesempenho
             custoLives={custoTotalLivesImportado}
-            itens={dadosProcessados.map((d): ItemAnalise => ({
+            itens={dadosProcessados.filter((d) => !d.fdsSemEscala).map((d): ItemAnalise => ({
               sku: d.sku, nome: d.nomeProduto, valorPago: d.valorPago, tarifas: d.tarifas, rebate: d.rebate, repasse: d.repasse,
               custo: d.custo, imposto: d.imposto, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez,
               dataIso: d.dataIso, hora: d.hora, minuto: d.minuto,
@@ -643,14 +667,21 @@ export default function RelatorioLivesPage() {
         {subAba === "escala" && <EscalaLivesAba escala={escala} setEscala={setEscala} />}
 
         {subAba === "colab" && podeVerCustoColaboradora(perfil) && (
+          <>
+          {dadosValidos.some((d) => d.diaReserva) && (
+            <div data-aviso-reserva className="mb-4 text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-900/60 rounded-xl px-4 py-2.5">
+              {dadosValidos.filter((d) => d.diaReserva).length} venda(s) de dias de reserva (outra pessoa que não o titular) ficaram fora deste cálculo. Veja a aba Escala das lives.
+            </div>
+          )}
           <CustoColaboradora
-            itens={dadosValidos.map((d) => ({ valorPago: d.valorPago, tarifas: d.tarifas, rebate: d.rebate, repasse: d.repasse, custo: d.custo, imposto: d.imposto, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez, pdv: d.pdv, vendedor: d.vendedor, dataIso: d.dataIso, timestamp: d.timestamp }))}
+            itens={dadosValidos.filter((d) => !d.diaReserva).map((d) => ({ valorPago: d.valorPago, tarifas: d.tarifas, rebate: d.rebate, repasse: d.repasse, custo: d.custo, imposto: d.imposto, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez, pdv: d.pdv, vendedor: d.vendedor, dataIso: d.dataIso, timestamp: d.timestamp }))}
             custoLives={custoTotalLivesImportado}
             roiMedio={roiMedioImportado}
             percentualImposto={percentualImposto}
             percentualComissao={percentualComissao}
             canalRegras={canalRegras}
           />
+          </>
         )}
 
         {subAba === "config" && (

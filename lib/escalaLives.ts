@@ -24,12 +24,39 @@ export function titularDoMes(titulares: Record<string, string>, mes: string): { 
   return m ? { nome: titulares[m], deMes: m } : null;
 }
 
-/** Quem faz a live do dia: a exceção do dia, senão o titular do mês, senão vazio. */
-export function vendedorDoDia(escala: EscalaLives, dataIso: string): { nome: string; excecao: boolean } {
+/** Marca gravada em lives_escala_dias para "não tem live neste dia". */
+export const SEM_LIVE = "__sem_live__";
+
+export interface DiaEscala {
+  /** quem faz a live ("" quando não há live ou nada foi definido) */
+  nome: string;
+  /** dia sem live (marcado, ou sábado/domingo sem ninguém escalado) */
+  semLive: boolean;
+  /** outra pessoa que não o titular assumiu o dia */
+  reserva: boolean;
+  /** há um registro específico para o dia (em vez do padrão) */
+  marcado: boolean;
+}
+
+/** Sábado ou domingo? */
+export const ehFimDeSemana = (iso: string) => /^\d{4}-\d{2}-\d{2}/.test(iso) && [0, 6].includes(diaDaSemana(iso.slice(0, 10)));
+
+/**
+ * Quem faz a live do dia.
+ *   • Dia com registro: "sem live" ou a pessoa escolhida (reserva se não for o titular do mês).
+ *   • Dia útil sem registro: o titular do mês.
+ *   • Sábado/domingo sem registro: sem live (lives de fim de semana são atípicas; só valem as marcadas).
+ */
+export function vendedorDoDia(escala: EscalaLives, dataIso: string): DiaEscala {
   const dia = String(dataIso || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return { nome: "", excecao: false };
-  if (escala.dias[dia]) return { nome: escala.dias[dia], excecao: true };
-  return { nome: titularDoMes(escala.titulares, mesDaData(dia))?.nome || "", excecao: false };
+  const vazio: DiaEscala = { nome: "", semLive: false, reserva: false, marcado: false };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return vazio;
+  const titular = titularDoMes(escala.titulares, mesDaData(dia))?.nome || "";
+  const registro = escala.dias[dia];
+  if (registro === SEM_LIVE) return { nome: "", semLive: true, reserva: false, marcado: true };
+  if (registro) return { nome: registro, semLive: false, reserva: registro !== titular, marcado: true };
+  if (ehFimDeSemana(dia)) return { nome: "", semLive: true, reserva: false, marcado: false };
+  return { ...vazio, nome: titular };
 }
 
 /** Dias do mês (AAAA-MM-DD), em ordem. */

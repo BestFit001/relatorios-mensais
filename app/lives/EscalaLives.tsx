@@ -2,7 +2,7 @@
 // Aba "Escala das lives": lista de vendedores (adicionar/remover), titular de cada mês e exceções por dia.
 import React, { useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { diaDaSemana, diasDoMes, nomeJaExiste, titularDoMes, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
+import { SEM_LIVE, diaDaSemana, diasDoMes, ehFimDeSemana, nomeJaExiste, titularDoMes, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
 
 const SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const mesBR = (m: string) => (m ? `${m.slice(5, 7)}/${m.slice(0, 4)}` : "—");
@@ -22,15 +22,16 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
   const opcoes = (atual: string) => (atual && !nomeJaExiste(escala.vendedores, atual) ? [...escala.vendedores, atual] : escala.vendedores);
 
   const resumo = useMemo(() => {
-    const m = new Map<string, { dias: number; excecoes: number }>();
+    const m = new Map<string, { dias: number; reservas: number }>();
+    let semLive = 0;
     dias.forEach((d) => {
       const v = vendedorDoDia(escala, d);
-      if (!v.nome) return;
-      const c = m.get(v.nome) || { dias: 0, excecoes: 0 };
-      c.dias += 1; if (v.excecao) c.excecoes += 1;
+      if (!v.nome) { if (!ehFimDeSemana(d)) semLive += v.semLive ? 1 : 0; return; }
+      const c = m.get(v.nome) || { dias: 0, reservas: 0 };
+      c.dias += 1; if (v.reserva) c.reservas += 1;
       m.set(v.nome, c);
     });
-    return Array.from(m.entries());
+    return { porPessoa: Array.from(m.entries()), semLive };
   }, [dias, escala]);
 
   async function executar(acao: () => PromiseLike<{ error: { message: string } | null }>, aplicar: () => void, ok?: string) {
@@ -79,10 +80,11 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
     );
   }
 
-  async function definirDia(dia: string, nome: string) {
-    // "" ou o próprio titular = sem exceção
-    const volta = !nome || nome === titular?.nome;
-    if (volta) {
+  async function definirDia(dia: string, valor: string) {
+    // valor: "" = padrão do dia (titular nos dias úteis; sem live no fim de semana) | SEM_LIVE | nome
+    const fds = ehFimDeSemana(dia);
+    const padrao = !valor || (!fds && valor === titular?.nome);
+    if (padrao) {
       if (!escala.dias[dia]) return;
       await executar(
         () => supabase.from("lives_escala_dias").delete().eq("data", dia),
@@ -91,12 +93,11 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
       return;
     }
     await executar(
-      () => supabase.from("lives_escala_dias").upsert({ data: dia, vendedor: nome, atualizado_em: new Date().toISOString() }, { onConflict: "data" }),
-      () => setEscala((e) => ({ ...e, dias: { ...e.dias, [dia]: nome } })),
+      () => supabase.from("lives_escala_dias").upsert({ data: dia, vendedor: valor, atualizado_em: new Date().toISOString() }, { onConflict: "data" }),
+      () => setEscala((e) => ({ ...e, dias: { ...e.dias, [dia]: valor } })),
     );
   }
 
-  const excecoesDoMes = dias.filter((d) => escala.dias[d]).length;
 
   return (
     <div data-escala className="space-y-6 max-w-5xl mx-auto">
@@ -143,7 +144,7 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
             {!titular
               ? "Sem titular definido: escolha quem faz a live por padrão neste mês."
               : titular.deMes === mes
-                ? "Vale para todos os dias do mês, exceto os marcados como reserva abaixo."
+                ? "Vale para todos os dias úteis do mês, exceto os marcados como reserva ou sem live abaixo."
                 : `Herdado de ${mesBR(titular.deMes)}. Troque aqui para mudar o titular a partir de ${mesBR(mes)}; os meses anteriores não mudam.`}
           </p>
         </div>
@@ -151,31 +152,43 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
         {titular && (
           <>
             <div className="flex flex-wrap items-center gap-2 text-[11px]" data-escala-resumo>
-              {resumo.map(([nome, c]) => (
+              {resumo.porPessoa.map(([nome, c]) => (
                 <span key={nome} className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-300">
-                  <b className="text-white">{nome}</b>: {c.dias} dia(s){c.excecoes > 0 && <span className="text-amber-300"> ({c.excecoes} como reserva)</span>}
+                  <b className="text-white">{nome}</b>: {c.dias} dia(s){c.reservas > 0 && <span className="text-amber-300"> ({c.reservas} como reserva)</span>}
                 </span>
               ))}
-              <span className="text-slate-500">Para trocar o dia, escolha outra pessoa no dia desejado.{excecoesDoMes > 0 && " Para voltar ao titular, escolha o titular de novo."}</span>
+              {resumo.semLive > 0 && <span className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-400">{resumo.semLive} dia(s) útil(eis) sem live</span>}
             </div>
+            <p className="text-[11px] text-slate-500">
+              Dias úteis: vale o titular; escolha outra pessoa para marcar a <b className="text-amber-300">reserva</b> ou &quot;Sem live&quot; quando não houver. Sábados e domingos começam sem live: escolha quem faz só nos que tiverem live.
+              As vendas de dias de reserva ficam fora do cálculo do Custo da colaboradora; sábados e domingos sem ninguém escalado ficam fora da Análise de Desempenho.
+            </p>
 
             <div className="grid grid-cols-7 gap-1.5" data-escala-calendario>
               {SEMANA.map((s) => <div key={s} className="text-[10px] font-bold text-slate-500 uppercase text-center">{s}</div>)}
               {Array.from({ length: vazios }).map((_, i) => <div key={"v" + i} />)}
               {dias.map((d) => {
                 const v = vendedorDoDia(escala, d);
+                const fds = ehFimDeSemana(d);
                 const ehHoje = d === hoje;
+                const estado = v.reserva ? "reserva" : v.semLive ? "sem-live" : fds ? "fim-de-semana" : "padrao";
+                const valor = !v.marcado ? "" : v.semLive ? SEM_LIVE : (!fds && v.nome === titular.nome ? "" : v.nome);
+                const caixa = estado === "reserva" ? "bg-amber-950/40 border-amber-700/70" : estado === "fim-de-semana" ? "bg-emerald-950/30 border-emerald-800/70" : estado === "sem-live" ? "bg-slate-950/40 border-slate-800/60 opacity-70" : "bg-slate-950 border-slate-800";
+                const sel = estado === "reserva" ? "border-amber-700/70 text-amber-200" : estado === "fim-de-semana" ? "border-emerald-700/70 text-emerald-200" : "border-slate-700 text-slate-300";
+                const outros = opcoes(v.nome).filter((o) => fds || o !== titular.nome);
                 return (
-                  <div key={d} data-escala-dia={d} data-escala-excecao={v.excecao ? "1" : "0"}
-                    className={`rounded-xl border p-1.5 ${v.excecao ? "bg-amber-950/40 border-amber-700/70" : "bg-slate-950 border-slate-800"} ${ehHoje ? "ring-1 ring-indigo-400" : ""}`}>
+                  <div key={d} data-escala-dia={d} data-escala-estado={estado}
+                    className={`rounded-xl border p-1.5 ${caixa} ${ehHoje ? "ring-1 ring-indigo-400" : ""}`}>
                     <div className="flex items-center justify-between mb-1">
                       <span className={`text-[11px] font-black font-mono ${ehHoje ? "text-indigo-300" : "text-slate-300"}`}>{d.slice(8)}</span>
-                      {v.excecao && <span className="text-[9px] font-bold text-amber-300 uppercase">reserva</span>}
+                      {estado === "reserva" && <span className="text-[9px] font-bold text-amber-300 uppercase">reserva</span>}
+                      {estado === "sem-live" && v.marcado && <span className="text-[9px] font-bold text-slate-400 uppercase">sem live</span>}
                     </div>
-                    <select data-escala-dia-select={d} value={v.excecao ? v.nome : ""} disabled={ocupado} onChange={(e) => definirDia(d, e.target.value)}
-                      className={`w-full rounded-lg p-1 text-[11px] font-bold outline-none cursor-pointer bg-slate-900 border ${v.excecao ? "border-amber-700/70 text-amber-200" : "border-slate-700 text-slate-300"}`}>
-                      <option value="">{titular.nome}</option>
-                      {opcoes(v.excecao ? v.nome : "").filter((o) => o !== titular.nome).map((o) => <option key={o} value={o}>{o}</option>)}
+                    <select data-escala-dia-select={d} value={valor} disabled={ocupado} onChange={(e) => definirDia(d, e.target.value)}
+                      className={`w-full rounded-lg p-1 text-[11px] font-bold outline-none cursor-pointer bg-slate-900 border ${sel}`}>
+                      <option value="">{fds ? "Sem live" : titular.nome}</option>
+                      {!fds && <option value={SEM_LIVE}>Sem live</option>}
+                      {outros.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </div>
                 );
