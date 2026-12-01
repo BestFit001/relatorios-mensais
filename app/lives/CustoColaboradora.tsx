@@ -1,6 +1,7 @@
 "use client";
 // Aba oculta do Relatório de Lives (só Admin Geral): mesmo cálculo do "Relatório & Vendas", mês a mês, descontando o custo da colaboradora
 // (salário, 13º, férias, 1/3 de férias, encargos, vale-transporte e outros custos digitados à mão).
+import { metricaDoMes, type MetricaLive } from "@/lib/custosLives";
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { resumirLives, type ItemResumoLive } from "@/lib/livesResumo";
@@ -61,8 +62,8 @@ function Cartao({ titulo, valor, cor = "text-white", detalhe, destaque = false }
   );
 }
 
-export default function CustoColaboradora({ itens, custoLives, roiMedio, percentualImposto, percentualComissao, canalRegras }: {
-  itens: ItemLiveColab[]; custoLives: number; roiMedio: number; percentualImposto: string; percentualComissao: string; canalRegras: string;
+export default function CustoColaboradora({ itens, metricasLives, percentualImposto, percentualComissao, canalRegras }: {
+  itens: ItemLiveColab[]; metricasLives: MetricaLive[]; percentualImposto: string; percentualComissao: string; canalRegras: string;
 }) {
   const meses = useMemo(() => Array.from(new Set(itens.map(mesDoItem).filter(Boolean))).sort().reverse(), [itens]);
   const [mes, setMes] = useState("");
@@ -111,6 +112,10 @@ export default function CustoColaboradora({ itens, custoLives, roiMedio, percent
   const doMes = useMemo(() => itens.filter((i) => mesDoItem(i) === mes && (!vendedor || i.vendedor === vendedor)), [itens, mes, vendedor]);
   const semData = useMemo(() => itens.filter((i) => !mesDoItem(i)).length, [itens]);
 
+  // custo e ROI de ads do mês escolhido aqui (registrados por mês na aba Relatório & Vendas)
+  const lvMes = useMemo(() => metricaDoMes(metricasLives, mes), [metricasLives, mes]);
+  const custoLives = lvMes.tem ? lvMes.custo : 0;
+  const roiMedio = lvMes.tem ? lvMes.roi : 0;
   const resumo = useMemo(() => resumirLives(doMes, custoLives), [doMes, custoLives]);
   // quanto do mês ela esteve registrada (calendário do mês): salário, 13º, férias e encargos são proporcionais
   const vinc = useMemo(() => vinculoNoMes(mes, admissao), [mes, admissao]);
@@ -220,8 +225,8 @@ export default function CustoColaboradora({ itens, custoLives, roiMedio, percent
         <Cartao titulo="Custo Total (CMV)" valor={`- ${moeda(resumo.totalCusto)}`} cor="text-rose-400" />
         <Cartao titulo={`Impostos (${percentualImposto}%)`} valor={`- ${moeda(resumo.totalImposto)}`} cor="text-amber-400" />
         <Cartao titulo={`Comissão Vend. (${percentualComissao}%)`} valor={`- ${moeda(resumo.totalComissaoVendedora)}`} cor="text-indigo-400" />
-        <Cartao titulo="Custo de Lives" valor={`- ${moeda(custoLives)}`} cor="text-cyan-400" />
-        <Cartao titulo="ROI Médio" valor={`${roiMedio.toFixed(2)}x`} cor="text-indigo-300" />
+        <Cartao titulo="Custo de Lives" valor={lvMes.tem ? `- ${moeda(custoLives)}` : "— (sem planilha de Ads neste mês)"} cor="text-cyan-400" />
+        <Cartao titulo="ROI Médio" valor={lvMes.tem ? `${roiMedio.toFixed(2)}x` : "—"} cor="text-indigo-300" />
         <div data-colab-liquidez-relatorio><Cartao titulo="Liquidez do relatório" valor={moeda(final.liquidezRelatorio)} cor="text-emerald-400" detalhe="após custo das lives, antes da colaboradora" destaque /></div>
       </div>
 

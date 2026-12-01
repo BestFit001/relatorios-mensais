@@ -14,6 +14,7 @@ import EscalaLivesAba from "./EscalaLives";
 import { ESCALA_VAZIA, ehFimDeSemana, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
 import { podeVerCustoColaboradora } from "@/lib/custoColaboradora";
 import ComparativoVendedores from "./ComparativoVendedores";
+import { metricaDoMes, metricasDoBanco, type MetricaLive } from "@/lib/custosLives";
 import { acessoTotal } from "@/lib/perfis";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
 
@@ -86,7 +87,7 @@ export default function RelatorioLivesPage() {
 
   // Dados
   const [dadosBrutos, setDadosBrutos] = useState<any[]>([]);
-  const [custosLiveBrutos, setCustosLiveBrutos] = useState<any[]>([]);
+  const [custosLiveBrutos, setCustosLiveBrutos] = useState<MetricaLive[]>([]);   // custo/ROI de ads, um por mês
   const [custosMap, setCustosMap] = useState<Map<string, any>>(new Map());
   const [paginaAtual, setPaginaAtual] = useState(1);
   const itensPorPagina = 10;
@@ -208,12 +209,7 @@ export default function RelatorioLivesPage() {
       });
 
       const { data: metricasData } = await supabase.from("metricas_lives").select("*");
-      if (metricasData && metricasData.length > 0) {
-        setCustosLiveBrutos(metricasData.map(m => ({
-          custoTotal: Number(m.custo_total) || 0,
-          roiMedio: Number(m.roi_medio) || 0
-        })));
-      }
+      if (metricasData && metricasData.length > 0) setCustosLiveBrutos(metricasDoBanco(metricasData));
     } catch (e) {
       console.error("Erro ao carregar do Supabase:", e);
     }
@@ -287,8 +283,22 @@ export default function RelatorioLivesPage() {
   };
 
   const handleFileUploadCustosRoi = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
+
+    // a planilha de Ads fica registrada só no mês escolhido no filtro
+    const mesDestino = filtroMes;
+    if (!mesDestino) {
+      alert("Escolha primeiro o mês em \"Filtrar por Mês\": a planilha de Ads fica registrada só nesse mês.");
+      input.value = "";
+      return;
+    }
+    const rotuloMes = `${mesDestino.slice(5, 7)}/${mesDestino.slice(0, 4)}`;
+    if (!window.confirm(`Registrar esta planilha de Ads em ${rotuloMes}?\n\nEla vale só para esse mês e substitui o custo/ROI que já estiver registrado nele.`)) {
+      input.value = "";
+      return;
+    }
 
     setLoading(true);
     const reader = new FileReader();
@@ -320,18 +330,22 @@ export default function RelatorioLivesPage() {
 
         const roiMedioCalc = countLives > 0 ? roiSoma / countLives : 0;
 
-        await supabase.from("metricas_lives").delete().neq("id", 0);
-        await supabase.from("metricas_lives").insert({
+        const del = await supabase.from("metricas_lives").delete().eq("mes", mesDestino);
+        if (del.error) throw new Error(del.error.message);
+        const ins = await supabase.from("metricas_lives").insert({
+          mes: mesDestino,
           custo_total: custoTotalLives,
           roi_medio: roiMedioCalc
         });
+        if (ins.error) throw new Error(ins.error.message);
 
-        setCustosLiveBrutos([{ custoTotal: custoTotalLives, roiMedio: roiMedioCalc }]);
-        alert(`✅ Métricas carregadas! Custo Total: R$ ${custoTotalLives.toFixed(2)} | ROI Médio: ${roiMedioCalc.toFixed(2)}x`);
+        setCustosLiveBrutos((ant) => [...ant.filter((m) => m.mes !== mesDestino), { mes: mesDestino, custoTotal: custoTotalLives, roiMedio: roiMedioCalc }]);
+        alert(`✅ Métricas de ${rotuloMes} carregadas! Custo Total: R$ ${custoTotalLives.toFixed(2)} | ROI Médio: ${roiMedioCalc.toFixed(2)}x`);
       } catch (err: any) {
         alert("Erro ao ler/salvar planilha de métricas: " + err.message);
       }
       setLoading(false);
+      input.value = "";
     };
     reader.readAsArrayBuffer(file);
   };
@@ -439,12 +453,16 @@ export default function RelatorioLivesPage() {
   // a primeira aba mostra tudo junto, sem separar por vendedor (a separação fica no Comparativo de vendedores)
   const dadosProcessados = dadosPeriodo;
 
-  const custoTotalLivesImportado = custosLiveBrutos.reduce((acc, cur) => acc + (cur.custoTotal || 0), 0);
-  const roiMedioImportado = custosLiveBrutos.length > 0 ? custosLiveBrutos[0].roiMedio || 0 : 0;
-  // A planilha de Ads não tem data: o custo e o ROI valem para a base inteira. Com mês ou datas filtrados eles não se aplicam
-  // (senão apareceria custo de lives sem vendas, ou o custo do período todo contra as vendas de um mês só).
-  const periodoFiltrado = !!(filtroMes || dataInicio || dataFim);
-  const custoLivesAtivo = periodoFiltrado ? 0 : custoTotalLivesImportado;
+  // Custo e ROI de ads são registrados por mês. Com um mês filtrado vale o dele; sem mês, a soma dos meses registrados.
+  // Com datas livres (início/fim) não dá para separar o custo: não se aplica.
+  const datasFiltradas = !!(dataInicio || dataFim);
+  const custoLivesMes = datasFiltradas ? null : metricaDoMes(custosLiveBrutos, filtroMes);
+  const custoAplicavel = !!custoLivesMes?.tem;
+  const custoLivesAtivo = custoAplicavel ? custoLivesMes!.custo : 0;
+  const roiLivesAtivo = custoAplicavel ? custoLivesMes!.roi : 0;
+  const notaSemCusto = datasFiltradas ? "com datas livres o custo não se aplica: filtre por mês"
+    : filtroMes ? (custoLivesMes?.soSemMes ? "planilha de Ads antiga, sem mês: suba de novo neste mês" : "sem planilha de Ads neste mês: suba a planilha aqui")
+    : "suba a planilha de Ads para registrar o custo";
   const semFormula = !formulaDoCanal();
   // última venda registrada (para orientar quando o período filtrado está vazio)
   const ultimaVendaIso = dadosValidos.reduce((m, d) => (d.dataIso && d.dataIso > m ? d.dataIso : m), "");
@@ -640,8 +658,14 @@ export default function RelatorioLivesPage() {
                 type="file"
                 accept=".xlsx, .xls, .csv"
                 onChange={handleFileUploadCustosRoi}
+                data-upload-ads
                 className="bg-slate-950 border border-slate-800 rounded-xl p-2 text-xs text-slate-300 outline-none file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-cyan-600 file:text-white cursor-pointer"
               />
+            </div>
+            <div data-upload-ads-destino className={`text-[11px] font-bold max-w-[280px] ${filtroMes ? "text-slate-400" : "text-amber-300"}`}>
+              {filtroMes
+                ? <>Será registrada só em <b className="text-white">{filtroMes.slice(5, 7)}/{filtroMes.slice(0, 4)}</b> (o mês do filtro).</>
+                : "Escolha o mês em “Filtrar por Mês” antes de subir: a planilha fica registrada só nesse mês."}
             </div>
           </div>
         </div>
@@ -705,8 +729,7 @@ export default function RelatorioLivesPage() {
           )}
           <CustoColaboradora
             itens={dadosValidos.filter((d) => !d.diaReserva).map((d) => ({ valorPago: d.valorPago, tarifas: d.tarifas, rebate: d.rebate, repasse: d.repasse, custo: d.custo, imposto: d.imposto, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez, pdv: d.pdv, vendedor: d.vendedor, dataIso: d.dataIso, timestamp: d.timestamp }))}
-            custoLives={custoTotalLivesImportado}
-            roiMedio={roiMedioImportado}
+            metricasLives={custosLiveBrutos}
             percentualImposto={percentualImposto}
             percentualComissao={percentualComissao}
             canalRegras={canalRegras}
@@ -960,23 +983,23 @@ export default function RelatorioLivesPage() {
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">Custo de Lives</span>
-                {periodoFiltrado ? (
+                {custoAplicavel ? (
+                  <span data-custo-lives className="text-sm font-black font-mono text-cyan-400 mt-1 block">- {formatarMoeda(custoLivesAtivo)}</span>
+                ) : (
                   <>
                     <span className="text-sm font-black font-mono text-slate-500 mt-1 block">—</span>
-                    <span className="block text-[9px] text-slate-500 mt-0.5">planilha de Ads sem data: veja em Todos os meses</span>
+                    <span data-custo-lives-nota className="block text-[9px] text-slate-500 mt-0.5">{notaSemCusto}</span>
                   </>
-                ) : (
-                  <span className="text-sm font-black font-mono text-cyan-400 mt-1 block">- {formatarMoeda(custoTotalLivesImportado)}</span>
                 )}
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">ROI Médio</span>
-                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{periodoFiltrado ? "—" : `${roiMedioImportado.toFixed(2)}x`}</span>
+                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{custoAplicavel ? `${roiLivesAtivo.toFixed(2)}x` : "—"}</span>
               </div>
               <div className="bg-emerald-950/40 border-emerald-800/60 p-3.5 rounded-2xl border shadow-xl" title="Repasse - CMV - Impostos - Comissão - Custo de lives">
                 <span className="block text-[10px] font-bold text-emerald-300 uppercase">Liquidez</span>
                 <span className="text-sm font-black font-mono text-emerald-400 mt-1 block">{formatarMoeda(totalLiquidez)}</span>
-                <span className="block text-[9px] text-slate-500 mt-0.5">{periodoFiltrado ? "antes do custo das lives" : "após custo das lives"}</span>
+                <span className="block text-[9px] text-slate-500 mt-0.5">{custoAplicavel ? "após custo das lives" : "antes do custo das lives"}</span>
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">% Lucro sobre PDV</span>

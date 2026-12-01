@@ -1,4 +1,5 @@
 "use client";
+import { metricaDoMes, metricasDoBanco } from "@/lib/custosLives";
 import React, { useState, useEffect } from "react";
 import ProjecaoAds, { type LivesProjecao } from "./ProjecaoAds";
 import Link from "next/link";
@@ -319,7 +320,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
         const livesMesAtual = livesAtualRaw.filter(l => verificarDataNoPeriodo(l.data_venda, mesSelecionado));
         const repasseLivesAtual = livesMesAtual.reduce((sum, l) => sum + Number(l.repasse || 0), 0);
         const liquidezLivesAtual = livesMesAtual.reduce((sum, l) => sum + Number(l.liquidez || 0), 0);
-        const custoLivesTotal = (metricasLivesRaw || []).reduce((sum, m) => sum + Number(m.custo_total || 0), 0);
+        const custoLivesTotal = metricaDoMes(metricasDoBanco(metricasLivesRaw), mesIso(mesSelecionado), true).custo;
 
         fatAdsAtual += repasseLivesAtual;
         margemRsAtual += (liquidezLivesAtual - custoLivesTotal);
@@ -377,7 +378,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
     setDadosComparativo(consolidado);
     // Lives: só entram na projeção se já houver vendas de lives no mês ou custo de Adsense de lives enviado
     const livesMes = (livesAtualRaw || []).filter((l: any) => verificarDataNoPeriodo(l.data_venda, mesSelecionado));
-    const custoLives = (metricasLivesRaw || []).reduce((t: number, m: any) => t + Number(m.custo_total || 0), 0);
+    const custoLives = metricaDoMes(metricasDoBanco(metricasLivesRaw), mesIso(mesSelecionado), true).custo;
     const fatLives = livesMes.reduce((t: number, l: any) => t + (l.valor_pago !== null && l.valor_pago !== undefined ? Number(l.valor_pago) : Number(l.repasse)) || 0, 0);
     const liquidezLives = livesMes.reduce((t: number, l: any) => t + Number(l.liquidez || 0), 0);
     setLivesProj(livesMes.length > 0 || custoLives > 0 ? { gasto: custoLives, faturamento: fatLives, margem: liquidezLives - custoLives } : null);
