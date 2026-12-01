@@ -1,6 +1,6 @@
 "use client";
 // Aba oculta (só admins): comparativo de performance entre os vendedores das lives, no período filtrado.
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { compararVendedores, SEM_VENDEDOR_CMP, type DesempenhoVendedor, type ItemComparativo } from "@/lib/comparativoVendedores";
 import type { EscalaLives } from "@/lib/escalaLives";
 
@@ -24,10 +24,20 @@ const METRICAS: Metrica[] = [
 // "quem faz mais" só faz sentido como destaque nas métricas de resultado
 const COM_DESTAQUE = new Set(["valor", "vendas", "ticket", "liquidez", "margem", "valorPorDia", "vendasPorDia"]);
 
-export default function ComparativoVendedores({ itens, escala, mes, hoje, periodo, controles }: {
-  itens: ItemComparativo[]; escala: EscalaLives; mes: string; hoje: string; periodo: string; controles: React.ReactNode;
+const ehGabryelle = (n: string) => /^gabr[iy]elle\b/.test(n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase());
+
+export default function ComparativoVendedores({ itens, escala, mes, hoje, periodo, controles, percentualComissao }: {
+  itens: ItemComparativo[]; escala: EscalaLives; mes: string; hoje: string; periodo: string; controles: React.ReactNode; percentualComissao: string;
 }) {
-  const dados = useMemo(() => compararVendedores(itens, escala, mes, hoje), [itens, escala, mes, hoje]);
+  const todos = useMemo(() => compararVendedores(itens, escala, mes, hoje), [itens, escala, mes, hoje]);
+  // checklist de vendedores: começa com todos marcados (é um comparativo); a Gabryelle aparece primeiro
+  const [sel, setSel] = useState<string[] | null>(null);
+  const nomes = useMemo(() => {
+    const n = todos.map((d) => d.vendedor);
+    return [...n.filter((x) => x !== SEM_VENDEDOR_CMP && ehGabryelle(x)), ...n.filter((x) => x !== SEM_VENDEDOR_CMP && !ehGabryelle(x)), ...n.filter((x) => x === SEM_VENDEDOR_CMP)];
+  }, [todos]);
+  const marcados = sel ?? nomes;
+  const dados = useMemo(() => nomes.filter((n) => marcados.includes(n)).map((n) => todos.find((d) => d.vendedor === n)!), [nomes, marcados, todos]);
   const pessoas = dados.filter((d) => d.vendedor !== SEM_VENDEDOR_CMP);
   const metricasVisiveis = METRICAS.filter((m) => dados.some((d) => m.valor(d) !== null));
 
@@ -39,10 +49,29 @@ export default function ComparativoVendedores({ itens, escala, mes, hoje, period
           <p className="text-xs text-slate-400 mt-1">Período: <b className="text-slate-200">{periodo}</b>. Cada venda é de quem estava escalado no dia e no horário dela (aba Escala das lives).</p>
         </div>
         <div className="flex flex-wrap gap-4 items-end">{controles}</div>
+        {nomes.length > 0 && (
+          <div data-filtro-vendedores>
+            <label className="block text-[10px] font-bold text-emerald-400 uppercase mb-1">Vendedores:</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nomes.map((v) => {
+                const marcado = marcados.includes(v);
+                return (
+                  <label key={v} data-filtro-vendedor={v}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold cursor-pointer select-none ${marcado ? "bg-emerald-900/50 border-emerald-600 text-emerald-200" : "bg-slate-950 border-slate-800 text-slate-400"}`}>
+                    <input type="checkbox" className="accent-emerald-500" checked={marcado}
+                      onChange={() => setSel(marcado ? marcados.filter((x) => x !== v) : [...marcados, v])} />
+                    {v === SEM_VENDEDOR_CMP ? "(sem vendedor)" : v}
+                  </label>
+                );
+              })}
+              {nomes.length > 1 && <button type="button" data-filtro-vendedor-todos onClick={() => setSel(null)} className="text-[11px] font-bold text-slate-400 hover:text-white underline cursor-pointer px-1">Todos</button>}
+            </div>
+          </div>
+        )}
       </div>
 
       {dados.length === 0 ? (
-        <div className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800/80 text-center text-sm text-slate-500">Sem vendas no período.</div>
+        <div className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800/80 text-center text-sm text-slate-500">{nomes.length === 0 ? "Sem vendas no período." : "Marque ao menos um vendedor."}</div>
       ) : (
         <div className="bg-slate-900/90 rounded-2xl border border-slate-800/80 shadow-xl overflow-x-auto">
           <table className="w-full text-xs">
@@ -92,6 +121,36 @@ export default function ComparativoVendedores({ itens, escala, mes, hoje, period
             </tbody>
           </table>
           {mes === "" && <p className="p-3 text-[10px] text-slate-500 border-t border-slate-800">Escolha um mês para ver também os dias escalados e o rendimento por dia escalado.</p>}
+        </div>
+      )}
+
+      {dados.length > 0 && (
+        <div data-comissao-vendedores className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800/80 shadow-xl">
+          <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-1">💰 Comissão por vendedor</h3>
+          <p className="text-[10px] text-slate-500 mb-3">Cada venda vai para quem estava escalado no dia e no horário dela (aba Escala das lives), no período e nos vendedores marcados acima.</p>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-[10px] uppercase text-slate-400 text-left">
+                <th className="py-1.5 pr-3">Vendedor</th><th className="py-1.5 px-3 text-right">Vendas</th><th className="py-1.5 px-3 text-right">Valor vendido</th><th className="py-1.5 pl-3 text-right">Comissão ({percentualComissao}%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dados.map((c) => (
+                <tr key={c.vendedor} data-comissao-linha={c.vendedor} className="border-t border-slate-800/70">
+                  <td className="py-1.5 pr-3 font-bold text-emerald-300">{c.vendedor === SEM_VENDEDOR_CMP ? "(sem vendedor)" : c.vendedor}</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-slate-300">{c.vendas}</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-slate-300">{moeda(c.valor)}</td>
+                  <td data-comissao-valor className="py-1.5 pl-3 text-right font-mono font-bold text-indigo-300">{moeda(c.comissao)}</td>
+                </tr>
+              ))}
+              <tr className="border-t border-slate-700">
+                <td className="py-1.5 pr-3 font-bold text-white">Total</td>
+                <td className="py-1.5 px-3 text-right font-mono text-white">{dados.reduce((a, c) => a + c.vendas, 0)}</td>
+                <td className="py-1.5 px-3 text-right font-mono text-white">{moeda(dados.reduce((a, c) => a + c.valor, 0))}</td>
+                <td className="py-1.5 pl-3 text-right font-mono font-bold text-white">{moeda(dados.reduce((a, c) => a + c.comissao, 0))}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       )}
     </div>

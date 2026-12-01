@@ -48,8 +48,6 @@ function parseDataParaTimestamp(dataStr: any): number | null {
   return isNaN(d.getTime()) ? null : d.setHours(0, 0, 0, 0);
 }
 
-const SEM_VENDEDOR = "__sem_vendedor__";
-
 /** Mês de hoje (AAAA-MM) no horário de Brasília. */
 const hojeIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 const mesAtual = () => hojeIso().slice(0, 7);
@@ -96,8 +94,6 @@ export default function RelatorioLivesPage() {
   // Filtros
   const [buscaSku, setBuscaSku] = useState("");
   const [filtroMes, setFiltroMes] = useState("");
-  // vendedores marcados no checklist; null = ainda não mexeu (começa só na Gabryelle); lista vazia = todos
-  const [vendedoresSel, setVendedoresSel] = useState<string[] | null>(null);
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
 
@@ -405,12 +401,6 @@ export default function RelatorioLivesPage() {
     };
   });
 
-  const vendedoresBase = Array.from(new Set(dadosProcessadosTodos.map((r) => r.vendedor).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const haSemVendedor = dadosProcessadosTodos.some((r) => !r.vendedor);
-  const ehGabryelle = (n: string) => /^gabr[iy]elle\b/.test(n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase());
-  // ordem do checklist: Gabryelle primeiro, os demais em ordem alfabética
-  const vendedoresOrdem = [...vendedoresBase.filter(ehGabryelle), ...vendedoresBase.filter((n) => !ehGabryelle(n))];
-  const vendedoresMarcados = vendedoresSel ?? vendedoresBase.filter(ehGabryelle);
 
   // vendas válidas (com SKU e status de venda), antes dos filtros da tela: a aba "Custo da colaboradora" parte daqui
   const dadosValidos = dadosProcessadosTodos.filter(item => {
@@ -419,7 +409,7 @@ export default function RelatorioLivesPage() {
     return statusPermitidos.some(st => statusLimpo.includes(st.toLowerCase()));
   });
 
-  // filtros da tela, menos o de vendedor (o painel de comissão por vendedor parte daqui)
+  // vendas válidas depois dos filtros da tela (busca, mês e datas)
   const dadosPeriodo = dadosValidos.filter(item => {
     if (buscaSku && !item.skuNorm.includes(buscaSku.toLowerCase()) && !item.nomeProduto.toLowerCase().includes(buscaSku.toLowerCase())) {
       return false;
@@ -446,20 +436,8 @@ export default function RelatorioLivesPage() {
     return true;
   });
 
-  const dadosProcessados = dadosPeriodo.filter((item) =>
-    vendedoresMarcados.length === 0 || (item.vendedor ? vendedoresMarcados.includes(item.vendedor) : vendedoresMarcados.includes(SEM_VENDEDOR)));
-
-  // comissão exata de cada vendedor no período filtrado (cada venda vai para quem estava escalado naquele dia e horário)
-  const comissaoPorVendedor = (() => {
-    const m = new Map<string, { vendedor: string; vendas: number; valor: number; comissao: number }>();
-    dadosPeriodo.forEach((i) => {
-      const k = i.vendedor || SEM_VENDEDOR;
-      const c = m.get(k) || { vendedor: k, vendas: 0, valor: 0, comissao: 0 };
-      c.vendas += 1; c.valor += i.valorPago; c.comissao += i.comissaoVendedora;
-      m.set(k, c);
-    });
-    return Array.from(m.values()).sort((a, b) => (a.vendedor === SEM_VENDEDOR ? 1 : b.vendedor === SEM_VENDEDOR ? -1 : (ehGabryelle(b.vendedor) ? 1 : 0) - (ehGabryelle(a.vendedor) ? 1 : 0) || a.vendedor.localeCompare(b.vendedor, "pt-BR")));
-  })();
+  // a primeira aba mostra tudo junto, sem separar por vendedor (a separação fica no Comparativo de vendedores)
+  const dadosProcessados = dadosPeriodo;
 
   const custoTotalLivesImportado = custosLiveBrutos.reduce((acc, cur) => acc + (cur.custoTotal || 0), 0);
   const roiMedioImportado = custosLiveBrutos.length > 0 ? custosLiveBrutos[0].roiMedio || 0 : 0;
@@ -532,28 +510,6 @@ export default function RelatorioLivesPage() {
           />
         </div>
 
-        <div data-filtro-vendedores>
-          <label className="block text-[10px] font-bold text-emerald-400 uppercase mb-1">
-            Vendedor: <span className="text-slate-500 normal-case font-normal">(nenhum marcado = todos)</span>
-          </label>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[...vendedoresOrdem, ...(haSemVendedor ? [SEM_VENDEDOR] : [])].map((v) => {
-              const marcado = vendedoresMarcados.includes(v);
-              return (
-                <label key={v} data-filtro-vendedor={v}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold cursor-pointer select-none ${marcado ? "bg-emerald-900/50 border-emerald-600 text-emerald-200" : "bg-slate-950 border-slate-800 text-slate-400"}`}>
-                  <input type="checkbox" className="accent-emerald-500" checked={marcado}
-                    onChange={() => { setVendedoresSel(marcado ? vendedoresMarcados.filter((x) => x !== v) : [...vendedoresMarcados, v]); setPaginaAtual(1); }} />
-                  {v === SEM_VENDEDOR ? "(sem vendedor)" : v}
-                </label>
-              );
-            })}
-            {vendedoresOrdem.length > 1 && (
-              <button type="button" data-filtro-vendedor-todos onClick={() => { setVendedoresSel([]); setPaginaAtual(1); }}
-                className="text-[11px] font-bold text-slate-400 hover:text-white underline cursor-pointer px-1">Todos</button>
-            )}
-          </div>
-        </div>
 
         <div>
           <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Filtrar por Mês:
@@ -589,7 +545,7 @@ export default function RelatorioLivesPage() {
 
         <button
           type="button"
-          onClick={() => { setBuscaSku(""); setFiltroMes(mesAtual()); setVendedoresSel(null); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
+          onClick={() => { setBuscaSku(""); setFiltroMes(mesAtual()); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
           className="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer"
         >
           Limpar Filtros
@@ -709,6 +665,7 @@ export default function RelatorioLivesPage() {
             escala={escala}
             mes={filtroMes}
             hoje={hojeIso()}
+            percentualComissao={percentualComissao}
             periodo={filtroMes ? `${filtroMes.slice(5, 7)}/${filtroMes.slice(0, 4)}` : "todos os meses"}
             controles={(
               <>
@@ -1016,37 +973,6 @@ export default function RelatorioLivesPage() {
 
             {barraFiltros}
 
-            <div data-comissao-vendedores className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800/80 shadow-xl">
-              <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-1">💰 Comissão por vendedor</h3>
-              <p className="text-[10px] text-slate-500 mb-3">Cada venda vai para quem estava escalado no dia e no horário dela (aba Escala das lives). Considera os filtros de busca, mês e datas; o filtro de vendedor não altera esta tabela.</p>
-              {comissaoPorVendedor.length === 0 ? (
-                <p className="text-xs text-slate-500">Sem vendas no período.</p>
-              ) : (
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-[10px] uppercase text-slate-400 text-left">
-                      <th className="py-1.5 pr-3">Vendedor</th><th className="py-1.5 px-3 text-right">Vendas</th><th className="py-1.5 px-3 text-right">Valor vendido</th><th className="py-1.5 pl-3 text-right">Comissão ({percentualComissao}%)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {comissaoPorVendedor.map((c) => (
-                      <tr key={c.vendedor} data-comissao-linha={c.vendedor} className="border-t border-slate-800/70">
-                        <td className="py-1.5 pr-3 font-bold text-emerald-300">{c.vendedor === SEM_VENDEDOR ? "(sem vendedor)" : c.vendedor}</td>
-                        <td className="py-1.5 px-3 text-right font-mono text-slate-300">{c.vendas}</td>
-                        <td className="py-1.5 px-3 text-right font-mono text-slate-300">{formatarMoeda(c.valor)}</td>
-                        <td data-comissao-valor className="py-1.5 pl-3 text-right font-mono font-bold text-indigo-300">{formatarMoeda(c.comissao)}</td>
-                      </tr>
-                    ))}
-                    <tr className="border-t border-slate-700">
-                      <td className="py-1.5 pr-3 font-bold text-white">Total</td>
-                      <td className="py-1.5 px-3 text-right font-mono text-white">{comissaoPorVendedor.reduce((a, c) => a + c.vendas, 0)}</td>
-                      <td className="py-1.5 px-3 text-right font-mono text-white">{formatarMoeda(comissaoPorVendedor.reduce((a, c) => a + c.valor, 0))}</td>
-                      <td className="py-1.5 pl-3 text-right font-mono font-bold text-white">{formatarMoeda(comissaoPorVendedor.reduce((a, c) => a + c.comissao, 0))}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              )}
-            </div>
 
             <div className="bg-slate-900/90 rounded-2xl border border-slate-800/80 shadow-xl overflow-hidden flex flex-col justify-between">
               <div>
