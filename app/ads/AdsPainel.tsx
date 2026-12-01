@@ -1292,7 +1292,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
             <div className="flex flex-wrap items-center justify-between gap-4 mb-8 pb-6 border-b border-slate-800">
               <div>
                 <h2 className="text-xl font-bold text-white">Disponibilizado x Usado</h2>
-                <p className="text-xs text-slate-400 mt-1">Comparativo entre o Budget Sugerido do Mês Anterior e o que já foi usado em Ads no mês (soma dos lançamentos do Adsense, em tempo real). Use o ✏️ para ajustar à mão: vale só nesta aba.</p>
+                <p className="text-xs text-slate-400 mt-1">Comparativo entre o Budget Sugerido do Mês Anterior e o que já foi usado em Ads no mês (soma dos lançamentos do Adsense, em tempo real; no TikTok soma também o Ads das lives). Use o ✏️ para ajustar à mão: vale só nesta aba.</p>
                 <p className="text-[10px] text-emerald-400 mt-1" data-tempo-real-budget>● Tempo real{atualizadoEm ? ` · atualizado às ${atualizadoEm.toLocaleTimeString("pt-BR")}` : ""}</p>
               </div>
 
@@ -1329,7 +1329,10 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                   <tbody className="divide-y divide-slate-800/60 bg-slate-950/40">
                     {dadosComparativo.map((d, idx) => {
                       const budgetDisponivel = (d.totFatAnt * metaTacosGlobal) / 100;
-                      const valorGastoReal = Number(d.gastoEfetivo || 0);
+                      // No TikTok o saldo de Ads é um só: o que as Lives gastaram (aba Lives, Custo de Lives do mês) soma com o Ads da loja
+                      const ehTikTokLinha = String(d.canal || "").toLowerCase().includes("tiktok");
+                      const gastoLivesLinha = ehTikTokLinha ? Number(livesProj?.gasto || 0) : 0;
+                      const valorGastoReal = d.gastoManual !== null && d.gastoManual !== undefined ? Number(d.gastoManual) : Number(d.gastoAuto || 0) + gastoLivesLinha;
                       const saldo = budgetDisponivel - valorGastoReal;
                       const status = saldo >= 0 ? "Dentro do Budget" : "Estourou Budget";
 
@@ -1338,7 +1341,10 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                           <td className="p-4 font-bold text-white">{d.canal}</td>
                           <td className="p-4 text-right font-mono font-bold text-emerald-400">{formatarMoeda(budgetDisponivel)}</td>
                           <td className="p-4 text-right">
-                            <CampoAutoManual id={`gasto-${d.canal}`} alinhar="right" cor="text-white" auto={d.gastoAuto || 0} manual={d.gastoManual} carregando={false} onSalvar={(v) => salvarAjusteManual(d.canal, "gasto", v)} tituloAuto="Automático: investimento lançado no Adsense neste mês" />
+                            <CampoAutoManual id={`gasto-${d.canal}`} alinhar="right" cor="text-white" auto={(d.gastoAuto || 0) + gastoLivesLinha} manual={d.gastoManual} carregando={false} onSalvar={(v) => salvarAjusteManual(d.canal, "gasto", v)} tituloAuto={ehTikTokLinha ? "Automático: investimento lançado no Adsense do TikTok + Ads das lives neste mês" : "Automático: investimento lançado no Adsense neste mês"} />
+                            {ehTikTokLinha && gastoLivesLinha > 0 && d.gastoManual === null && (
+                              <div data-gasto-lives className="text-[10px] text-slate-500 mt-0.5">{formatarMoeda(Number(d.gastoAuto || 0))} da loja + {formatarMoeda(gastoLivesLinha)} das lives</div>
+                            )}
                           </td>
                           <td className={`p-4 text-right font-mono font-black ${saldo >= 0 ? 'text-emerald-400' : 'text-rose-500'}`}>
                             {saldo >= 0 ? '+' : ''}{formatarMoeda(saldo)}
