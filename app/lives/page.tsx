@@ -441,11 +441,17 @@ export default function RelatorioLivesPage() {
 
   const custoTotalLivesImportado = custosLiveBrutos.reduce((acc, cur) => acc + (cur.custoTotal || 0), 0);
   const roiMedioImportado = custosLiveBrutos.length > 0 ? custosLiveBrutos[0].roiMedio || 0 : 0;
+  // A planilha de Ads não tem data: o custo e o ROI valem para a base inteira. Com mês ou datas filtrados eles não se aplicam
+  // (senão apareceria custo de lives sem vendas, ou o custo do período todo contra as vendas de um mês só).
+  const periodoFiltrado = !!(filtroMes || dataInicio || dataFim);
+  const custoLivesAtivo = periodoFiltrado ? 0 : custoTotalLivesImportado;
   const semFormula = !formulaDoCanal();
+  // última venda registrada (para orientar quando o período filtrado está vazio)
+  const ultimaVendaIso = dadosValidos.reduce((m, d) => (d.dataIso && d.dataIso > m ? d.dataIso : m), "");
 
   // mesma conta da aba "Custo da colaboradora" (lib/livesResumo)
   const { totalVenda, totalTarifas, totalRebate, totalRepasse, totalCusto, totalImposto, totalComissaoVendedora, totalLiquidez, mediaLucroPdvGeral } =
-    resumirLives(dadosProcessados, custoTotalLivesImportado);
+    resumirLives(dadosProcessados, custoLivesAtivo);
 
   const compactoMap = new Map<string, { sku: string; nome: string; qtd: number; venda: number; tarifas: number; rebate: number; pdv: number; repasse: number; custo: number; comissaoVendedora: number; liquidez: number; percentualLucroPdv: number }>();
   dadosProcessados.forEach(item => {
@@ -649,7 +655,7 @@ export default function RelatorioLivesPage() {
             </div>
           )}
           <AnaliseDesempenho
-            custoLives={custoTotalLivesImportado}
+            custoLives={custoLivesAtivo}
             itens={dadosProcessados.filter((d) => !d.fdsSemEscala).map((d): ItemAnalise => ({
               sku: d.sku, nome: d.nomeProduto, valorPago: d.valorPago, tarifas: d.tarifas, rebate: d.rebate, repasse: d.repasse,
               custo: d.custo, imposto: d.imposto, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez,
@@ -954,16 +960,23 @@ export default function RelatorioLivesPage() {
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">Custo de Lives</span>
-                <span className="text-sm font-black font-mono text-cyan-400 mt-1 block">- {formatarMoeda(custoTotalLivesImportado)}</span>
+                {periodoFiltrado ? (
+                  <>
+                    <span className="text-sm font-black font-mono text-slate-500 mt-1 block">—</span>
+                    <span className="block text-[9px] text-slate-500 mt-0.5">planilha de Ads sem data: veja em Todos os meses</span>
+                  </>
+                ) : (
+                  <span className="text-sm font-black font-mono text-cyan-400 mt-1 block">- {formatarMoeda(custoTotalLivesImportado)}</span>
+                )}
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">ROI Médio</span>
-                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{roiMedioImportado.toFixed(2)}x</span>
+                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{periodoFiltrado ? "—" : `${roiMedioImportado.toFixed(2)}x`}</span>
               </div>
               <div className="bg-emerald-950/40 border-emerald-800/60 p-3.5 rounded-2xl border shadow-xl" title="Repasse - CMV - Impostos - Comissão - Custo de lives">
                 <span className="block text-[10px] font-bold text-emerald-300 uppercase">Liquidez</span>
                 <span className="text-sm font-black font-mono text-emerald-400 mt-1 block">{formatarMoeda(totalLiquidez)}</span>
-                <span className="block text-[9px] text-slate-500 mt-0.5">após custo das lives</span>
+                <span className="block text-[9px] text-slate-500 mt-0.5">{periodoFiltrado ? "antes do custo das lives" : "após custo das lives"}</span>
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
                 <span className="block text-[10px] font-bold text-slate-400 uppercase">% Lucro sobre PDV</span>
@@ -1062,7 +1075,16 @@ export default function RelatorioLivesPage() {
 
                       {itensPaginados.length === 0 && (
                         <tr>
-                          <td colSpan={9} className="p-8 text-center text-slate-500">Nenhum registo encontrado com os filtros atuais.</td>
+                          <td colSpan={9} className="p-8 text-center text-slate-500">
+                            Nenhum registo encontrado com os filtros atuais.
+                            {ultimaVendaIso && (
+                              <span data-ultima-venda className="block mt-2 text-xs">
+                                Última venda registrada: {ultimaVendaIso.slice(8, 10)}/{ultimaVendaIso.slice(5, 7)}/{ultimaVendaIso.slice(0, 4)}.{" "}
+                                <button type="button" onClick={() => { setDataInicio(""); setDataFim(""); setBuscaSku(""); setFiltroMes(ultimaVendaIso.slice(0, 7)); setPaginaAtual(1); }}
+                                  className="font-bold text-indigo-300 hover:text-white underline cursor-pointer">Ver {ultimaVendaIso.slice(5, 7)}/{ultimaVendaIso.slice(0, 4)}</button>
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       )}
                     </tbody>
