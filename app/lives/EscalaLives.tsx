@@ -2,7 +2,7 @@
 // Aba "Escala das lives": lista de vendedores (adicionar/remover), titular de cada mês e exceções por dia.
 import React, { useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { SEM_LIVE, diaDaSemana, diasDoMes, ehFimDeSemana, nomeJaExiste, titularDoMes, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
+import { SEM_LIVE, diaDaSemana, diasDoMes, ehFimDeSemana, horaParaMin, minParaHora, nomeJaExiste, pessoasDoDia, titularDoMes, validarTurnos, vendedorDoDia, type EscalaLives, type Turno } from "@/lib/escalaLives";
 
 const SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const mesBR = (m: string) => (m ? `${m.slice(5, 7)}/${m.slice(0, 4)}` : "—");
@@ -13,6 +13,10 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
   const [novo, setNovo] = useState("");
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // editor de horários de um dia (dia dividido entre vendedores)
+  const [editando, setEditando] = useState<string | null>(null);
+  const [linhas, setLinhas] = useState<{ vendedor: string; inicio: string; fim: string }[]>([]);
+  const [erroTurnos, setErroTurnos] = useState("");
 
   const titular = titularDoMes(escala.titulares, mes);
   const dias = useMemo(() => diasDoMes(mes), [mes]);
@@ -22,14 +26,16 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
   const opcoes = (atual: string) => (atual && !nomeJaExiste(escala.vendedores, atual) ? [...escala.vendedores, atual] : escala.vendedores);
 
   const resumo = useMemo(() => {
-    const m = new Map<string, { dias: number; reservas: number }>();
+    const m = new Map<string, { dias: number; reservas: number; parciais: number }>();
     let semLive = 0;
     dias.forEach((d) => {
-      const v = vendedorDoDia(escala, d);
-      if (!v.nome) { if (!ehFimDeSemana(d)) semLive += v.semLive ? 1 : 0; return; }
-      const c = m.get(v.nome) || { dias: 0, reservas: 0 };
-      c.dias += 1; if (v.reserva) c.reservas += 1;
-      m.set(v.nome, c);
+      const pessoas = pessoasDoDia(escala, d);
+      if (pessoas.length === 0 && !ehFimDeSemana(d) && vendedorDoDia(escala, d).semLive) semLive += 1;
+      pessoas.forEach((p) => {
+        const c = m.get(p.nome) || { dias: 0, reservas: 0, parciais: 0 };
+        c.dias += 1; if (p.reserva) c.reservas += 1; if (p.parcial) c.parciais += 1;
+        m.set(p.nome, c);
+      });
     });
     return { porPessoa: Array.from(m.entries()), semLive };
   }, [dias, escala]);
@@ -58,7 +64,7 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
 
   async function remover(nome: string) {
     const emTitular = Object.entries(escala.titulares).filter(([, v]) => v === nome).map(([m]) => mesBR(m));
-    const emDias = Object.values(escala.dias).filter((v) => v === nome).length;
+    const emDias = Object.values(escala.dias).filter((v) => v === nome).length + Object.values(escala.turnos).filter((ts) => ts.some((t) => t.vendedor === nome)).length;
     let aviso = `Remover ${nome} da lista de vendedores?`;
     if (emTitular.length || emDias) {
       aviso += `\n\n${nome} aparece como titular em ${emTitular.length ? emTitular.join(", ") : "nenhum mês"} e como reserva em ${emDias} dia(s). Esses registros continuam no histórico, mas ${nome} deixa de aparecer para novas escolhas.`;
@@ -98,6 +104,48 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
     );
   }
 
+
+  function abrirEditor(dia: string) {
+    const existentes = escala.turnos[dia];
+    let ini: { vendedor: string; inicio: string; fim: string }[];
+    if (existentes?.length) ini = existentes.map((t) => ({ vendedor: t.vendedor, inicio: minParaHora(t.inicio), fim: minParaHora(t.fim) }));
+    else {
+      const atual = vendedorDoDia(escala, dia).nome || titular?.nome || escala.vendedores[0] || "";
+      const outro = escala.vendedores.find((v) => v !== atual) || "";
+      ini = [{ vendedor: atual, inicio: "00:00", fim: "12:00" }, { vendedor: outro, inicio: "12:00", fim: "00:00" }];
+    }
+    setLinhas(ini); setErroTurnos(""); setEditando(dia);
+  }
+
+  async function salvarTurnos() {
+    if (!editando) return;
+    const turnos: Turno[] = linhas.map((l) => ({ vendedor: l.vendedor, inicio: horaParaMin(l.inicio), fim: horaParaMin(l.fim, true) }));
+    const erro = validarTurnos(turnos);
+    if (erro) { setErroTurnos(erro); return; }
+    const dia = editando;
+    const ordenados = [...turnos].sort((a, b) => a.inicio - b.inicio);
+    const ok = await executar(
+      async () => {
+        const del = await supabase.from("lives_escala_turnos").delete().eq("data", dia);
+        if (del.error) return del;
+        return supabase.from("lives_escala_turnos").insert(ordenados.map((t) => ({ data: dia, vendedor: t.vendedor, inicio_min: t.inicio, fim_min: t.fim })));
+      },
+      () => setEscala((e) => ({ ...e, turnos: { ...e.turnos, [dia]: ordenados } })),
+      `Horários de ${dia.slice(8)}/${dia.slice(5, 7)} salvos.`,
+    );
+    if (ok) setEditando(null);
+  }
+
+  async function removerTurnos() {
+    if (!editando) return;
+    const dia = editando;
+    const ok = await executar(
+      () => supabase.from("lives_escala_turnos").delete().eq("data", dia),
+      () => setEscala((e) => { const t = { ...e.turnos }; delete t[dia]; return { ...e, turnos: t }; }),
+      `Dia ${dia.slice(8)}/${dia.slice(5, 7)} voltou a ter uma pessoa só.`,
+    );
+    if (ok) setEditando(null);
+  }
 
   return (
     <div data-escala className="space-y-6 max-w-5xl mx-auto">
@@ -154,14 +202,14 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
             <div className="flex flex-wrap items-center gap-2 text-[11px]" data-escala-resumo>
               {resumo.porPessoa.map(([nome, c]) => (
                 <span key={nome} className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-300">
-                  <b className="text-white">{nome}</b>: {c.dias} dia(s){c.reservas > 0 && <span className="text-amber-300"> ({c.reservas} como reserva)</span>}
+                  <b className="text-white">{nome}</b>: {c.dias} dia(s){c.parciais > 0 && <span className="text-indigo-300"> ({c.parciais} por horário)</span>}{c.reservas > 0 && <span className="text-amber-300"> ({c.reservas} como reserva)</span>}
                 </span>
               ))}
               {resumo.semLive > 0 && <span className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-400">{resumo.semLive} dia(s) útil(eis) sem live</span>}
             </div>
             <p className="text-[11px] text-slate-500">
-              Dias úteis: vale o titular; escolha outra pessoa para marcar a <b className="text-amber-300">reserva</b> ou &quot;Sem live&quot; quando não houver. Sábados e domingos começam sem live: escolha quem faz só nos que tiverem live.
-              As vendas de dias de reserva ficam fora do cálculo do Custo da colaboradora; sábados e domingos sem ninguém escalado ficam fora da Análise de Desempenho.
+              Dias úteis: vale o titular; escolha outra pessoa para marcar a <b className="text-amber-300">reserva</b> ou &quot;Sem live&quot; quando não houver. Sábados e domingos começam sem live: escolha quem faz só nos que tiverem live. Se os dois fizerem live no mesmo dia, use "Dividir por horário": a comissão de cada venda vai para quem estava no horário.
+              As vendas de dias ou horários de reserva ficam fora do cálculo do Custo da colaboradora; sábados e domingos sem ninguém escalado ficam fora da Análise de Desempenho.
             </p>
 
             <div className="grid grid-cols-7 gap-1.5" data-escala-calendario>
@@ -171,9 +219,10 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
                 const v = vendedorDoDia(escala, d);
                 const fds = ehFimDeSemana(d);
                 const ehHoje = d === hoje;
-                const estado = v.reserva ? "reserva" : v.semLive ? "sem-live" : fds ? "fim-de-semana" : "padrao";
+                const estado = v.dividido ? "dividido" : v.reserva ? "reserva" : v.semLive ? "sem-live" : fds ? "fim-de-semana" : "padrao";
+                const turnosDia = escala.turnos[d] || [];
                 const valor = !v.marcado ? "" : v.semLive ? SEM_LIVE : (!fds && v.nome === titular.nome ? "" : v.nome);
-                const caixa = estado === "reserva" ? "bg-amber-950/40 border-amber-700/70" : estado === "fim-de-semana" ? "bg-emerald-950/30 border-emerald-800/70" : estado === "sem-live" ? "bg-slate-950/40 border-slate-800/60 opacity-70" : "bg-slate-950 border-slate-800";
+                const caixa = estado === "dividido" ? "bg-indigo-950/40 border-indigo-700/70" : estado === "reserva" ? "bg-amber-950/40 border-amber-700/70" : estado === "fim-de-semana" ? "bg-emerald-950/30 border-emerald-800/70" : estado === "sem-live" ? "bg-slate-950/40 border-slate-800/60 opacity-70" : "bg-slate-950 border-slate-800";
                 const sel = estado === "reserva" ? "border-amber-700/70 text-amber-200" : estado === "fim-de-semana" ? "border-emerald-700/70 text-emerald-200" : "border-slate-700 text-slate-300";
                 const outros = opcoes(v.nome).filter((o) => fds || o !== titular.nome);
                 return (
@@ -184,16 +233,73 @@ export default function EscalaLivesAba({ escala, setEscala }: { escala: EscalaLi
                       {estado === "reserva" && <span className="text-[9px] font-bold text-amber-300 uppercase">reserva</span>}
                       {estado === "sem-live" && v.marcado && <span className="text-[9px] font-bold text-slate-400 uppercase">sem live</span>}
                     </div>
+                    {estado === "dividido" ? (
+                      <div className="space-y-0.5" data-escala-turnos={d}>
+                        {turnosDia.map((t, i) => (
+                          <div key={i} className="text-[10px] leading-tight text-indigo-200"><b>{t.vendedor}</b> <span className="font-mono text-slate-400">{minParaHora(t.inicio)}–{minParaHora(t.fim)}</span></div>
+                        ))}
+                        <button type="button" data-escala-editar-horarios={d} disabled={ocupado} onClick={() => abrirEditor(d)} className="text-[10px] font-bold text-indigo-300 hover:text-white underline cursor-pointer">Editar horários</button>
+                      </div>
+                    ) : (
+                      <>
                     <select data-escala-dia-select={d} value={valor} disabled={ocupado} onChange={(e) => definirDia(d, e.target.value)}
                       className={`w-full rounded-lg p-1 text-[11px] font-bold outline-none cursor-pointer bg-slate-900 border ${sel}`}>
                       <option value="">{fds ? "Sem live" : titular.nome}</option>
                       {!fds && <option value={SEM_LIVE}>Sem live</option>}
                       {outros.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
+                        <button type="button" data-escala-dividir={d} disabled={ocupado || escala.vendedores.length < 1} onClick={() => abrirEditor(d)} title="Dois vendedores no mesmo dia, cada um no seu horário"
+                          className="mt-1 text-[10px] font-bold text-slate-500 hover:text-indigo-300 cursor-pointer">⏱ Dividir por horário</button>
+                      </>
+                    )}
                   </div>
                 );
               })}
             </div>
+
+            {editando && (
+              <div data-escala-editor className="rounded-2xl border border-indigo-800/70 bg-indigo-950/20 p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">⏱ Horários do dia {editando.slice(8)}/{editando.slice(5, 7)}</h3>
+                <p className="text-[11px] text-slate-400">Cada venda vai para quem estiver no horário dela. Horários sem ninguém ficam sem vendedor. Para terminar à meia-noite, use 00:00 no fim.</p>
+                {linhas.map((l, i) => (
+                  <div key={i} data-escala-linha={i} className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Vendedor</label>
+                      <select data-escala-linha-vendedor value={l.vendedor} onChange={(e) => setLinhas((ls) => ls.map((x, k) => (k === i ? { ...x, vendedor: e.target.value } : x)))}
+                        className="bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-white outline-none min-w-[150px]">
+                        <option value="">Escolha…</option>
+                        {opcoes(l.vendedor).map((v) => <option key={v} value={v}>{v}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Das</label>
+                      <input type="time" data-escala-linha-inicio value={l.inicio} onChange={(e) => setLinhas((ls) => ls.map((x, k) => (k === i ? { ...x, inicio: e.target.value } : x)))}
+                        className="bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-white outline-none font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Às</label>
+                      <input type="time" data-escala-linha-fim value={l.fim} onChange={(e) => setLinhas((ls) => ls.map((x, k) => (k === i ? { ...x, fim: e.target.value } : x)))}
+                        className="bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-white outline-none font-mono" />
+                    </div>
+                    {linhas.length > 1 && (
+                      <button type="button" data-escala-linha-remover onClick={() => setLinhas((ls) => ls.filter((_, k) => k !== i))} className="text-xs text-rose-300 hover:text-rose-200 cursor-pointer pb-2">Remover</button>
+                    )}
+                  </div>
+                ))}
+                {erroTurnos && <div data-escala-erro className="text-xs font-bold text-rose-400">{erroTurnos}</div>}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="button" data-escala-linha-add onClick={() => setLinhas((ls) => [...ls, { vendedor: "", inicio: ls.length ? ls[ls.length - 1].fim : "00:00", fim: "00:00" }])}
+                    className="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 px-4 rounded-xl text-xs cursor-pointer">+ Horário</button>
+                  <button type="button" data-escala-salvar-horarios disabled={ocupado} onClick={salvarTurnos}
+                    className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold py-2 px-4 rounded-xl text-xs cursor-pointer">Salvar horários</button>
+                  {escala.turnos[editando]?.length ? (
+                    <button type="button" data-escala-remover-horarios disabled={ocupado} onClick={removerTurnos}
+                      className="bg-slate-950 border border-rose-900/70 text-rose-300 font-bold py-2 px-4 rounded-xl text-xs cursor-pointer">Voltar a uma pessoa só</button>
+                  ) : null}
+                  <button type="button" onClick={() => setEditando(null)} className="text-xs text-slate-400 hover:text-white underline cursor-pointer px-2">Cancelar</button>
+                </div>
+              </div>
+            )}
           </>
         )}
 

@@ -194,10 +194,14 @@ export default function RelatorioLivesPage() {
         supabase.from("lives_escala_titular").select("mes, vendedor"),
         supabase.from("lives_escala_dias").select("data, vendedor"),
       ]);
+      const { data: turnosDb } = await supabase.from("lives_escala_turnos").select("data, vendedor, inicio_min, fim_min").order("inicio_min");
+      const turnos: Record<string, { vendedor: string; inicio: number; fim: number }[]> = {};
+      (turnosDb || []).forEach((r: any) => { const k = String(r.data).slice(0, 10); (turnos[k] = turnos[k] || []).push({ vendedor: String(r.vendedor), inicio: Number(r.inicio_min), fim: Number(r.fim_min) }); });
       setEscala({
         vendedores: (vend || []).map((r: any) => String(r.nome)).sort((a: string, b: string) => a.localeCompare(b, "pt-BR")),
         titulares: Object.fromEntries((tit || []).map((r: any) => [String(r.mes), String(r.vendedor)])),
         dias: Object.fromEntries((dias || []).map((r: any) => [String(r.data).slice(0, 10), String(r.vendedor)])),
+        turnos,
       });
 
       const { data: metricasData } = await supabase.from("metricas_lives").select("*");
@@ -347,7 +351,7 @@ export default function RelatorioLivesPage() {
     const statusVenda = String(row.status || "").trim().toLowerCase();
     // vendedor = quem estava escalado no dia (aba Escala das lives). A coluna "vendedor" da planilha costuma ser só o usuário da conta
     // (ex.: use.bestfit), não quem fez a live; por isso ela não vale. Dia sem ninguém escalado fica "(sem vendedor)".
-    const diaEscala = vendedorDoDia(escala, dh ? dh.iso : "");
+    const diaEscala = vendedorDoDia(escala, dh ? dh.iso : "", dh?.hora, dh?.minuto);
     const vendedor = diaEscala.nome;
 
     const custoObj = custosMap.get(skuNorm);
@@ -408,9 +412,8 @@ export default function RelatorioLivesPage() {
     return statusPermitidos.some(st => statusLimpo.includes(st.toLowerCase()));
   });
 
-  const dadosProcessados = dadosValidos.filter(item => {
-    if (vendedoresMarcados.length > 0 && !(item.vendedor ? vendedoresMarcados.includes(item.vendedor) : vendedoresMarcados.includes(SEM_VENDEDOR))) return false;
-
+  // filtros da tela, menos o de vendedor (o painel de comissão por vendedor parte daqui)
+  const dadosPeriodo = dadosValidos.filter(item => {
     if (buscaSku && !item.skuNorm.includes(buscaSku.toLowerCase()) && !item.nomeProduto.toLowerCase().includes(buscaSku.toLowerCase())) {
       return false;
     }
@@ -435,6 +438,21 @@ export default function RelatorioLivesPage() {
 
     return true;
   });
+
+  const dadosProcessados = dadosPeriodo.filter((item) =>
+    vendedoresMarcados.length === 0 || (item.vendedor ? vendedoresMarcados.includes(item.vendedor) : vendedoresMarcados.includes(SEM_VENDEDOR)));
+
+  // comissão exata de cada vendedor no período filtrado (cada venda vai para quem estava escalado naquele dia e horário)
+  const comissaoPorVendedor = (() => {
+    const m = new Map<string, { vendedor: string; vendas: number; valor: number; comissao: number }>();
+    dadosPeriodo.forEach((i) => {
+      const k = i.vendedor || SEM_VENDEDOR;
+      const c = m.get(k) || { vendedor: k, vendas: 0, valor: 0, comissao: 0 };
+      c.vendas += 1; c.valor += i.valorPago; c.comissao += i.comissaoVendedora;
+      m.set(k, c);
+    });
+    return Array.from(m.values()).sort((a, b) => (a.vendedor === SEM_VENDEDOR ? 1 : b.vendedor === SEM_VENDEDOR ? -1 : (ehGabryelle(b.vendedor) ? 1 : 0) - (ehGabryelle(a.vendedor) ? 1 : 0) || a.vendedor.localeCompare(b.vendedor, "pt-BR")));
+  })();
 
   const custoTotalLivesImportado = custosLiveBrutos.reduce((acc, cur) => acc + (cur.custoTotal || 0), 0);
   const roiMedioImportado = custosLiveBrutos.length > 0 ? custosLiveBrutos[0].roiMedio || 0 : 0;
@@ -671,7 +689,7 @@ export default function RelatorioLivesPage() {
           <>
           {dadosValidos.some((d) => d.diaReserva) && (
             <div data-aviso-reserva className="mb-4 text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-900/60 rounded-xl px-4 py-2.5">
-              {dadosValidos.filter((d) => d.diaReserva).length} venda(s) de dias de reserva (outra pessoa que não o titular) ficaram fora deste cálculo. Veja a aba Escala das lives.
+              {dadosValidos.filter((d) => d.diaReserva).length} venda(s) de dias ou horários de reserva (outra pessoa que não o titular) ficaram fora deste cálculo. Veja a aba Escala das lives.
             </div>
           )}
           <CustoColaboradora
@@ -949,6 +967,38 @@ export default function RelatorioLivesPage() {
             </div>
 
             {barraFiltros}
+
+            <div data-comissao-vendedores className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800/80 shadow-xl">
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-1">💰 Comissão por vendedor</h3>
+              <p className="text-[10px] text-slate-500 mb-3">Cada venda vai para quem estava escalado no dia e no horário dela (aba Escala das lives). Considera os filtros de busca, mês e datas; o filtro de vendedor não altera esta tabela.</p>
+              {comissaoPorVendedor.length === 0 ? (
+                <p className="text-xs text-slate-500">Sem vendas no período.</p>
+              ) : (
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-[10px] uppercase text-slate-400 text-left">
+                      <th className="py-1.5 pr-3">Vendedor</th><th className="py-1.5 px-3 text-right">Vendas</th><th className="py-1.5 px-3 text-right">Valor vendido</th><th className="py-1.5 pl-3 text-right">Comissão ({percentualComissao}%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comissaoPorVendedor.map((c) => (
+                      <tr key={c.vendedor} data-comissao-linha={c.vendedor} className="border-t border-slate-800/70">
+                        <td className="py-1.5 pr-3 font-bold text-emerald-300">{c.vendedor === SEM_VENDEDOR ? "(sem vendedor)" : c.vendedor}</td>
+                        <td className="py-1.5 px-3 text-right font-mono text-slate-300">{c.vendas}</td>
+                        <td className="py-1.5 px-3 text-right font-mono text-slate-300">{formatarMoeda(c.valor)}</td>
+                        <td data-comissao-valor className="py-1.5 pl-3 text-right font-mono font-bold text-indigo-300">{formatarMoeda(c.comissao)}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-slate-700">
+                      <td className="py-1.5 pr-3 font-bold text-white">Total</td>
+                      <td className="py-1.5 px-3 text-right font-mono text-white">{comissaoPorVendedor.reduce((a, c) => a + c.vendas, 0)}</td>
+                      <td className="py-1.5 px-3 text-right font-mono text-white">{formatarMoeda(comissaoPorVendedor.reduce((a, c) => a + c.valor, 0))}</td>
+                      <td className="py-1.5 pl-3 text-right font-mono font-bold text-white">{formatarMoeda(comissaoPorVendedor.reduce((a, c) => a + c.comissao, 0))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+            </div>
 
             <div className="bg-slate-900/90 rounded-2xl border border-slate-800/80 shadow-xl overflow-hidden flex flex-col justify-between">
               <div>
