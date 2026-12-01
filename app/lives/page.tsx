@@ -13,6 +13,8 @@ import CustoColaboradora from "./CustoColaboradora";
 import EscalaLivesAba from "./EscalaLives";
 import { ESCALA_VAZIA, ehFimDeSemana, vendedorDoDia, type EscalaLives } from "@/lib/escalaLives";
 import { podeVerCustoColaboradora } from "@/lib/custoColaboradora";
+import ComparativoVendedores from "./ComparativoVendedores";
+import { acessoTotal } from "@/lib/perfis";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
 
 function parseDataParaTimestamp(dataStr: any): number | null {
@@ -48,6 +50,10 @@ function parseDataParaTimestamp(dataStr: any): number | null {
 
 const SEM_VENDEDOR = "__sem_vendedor__";
 
+/** Mês de hoje (AAAA-MM) no horário de Brasília. */
+const hojeIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const mesAtual = () => hojeIso().slice(0, 7);
+
 const formatarMoeda = (valor: number) =>
   "R$ " + (Number(valor) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -55,7 +61,7 @@ export default function RelatorioLivesPage() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [subAba, setSubAba] = useState<"dados" | "analise" | "config" | "colab" | "escala">("dados");
+  const [subAba, setSubAba] = useState<"dados" | "analise" | "config" | "colab" | "escala" | "comparativo">("dados");
   const [escala, setEscala] = useState<EscalaLives>(ESCALA_VAZIA);   // quem faz a live: titular do mês + reservas por dia
   const [perfil, setPerfil] = useState("");
   const [modoPainel, setModoPainel] = useState<"detalhado" | "compacto">("detalhado");
@@ -105,6 +111,7 @@ export default function RelatorioLivesPage() {
       router.push("/login");
       return;
     }
+    setFiltroMes(mesAtual());   // ao entrar, só o mês em que estamos (dá para escolher outro mês ou "Todos os meses")
     try { setPerfil(String(JSON.parse(usuarioLogado).perfil || "")); } catch { /* sem perfil: não vê a aba restrita */ }
     carregarTudoDoSupabase();
   }, []);
@@ -549,7 +556,9 @@ export default function RelatorioLivesPage() {
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Filtrar por Mês:</label>
+          <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Filtrar por Mês:
+            {filtroMes && <button type="button" data-todos-meses onClick={() => { setFiltroMes(""); setPaginaAtual(1); }} className="ml-2 normal-case font-normal text-slate-500 hover:text-white underline cursor-pointer">Todos os meses</button>}
+          </label>
           <input
             type="month"
             value={filtroMes}
@@ -580,7 +589,7 @@ export default function RelatorioLivesPage() {
 
         <button
           type="button"
-          onClick={() => { setBuscaSku(""); setFiltroMes(""); setVendedoresSel(null); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
+          onClick={() => { setBuscaSku(""); setFiltroMes(mesAtual()); setVendedoresSel(null); setDataInicio(""); setDataFim(""); setPaginaAtual(1); }}
           className="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer"
         >
           Limpar Filtros
@@ -635,6 +644,17 @@ export default function RelatorioLivesPage() {
             >
               📅 Escala das lives
             </button>
+            {acessoTotal(perfil) && (
+              <button
+                data-subaba-comparativo
+                onClick={() => setSubAba("comparativo")}
+                className={`px-6 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider cursor-pointer transition-all shadow-md ${
+                  subAba === "comparativo" ? "bg-violet-600 text-white shadow-violet-950/50" : "bg-slate-950 text-violet-300 border border-violet-900/60"
+                }`}
+              >
+                🔒 Comparativo de vendedores
+              </button>
+            )}
             {podeVerCustoColaboradora(perfil) && (
               <button
                 data-subaba-colab
@@ -681,6 +701,34 @@ export default function RelatorioLivesPage() {
             }))}
           />
           </div>
+        )}
+
+        {subAba === "comparativo" && acessoTotal(perfil) && (
+          <ComparativoVendedores
+            itens={dadosPeriodo.map((d) => ({ vendedor: d.vendedor, dataIso: d.dataIso, valorPago: d.valorPago, comissaoVendedora: d.comissaoVendedora, liquidez: d.liquidez }))}
+            escala={escala}
+            mes={filtroMes}
+            hoje={hojeIso()}
+            periodo={filtroMes ? `${filtroMes.slice(5, 7)}/${filtroMes.slice(0, 4)}` : "todos os meses"}
+            controles={(
+              <>
+                <div>
+                  <label className="block text-[10px] font-bold text-indigo-400 uppercase mb-1">Mês:
+                    {filtroMes && <button type="button" onClick={() => setFiltroMes("")} className="ml-2 normal-case font-normal text-slate-500 hover:text-white underline cursor-pointer">Todos os meses</button>}
+                  </label>
+                  <input type="month" data-cmp-mes value={filtroMes} onChange={(e) => setFiltroMes(e.target.value)} className="bg-slate-950 border border-indigo-900/60 rounded-xl p-2.5 text-xs text-indigo-300 outline-none font-mono" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Data Início:</label>
+                  <input type="date" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white outline-none font-mono" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Data Fim:</label>
+                  <input type="date" value={dataFim} onChange={(e) => setDataFim(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white outline-none font-mono" />
+                </div>
+              </>
+            )}
+          />
         )}
 
         {subAba === "escala" && <EscalaLivesAba escala={escala} setEscala={setEscala} />}
