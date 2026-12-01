@@ -172,7 +172,7 @@ export async function registrarEnvioComparativo(supabase: any, slug: string, nov
 // Cada campanha guarda o seu envio atual e o anterior dela. O "Geral" soma as campanhas que já têm os dois lados
 // (comparar a melhor campanha de ontem com a mais simples de hoje não faz sentido).
 const kCmpCamp = (slug: string) => `ads_import_cmpc_${slug}`;
-export type CmpCampanha = { id: string; nome: string; atual: Snapshot | null; anterior: Snapshot | null };
+export type CmpCampanha = { id: string; nome: string; atual: Snapshot | null; anterior: Snapshot | null; soComparativo?: boolean };   // soComparativo: o envio atual foi apagado e o anterior ocupou o lugar (a campanha não está mais salva em nenhum mês)
 
 const snapDaSalva = (c: CampanhaSalva): Snapshot => montarSnapshot(c.arquivo, c.mes, c.importadoEm, [{ nome: c.nome, produtos: c.produtos }]);
 
@@ -191,6 +191,7 @@ export async function carregarComparativoCampanhas(supabase: any, slug: string):
     const g = guardado[id];
     out.push(g ? { ...g, id, nome: c.nome || g.nome } : { id, nome: c.nome, atual: snapDaSalva(c), anterior: null });
   }
+  for (const [id, g] of Object.entries(guardado)) if (g?.soComparativo && g.atual && !salvas.has(id)) out.push({ ...g, id });
   return out.sort((a, b) => String(b.atual?.importadoEm || "").localeCompare(String(a.atual?.importadoEm || "")));
 }
 
@@ -206,6 +207,33 @@ export async function registrarEnvioCampanhas(supabase: any, slug: string, envio
   }
   const erro = await gravarChave(supabase, kCmpCamp(slug), JSON.stringify({ campanhas: guardado }));
   return erro ? "Não consegui salvar o comparativo: " + erro : null;
+}
+
+/**
+ * Apaga um dos envios do comparativo de uma campanha, de qualquer mês (inclusive de um mês que já passou).
+ *  - "atual": tira o envio atual da Análise global (a campanha salva daquele mês) e o anterior volta a ser o atual;
+ *  - "anterior": só esquece o envio anterior (ele nunca foi para a Análise global).
+ */
+export async function apagarEnvioComparativo(supabase: any, slug: string, campId: string, qual: "atual" | "anterior"): Promise<string | null> {
+  const guardado: Record<string, CmpCampanha> = paraJson(await lerChave(supabase, kCmpCamp(slug)))?.campanhas || {};
+  const g = guardado[campId];
+  if (!g) return "Não achei esse envio no comparativo.";
+  if (qual === "anterior") {
+    guardado[campId] = { ...g, anterior: null };
+  } else {
+    const mes = g.atual?.mes;
+    if (mes) {
+      const salva = paraJson(await lerChave(supabase, kCampPrefixo(slug, mes) + campId)) as CampanhaSalva | null;
+      if (salva && (!g.atual?.arquivo || salva.arquivo === g.atual.arquivo)) {
+        const e = await excluirCampanha(supabase, slug, mes, salva);
+        if (e) return e;
+      }
+    }
+    if (g.anterior) guardado[campId] = { ...g, atual: g.anterior, anterior: null, soComparativo: true };
+    else delete guardado[campId];
+  }
+  const erro = await gravarChave(supabase, kCmpCamp(slug), JSON.stringify({ campanhas: guardado }));
+  return erro ? "Não consegui atualizar o comparativo: " + erro : null;
 }
 
 /** Semente de uma campanha: o que estava salvo dela (de qualquer mês) antes do novo envio. */

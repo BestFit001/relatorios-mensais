@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { padraoDoCanal, type CfgAdsCanal } from "../../lib/adsImport";
-import { carregarCfgAds, carregarComparativoCampanhas, somarSnapshots, slugCanal, type CmpCampanha, type Snapshot } from "../../lib/adsImportDb";
+import { apagarEnvioComparativo, carregarCfgAds, carregarComparativoCampanhas, somarSnapshots, slugCanal, type CmpCampanha, type Snapshot } from "../../lib/adsImportDb";
 
 const R$ = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const NUM = (v: number) => (v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
@@ -48,6 +48,9 @@ export default function ComparativoAds({ canal }: { canal: string }) {
     })();
     return () => { ativo = false; };
   }, [slug, canal]);
+
+  const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+  const [apagando, setApagando] = useState(false);
 
   const lista = camps || [];
   const varias = lista.length > 1;
@@ -113,6 +116,30 @@ export default function ComparativoAds({ canal }: { canal: string }) {
   const visiveis = filtradas.slice((pag - 1) * porPagina, pag * porPagina);
   const botoes = useMemo(() => Array.from({ length: totalPaginas }, (_, i) => i + 1).filter((n) => n === 1 || n === totalPaginas || Math.abs(n - pag) <= 2), [totalPaginas, pag]);
 
+  const apagarEnvio = async (qual: "atual" | "anterior") => {
+    const c = escolhida;
+    const snap = c?.[qual];
+    if (!c || !snap) return;
+    const txt = qual === "atual"
+      ? `Apagar o envio ATUAL desta campanha (${periodoTxt(snap)}, enviado em ${quando(snap.importadoEm)})?\n\nEle sai da Análise global${c.anterior ? " e o envio anterior volta a ser o atual" : ""}. Isso vale mesmo que o envio seja de um mês que já passou. Para repor os dados da campanha, envie a planilha certa de novo na aba Campanhas.`
+      : `Apagar o envio ANTERIOR desta campanha (${periodoTxt(snap)})?\n\nA Análise global não muda; só some a base de comparação.`;
+    if (!confirm(txt)) return;
+    setApagando(true); setMsg(null);
+    const erro = await apagarEnvioComparativo(supabase, slug, c.id, qual);
+    if (erro) { setMsg({ tipo: "erro", texto: erro }); setApagando(false); return; }
+    const novo = await carregarComparativoCampanhas(supabase, slug);
+    setCamps(novo);
+    if (!novo.some((x) => x.id === c.id)) setSel(GERAL);
+    setMsg({ tipo: "ok", texto: qual === "atual" ? "Envio atual apagado." + (c.anterior ? " O anterior passou a ser o atual." : "") : "Envio anterior apagado." });
+    setApagando(false);
+  };
+  const botaoApagar = (qual: "atual" | "anterior") => (!geralAtivo && escolhida?.[qual] ? (
+    <button type="button" data-cmp-apagar={qual} disabled={apagando} onClick={() => apagarEnvio(qual)} className="mt-2 text-[11px] font-bold text-rose-400 hover:text-rose-300 disabled:opacity-40 cursor-pointer">🗑️ Apagar este envio</button>
+  ) : null);
+  const avisoApagar = msg && (
+    <p className={`text-[11px] font-bold mt-3 ${msg.tipo === "ok" ? "text-emerald-400" : "text-rose-400"}`} data-cmp-msg>{msg.texto}</p>
+  );
+
   if (!camps || !cmp) return <p className="p-8 text-center text-slate-400">Carregando comparativo…</p>;
 
   const seletor = varias && (
@@ -145,6 +172,8 @@ export default function ComparativoAds({ canal }: { canal: string }) {
           {geralAtivo
             ? <>Nenhuma campanha tem dois envios ainda, então não há o que comparar no Geral. Cada campanha só é comparada com o envio anterior <strong className="text-slate-200">dela mesma</strong>: quando você reenviar a planilha de uma delas, ela entra aqui.</>
             : <>Só existe um envio de <strong className="text-slate-200">{escolhida ? rotuloCamp(escolhida) : "esta campanha"}</strong>{cmp.atual ? <> ({periodoTxt(cmp.atual)})</> : null}. Na próxima vez que você enviar a planilha desta campanha, este envio vira o “anterior” e o comparativo aparece.</>}
+          {!geralAtivo && botaoApagar("atual") && <div>{botaoApagar("atual")}</div>}
+          {avisoApagar}
         </div>
       </div>
     );
@@ -188,13 +217,17 @@ export default function ComparativoAds({ canal }: { canal: string }) {
             <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Anterior</div>
             <div className="text-sm font-bold text-white mt-0.5">{periodoTxt(cmp.anterior)}</div>
             {!geralAtivo && <div className="text-[10px] text-slate-500 truncate" title={cmp.anterior.arquivo}>{cmp.anterior.arquivo} · enviada em {quando(cmp.anterior.importadoEm)}</div>}
+            {botaoApagar("anterior")}
           </div>
           <div className="bg-slate-950/70 border border-purple-900/60 rounded-xl p-3" data-cmp-atual>
             <div className="text-[10px] font-bold text-purple-300 uppercase tracking-wider">Atual</div>
             <div className="text-sm font-bold text-white mt-0.5">{periodoTxt(cmp.atual)}</div>
             {!geralAtivo && <div className="text-[10px] text-slate-500 truncate" title={cmp.atual.arquivo}>{cmp.atual.arquivo} · enviada em {quando(cmp.atual.importadoEm)}</div>}
+            {botaoApagar("atual")}
           </div>
         </div>
+        {geralAtivo && <p className="text-[11px] text-slate-500 mt-3" data-cmp-dica-apagar>Para apagar um envio, escolha a campanha acima: o botão 🗑️ aparece no cartão Atual e no Anterior.</p>}
+        {avisoApagar}
       </div>
 
       {geralAtivo && (
