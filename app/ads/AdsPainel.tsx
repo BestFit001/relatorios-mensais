@@ -315,6 +315,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
       let margemRsAtual = itensA.reduce((sum, i) => sum + Number(i.margem_liquida_rs || 0), 0);
       let invAtual = itensA.reduce((sum, i) => sum + Number(i.investimento || 0), 0);
 
+      const invLoja = invAtual;   // Adsense do canal, sem as lives (base do "Usado" na aba de budget, onde as lives entram à parte)
       const fatAdsBase = fatAdsAtual, margemBase = margemRsAtual;   // só dos anúncios (sem as Lives): a projeção mostra as Lives à parte
       if (isTikTok && livesAtualRaw) {
         const livesMesAtual = livesAtualRaw.filter(l => verificarDataNoPeriodo(l.data_venda, mesSelecionado));
@@ -324,6 +325,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
 
         fatAdsAtual += repasseLivesAtual;
         margemRsAtual += (liquidezLivesAtual - custoLivesTotal);
+        invAtual += custoLivesTotal;   // TikTok: investido = Adsense da loja + Ads das lives (dois valores somados)
       }
 
       const fatAdsAnt = itensB.reduce((sum, i) => sum + Number(i.retorno_bruto || 0), 0);
@@ -345,7 +347,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
 
       // Usado em Ads: ajuste manual (só desta aba) > investimento lançado no Adsense (tempo real) > valor digitado antes
       const gastoManual = chave in ajAtual.gasto ? ajAtual.gasto[chave] : null;
-      const gastoAuto = invAtual > 0 ? invAtual : Number(dadosFatAtual?.gasto_ads || 0);
+      const gastoAuto = invLoja > 0 ? invLoja : Number(dadosFatAtual?.gasto_ads || 0);
       const gastoEfetivo = gastoManual !== null ? gastoManual : gastoAuto;
 
       const dadosFatAnt = faturamentosAnt?.find(f => String(f.canal || '').toLowerCase().trim() === cNorm);
