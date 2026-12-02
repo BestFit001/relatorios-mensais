@@ -11,12 +11,14 @@ export interface MesAnual {
   numero: number;              // 1..12
   faturado: number;            // faturamento efetivo (bruto − devoluções − cancelamentos), como no Dashboard
   bruto: number; cancelados: number; devolucoes: number; pedidos: number; unidades: number;
+  meta: number;                // meta cadastrada para o mês (mesmo filtro), mesmo nos meses que ainda não começaram
   contado: boolean;            // entra no acumulado (já começou)
   parcial: boolean;            // é o mês em andamento
 }
 export interface CanalAnual {
   canal: string; isFisico: boolean; logoUrl: string | null;
   faturado: number; participacao: number;     // % do total do ano
+  meta: number; progressoMetaPct: number | null;   // meta acumulada do canal (meses já iniciados) e % atingido
   pedidos: number; unidades: number;
   porMes: number[];                           // 12 posições
   melhorMes: { numero: number; valor: number } | null;
@@ -34,6 +36,10 @@ export interface AnaliseAnual {
   ateMes: number;                                       // último mês contado (1..12)
   anoEmAndamento: boolean;
   acumulado: number; acumuladoAnoAnterior: number | null; variacaoPct: number | null;
+  metaAcumulada: number;                                // soma das metas de janeiro até o mês atual (inclusive)
+  metaAno: number;                                      // soma das metas dos 12 meses
+  progressoMetaPct: number | null;                      // acumulado ÷ meta acumulada (null se não há meta)
+  progressoMetaAnoPct: number | null;                   // acumulado ÷ meta do ano inteiro
   bruto: number; cancelados: number; devolucoes: number;
   pedidos: number; unidades: number; ticketMedio: number;
   fisico: number; digital: number;
@@ -92,16 +98,19 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
 
   for (let m = 1; m <= 12; m++) {
     const contado = m <= ateMes;
-    const mes: MesAnual = { mes: mesIso(ano, m), numero: m, faturado: 0, bruto: 0, cancelados: 0, devolucoes: 0, pedidos: 0, unidades: 0, contado, parcial: anoEmAndamento && m === ateMes };
-    if (contado) {
-      const linhas = calcularResumoCanais(db, mes.mes, agora, undefined, { produtosLimite: 100000 }).filter((r) => passaFiltro(r, filtros));
+    const mes: MesAnual = { mes: mesIso(ano, m), numero: m, faturado: 0, bruto: 0, cancelados: 0, devolucoes: 0, pedidos: 0, unidades: 0, meta: 0, contado, parcial: anoEmAndamento && m === ateMes };
+    {
+      // Meses que ainda não começaram só entram para a meta do ano (produtosLimite 0: não precisa de produtos)
+      const linhas = calcularResumoCanais(db, mes.mes, agora, undefined, { produtosLimite: contado ? 100000 : 0 }).filter((r) => passaFiltro(r, filtros));
       for (const r of linhas) {
+        mes.meta += r.metaMes;
+        if (!contado) continue;
         mes.faturado += r.faturadoComRedutor; mes.bruto += r.faturadoBruto; mes.cancelados += r.canceladosValor; mes.devolucoes += r.devolucoesValor;
         mes.pedidos += r.pedidos; mes.unidades += r.unidades;
         if (r.isFisico) fisico += r.faturadoComRedutor; else digital += r.faturadoComRedutor;
         const k = chaveCanal(r.canal);
-        const c = canais.get(k) || { canal: r.canal, isFisico: r.isFisico, logoUrl: r.logoUrl, faturado: 0, participacao: 0, pedidos: 0, unidades: 0, porMes: new Array(12).fill(0), melhorMes: null, anoAnterior: null, variacaoPct: null };
-        c.faturado += r.faturadoComRedutor; c.pedidos += r.pedidos; c.unidades += r.unidades; c.porMes[m - 1] += r.faturadoComRedutor;
+        const c = canais.get(k) || { canal: r.canal, isFisico: r.isFisico, logoUrl: r.logoUrl, faturado: 0, participacao: 0, meta: 0, progressoMetaPct: null, pedidos: 0, unidades: 0, porMes: new Array(12).fill(0), melhorMes: null, anoAnterior: null, variacaoPct: null };
+        c.meta += r.metaMes; c.faturado += r.faturadoComRedutor; c.pedidos += r.pedidos; c.unidades += r.unidades; c.porMes[m - 1] += r.faturadoComRedutor;
         if (!c.logoUrl && r.logoUrl) c.logoUrl = r.logoUrl;
         canais.set(k, c);
         for (const p of r.topProdutos) {
@@ -131,9 +140,12 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
   }
   const variacao = (atual: number, antes: number | null) => (antes !== null && antes > 0 ? ((atual - antes) / antes) * 100 : null);
 
+  const metaAcumulada = meses.filter((m) => m.contado).reduce((t, m) => t + m.meta, 0);
+  const metaAno = meses.reduce((t, m) => t + m.meta, 0);
   const listaCanais = Array.from(canais.values()).filter((c) => c.faturado > 0 || c.pedidos > 0).sort((a, b) => b.faturado - a.faturado);
   for (const c of listaCanais) {
     c.participacao = acumulado > 0 ? (c.faturado / acumulado) * 100 : 0;
+    c.progressoMetaPct = c.meta > 0 ? (c.faturado / c.meta) * 100 : null;
     let melhor: { numero: number; valor: number } | null = null;
     c.porMes.forEach((v, i) => { if (v > 0 && (!melhor || v > melhor.valor)) melhor = { numero: i + 1, valor: v }; });
     c.melhorMes = melhor;
@@ -192,6 +204,7 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
 
   return {
     ano, ateMes, anoEmAndamento, acumulado, acumuladoAnoAnterior: acumuladoAnterior, variacaoPct: variacao(acumulado, acumuladoAnterior),
+    metaAcumulada, metaAno, progressoMetaPct: metaAcumulada > 0 ? (acumulado / metaAcumulada) * 100 : null, progressoMetaAnoPct: metaAno > 0 ? (acumulado / metaAno) * 100 : null,
     bruto, cancelados, devolucoes, pedidos, unidades, ticketMedio: pedidos > 0 ? bruto / pedidos : 0, fisico, digital,
     meses, melhorMes, piorMes, mediaMensal,
     projecaoAnual,

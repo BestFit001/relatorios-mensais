@@ -81,6 +81,31 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
               {a.ateMes > 0 && <Variacao pct={a.variacaoPct} rotulo={`vs mesmo período de ${ano - 1}`} />}
             </div>
             <p className="text-[10px] text-slate-500 mt-2">Faturamento efetivo: já desconta cancelamentos e devoluções, como no Dashboard mensal.</p>
+
+            {/* FATURAMENTO ACUMULADO x META ACUMULADA */}
+            {a.ateMes > 0 && (a.metaAcumulada > 0 ? (
+              <div className="mt-5 max-w-2xl" data-anual-meta={a.metaAcumulada.toFixed(2)} data-anual-meta-pct={(a.progressoMetaPct ?? 0).toFixed(2)}>
+                <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 block">Meta acumulada{a.anoEmAndamento ? ` (jan a ${NOMES_MES[a.ateMes - 1].slice(0, 3)})` : ""}</span>
+                    <strong className="text-lg font-black text-slate-100">{brl(a.metaAcumulada)}</strong>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] font-bold text-slate-400 block">Progressão em relação à meta</span>
+                    <strong data-anual-meta-pct-texto className={`text-2xl font-black ${(a.progressoMetaPct ?? 0) >= 100 ? "text-emerald-300" : (a.progressoMetaPct ?? 0) >= 70 ? "text-amber-300" : "text-rose-300"}`}>{(a.progressoMetaPct ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong>
+                  </div>
+                </div>
+                <div className="relative h-3 rounded-full bg-slate-800 mt-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(a.progressoMetaPct ?? 0))} aria-label="Faturamento acumulado em relação à meta acumulada">
+                  <div className={`h-full rounded-full ${(a.progressoMetaPct ?? 0) >= 100 ? "bg-emerald-500" : (a.progressoMetaPct ?? 0) >= 70 ? "bg-amber-400" : "bg-rose-400"}`} style={{ width: `${Math.min(100, a.progressoMetaPct ?? 0)}%` }} />
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5" data-anual-meta-saldo>
+                  {a.acumulado >= a.metaAcumulada ? <>Meta superada em <strong className="text-emerald-300">{brl(a.acumulado - a.metaAcumulada)}</strong></> : <>Faltam <strong className="text-slate-200">{brl(a.metaAcumulada - a.acumulado)}</strong> para a meta acumulada</>}
+                  {a.anoEmAndamento && a.metaAno > a.metaAcumulada && a.progressoMetaAnoPct !== null && <> · meta do ano inteiro: {brlCurto(a.metaAno)} ({a.progressoMetaAnoPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% atingido)</>}
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 mt-4" data-anual-sem-meta>Nenhuma meta cadastrada para {ano} neste filtro, por isso não há comparação com a meta.</p>
+            ))}
           </div>
           <div className="flex flex-col gap-2 self-start items-stretch">
             <label className="flex items-center gap-2 text-xs font-bold text-slate-200 bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-2">
@@ -180,6 +205,7 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
                   <div className="h-2 rounded-full bg-slate-800 mt-1.5 overflow-hidden">
                     <div className={`h-full rounded-full ${c.isFisico ? "bg-emerald-500" : "bg-indigo-500"}`} style={{ width: `${c.participacao}%` }} />
                   </div>
+                  {c.progressoMetaPct !== null && <p className="text-[10px] mt-1" data-anual-canal-meta={c.progressoMetaPct.toFixed(1)}><span className={c.progressoMetaPct >= 100 ? "text-emerald-400" : "text-slate-400"}>{c.progressoMetaPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% da meta acumulada ({brlCurto(c.meta)})</span></p>}
                   {c.melhorMes && <p className="text-[10px] text-slate-500 mt-1">Melhor mês: {mesNome(c.melhorMes.numero)} ({brlCurto(c.melhorMes.valor)}) · {num(c.pedidos)} {c.pedidos === 1 ? "pedido" : "pedidos"}</p>}
                 </div>
               ))}

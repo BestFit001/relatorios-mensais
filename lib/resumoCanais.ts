@@ -11,6 +11,8 @@ export interface ResumoCanal {
   canal: string;
   responsavel: string;
   metaValor: number;
+  /** meta cadastrada exatamente para o mês pedido (0 se não houver); ao contrário de metaValor, não cai na meta de outro mês */
+  metaMes: number;
   faturadoBruto: number;
   faturadoComRedutor: number;
   lucroLiquidoReal: number;
@@ -438,8 +440,10 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
           return acc + (g ? (parseCurrency(g.meta_valor) * m.dias) / m.total : 0);
         }, 0)
       : parseCurrency(goalObj.meta_valor);
+    const metaMesExata = goals.find((g: any) => normalizarTexto(canonizarCanal(g.canal, canaisOficiais)) === normalizarTexto(channelName) && [mesRefFormatos.iso, mesRefFormatos.barra, mesRefFormatos.extenso].includes(String(g.mes_referencia || "").trim().toLowerCase()));
     return {
       canal: channelName,
+      metaMes: metaMesExata ? parseCurrency(metaMesExata.meta_valor) : 0,
       responsavel: ruleObj.responsavel || goalObj.responsavel || "Equipe Best Fit",
       metaValor: metaBase,
       faturadoBruto: faturadoBrutoPuro,
