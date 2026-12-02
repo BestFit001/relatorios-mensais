@@ -30,10 +30,8 @@ export default function DashboardPage() {
   const [database, setDatabase] = useState<Record<string, any[]>>({});
 
   const [selectedChannelFilter, setSelectedChannelFilter] = useState('TODOS');
-  const [appliedChannelFilter, setAppliedChannelFilter] = useState('TODOS');
   
   const [modalidadeFilter, setModalidadeFilter] = useState('TODAS');
-  const [appliedModalidadeFilter, setAppliedModalidadeFilter] = useState('TODAS');
 
   const [viewMode, setViewMode] = useState<'cards' | 'linhas'>('cards');
 
@@ -41,11 +39,13 @@ export default function DashboardPage() {
   const mesVigente = useMemo(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7), []);   // "2026-12"
   const [mesFiltro, setMesFiltro] = useState(mesVigente.slice(5, 7));
   const [anoFiltro, setAnoFiltro] = useState(mesVigente.slice(0, 4));
-  const [appliedMes, setAppliedMes] = useState(mesVigente.slice(5, 7));
-  const [appliedAno, setAppliedAno] = useState(mesVigente.slice(0, 4));
+  // Os filtros valem na hora: escolheu, a tela já atualiza (não precisa de botão "Recalcular")
+  const appliedChannelFilter = selectedChannelFilter;
+  const appliedModalidadeFilter = modalidadeFilter;
+  const appliedMes = mesFiltro;
+  const appliedAno = anoFiltro;
   const anosDisponiveis = useMemo(() => { const a = Number(mesVigente.slice(0, 4)); return [a, a - 1, a - 2, a - 3].map(String); }, [mesVigente]);
   
-  const [isRecalculating, setIsRecalculating] = useState(false);
   const [tarifasSiteMap, setTarifasSiteMap] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -83,16 +83,6 @@ export default function DashboardPage() {
     carregarDados();
   }, []);
 
-  const handleRecalculate = () => {
-    setIsRecalculating(true);
-    setTimeout(() => {
-      setAppliedChannelFilter(selectedChannelFilter);
-      setAppliedModalidadeFilter(modalidadeFilter);
-      setAppliedMes(mesFiltro);
-      setAppliedAno(anoFiltro);
-      setIsRecalculating(false);
-    }, 300);
-  };
 
   const normalizarTexto = (v: any) => 
     String(v ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
@@ -806,9 +796,6 @@ export default function DashboardPage() {
             </select>
           </div>
 
-          <button onClick={handleRecalculate} className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 transition text-white font-extrabold text-xs rounded-xl shadow-lg cursor-pointer">
-            {isRecalculating ? 'A calcular...' : 'Recalcular'}
-          </button>
         </div>
       </div>
 
