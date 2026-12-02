@@ -748,7 +748,7 @@ export default function DashboardPage() {
 
           <div className="flex gap-2 items-center bg-slate-950 p-1.5 rounded-xl border border-slate-700">
             <span className="text-xs pl-2">🏷️</span>
-            <select value={modalidadeFilter} onChange={(e) => setModalidadeFilter(e.target.value)} className="bg-transparent text-emerald-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer">
+            <select data-filtro-modalidade value={modalidadeFilter} onChange={(e) => setModalidadeFilter(e.target.value)} disabled={viewMode === 'anual'} title={viewMode === 'anual' ? 'Na análise anual use o filtro "Contabilizar" do painel' : undefined} className="bg-transparent text-emerald-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
               <option value="TODAS" className="bg-slate-900 text-white">Todas as Modalidades</option>
               <option value="FISICO" className="bg-slate-900 text-white">Lojas Físicas</option>
               <option value="DIGITAL" className="bg-slate-900 text-white">E-commerce / Marketplaces</option>
@@ -1042,7 +1042,7 @@ export default function DashboardPage() {
           })}
         </div>
       ) : (
-        <AnaliseAnual database={database} ano={Number(appliedAno)} filtros={{ canal: appliedChannelFilter, modalidade: appliedModalidadeFilter as 'TODAS' | 'FISICO' | 'DIGITAL' }} />
+        <AnaliseAnual database={database} ano={Number(appliedAno)} canal={appliedChannelFilter} />
       )}
     </div>
   );

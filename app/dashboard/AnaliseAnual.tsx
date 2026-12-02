@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { calcularAnaliseAnual, NOMES_DIA, NOMES_MES, type FiltrosAnuais } from "@/lib/analiseAnual";
+import { calcularAnaliseAnual, NOMES_DIA, NOMES_MES, type ModalidadeAnual } from "@/lib/analiseAnual";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const brlCurto = (v: number) => (Math.abs(v) >= 1_000_000 ? `R$ ${(v / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} mi` : Math.abs(v) >= 10_000 ? `R$ ${(v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil` : brl(v));
@@ -31,7 +31,16 @@ function Secao({ titulo, subtitulo, children, dado }: { titulo: string; subtitul
   );
 }
 
-export default function AnaliseAnual({ database, ano, filtros }: { database: Record<string, any[]>; ano: number; filtros: FiltrosAnuais }) {
+const ESCOPOS: { valor: ModalidadeAnual; rotulo: string }[] = [
+  { valor: "DIGITAL", rotulo: "Somente e-commerce" },
+  { valor: "TODAS", rotulo: "E-commerce + lojas (clubes)" },
+  { valor: "FISICO", rotulo: "Somente lojas (clubes)" },
+];
+
+export default function AnaliseAnual({ database, ano, canal }: { database: Record<string, any[]>; ano: number; canal: string }) {
+  // Sempre abre só com e-commerce; o usuário escolhe incluir as lojas (não é gravado: ao voltar para a análise, recomeça em e-commerce)
+  const [escopo, setEscopo] = useState<ModalidadeAnual>("DIGITAL");
+  const filtros = useMemo(() => ({ canal, modalidade: escopo }), [canal, escopo]);
   const [ocultar, setOcultar] = useState(false);
   const [mostrarTodosProdutos, setMostrarTodosProdutos] = useState(false);
   const [skuX, setSkuX] = useState("");
@@ -68,21 +77,29 @@ export default function AnaliseAnual({ database, ano, filtros }: { database: Rec
             <span className="text-[11px] font-bold text-indigo-300">Faturamento acumulado de {ano}</span>
             <div className="text-4xl md:text-5xl font-black text-white mt-1 tracking-tight" data-anual-acumulado={a.acumulado.toFixed(2)}>{brl(a.acumulado)}</div>
             <div className="flex flex-wrap items-center gap-2 mt-3">
-              {periodoTxt && <span className="text-[11px] text-slate-400">{periodoTxt}</span>}
+              {periodoTxt && <span className="text-[11px] text-slate-400">{periodoTxt} · {ESCOPOS.find((o) => o.valor === escopo)?.rotulo.toLowerCase()}</span>}
               {a.ateMes > 0 && <Variacao pct={a.variacaoPct} rotulo={`vs mesmo período de ${ano - 1}`} />}
             </div>
             <p className="text-[10px] text-slate-500 mt-2">Faturamento efetivo: já desconta cancelamentos e devoluções, como no Dashboard mensal.</p>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200 select-none bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-2 self-start">
-            <input data-anual-ocultar type="checkbox" checked={ocultar} onChange={(e) => alternar(e.target.checked)} className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-purple-600 cursor-pointer" />
-            <span>Ocultar informações detalhadas</span>
-          </label>
+          <div className="flex flex-col gap-2 self-start items-stretch">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-200 bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-2">
+              <span>Contabilizar</span>
+              <select data-anual-escopo value={escopo} onChange={(e) => setEscopo(e.target.value as ModalidadeAnual)} className="bg-transparent text-emerald-300 font-bold text-xs focus:outline-none cursor-pointer">
+                {ESCOPOS.map((o) => <option key={o.valor} value={o.valor} className="bg-slate-900 text-white">{o.rotulo}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200 select-none bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-2">
+              <input data-anual-ocultar type="checkbox" checked={ocultar} onChange={(e) => alternar(e.target.checked)} className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-purple-600 cursor-pointer" />
+              <span>Ocultar informações detalhadas</span>
+            </label>
+          </div>
         </div>
       </div>
 
       {!ocultar && (semDados ? (
         <div data-anual-vazio className="bg-slate-900 rounded-2xl border border-slate-800 p-8 text-center text-sm text-slate-400">
-          Nenhum faturamento encontrado em {ano}{filtros.canal !== "TODOS" || filtros.modalidade !== "TODAS" ? " para os filtros escolhidos" : ""}. Escolha outro ano ou ajuste os filtros.
+          Nenhum faturamento encontrado em {ano} para {ESCOPOS.find((o) => o.valor === escopo)?.rotulo.toLowerCase()}{canal !== "TODOS" ? ` no canal ${canal}` : ""}. Escolha outro ano, inclua as lojas ou ajuste o canal.
         </div>
       ) : (
         <>
@@ -112,13 +129,13 @@ export default function AnaliseAnual({ database, ano, filtros }: { database: Rec
               <div><span className="text-[10px] text-rose-400 font-bold block">Devoluções</span><strong className="text-sm text-rose-300">− {brl(a.devolucoes)}</strong></div>
               <div><span className="text-[10px] text-emerald-400 font-bold block">Efetivo</span><strong className="text-sm text-emerald-300">{brl(a.acumulado)}</strong></div>
             </div>
-            {a.acumulado > 0 && (
+            {a.acumulado > 0 && escopo === "TODAS" && (
               <div className="mt-4 flex h-3 rounded-full overflow-hidden bg-slate-800" title="E-commerce e lojas físicas">
                 <div style={{ width: `${(a.digital / a.acumulado) * 100}%` }} className="bg-indigo-500" />
                 <div style={{ width: `${(a.fisico / a.acumulado) * 100}%` }} className="bg-emerald-500" />
               </div>
             )}
-            {a.acumulado > 0 && (
+            {a.acumulado > 0 && escopo === "TODAS" && (
               <div className="flex justify-between text-[11px] mt-1.5">
                 <span className="text-indigo-300">E-commerce / Marketplaces: {brlCurto(a.digital)} ({((a.digital / a.acumulado) * 100).toFixed(1)}%)</span>
                 <span className="text-emerald-300">Lojas físicas: {brlCurto(a.fisico)} ({((a.fisico / a.acumulado) * 100).toFixed(1)}%)</span>
