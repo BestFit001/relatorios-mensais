@@ -2,11 +2,12 @@
 // inicial, a geometria (testável sem navegador) e a montagem no canvas do navegador com as fotos do produto.
 // Posição do tipo "cena_ia" = imagem criada por IA; fica TRAVADA até existir um serviço de imagem configurado (lib/provedorImagemIA.ts).
 
-import { MAX_EXTRAS, caixaDoCorpo, caixaTotal, calcularLayoutGuia, corDeFundo, criarMascara, textoMedida, type CaixaFrac, type EdicaoMedidas, type MedidaExtra, type LayoutGuia, type Mascara } from "./guiaMedidas";
+import { MAX_EXTRAS, caixaDoCorpo, caixaTotal, calcularLayoutGuia, corDeFundo, criarMascara, textoMedida, type CaixaFrac, type EdicaoMedidas, type MedidaExtra, type LayoutGuia, type Mascara, type TipografiaMedidas } from "./guiaMedidas";
 import { classificarFundo, removerFundo } from "./recorteFundo";
 import { calcularLayoutBeneficios, colocarProduto, tipoIcone, type MedirTexto, type TipoIcone } from "./layoutBeneficios";
 import type { DadosImagemModelo } from "./beneficiosModelo";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA } from "./promptCena";
+import { ajustarCaixaInteira, ajustarFotoNoQuadro, tamanhoAutomaticoInteira, temAjuste, TAMANHO_AUTO_QUADRO, type AjusteEnquadre } from "./enquadreImagem";
 export type { CaixaFrac } from "./guiaMedidas";
 
 export type TipoImagem = "montagem" | "cena_ia";
@@ -221,6 +222,10 @@ export interface ContextoMontagem {
   modelo?: (Partial<DadosImagemModelo> & { marca?: string }) | null;
   /** preenchido por montarImagem: aviso quando o fundo de alguma foto não pôde ser tirado */
   avisoFundo?: string;
+  /** tamanho/posição do produto escolhidos à mão (foto inteira, detalhe, colagem e benefícios); vazio = automático */
+  enquadre?: AjusteEnquadre | null;
+  /** preenchido por montarImagem: o tamanho (0–100) que o automático usou, para o controle mostrar de onde partiu */
+  tamanhoAuto?: number;
 }
 
 /** Máscara (onde há produto) e corpo detectado de uma foto; calculado uma vez por foto. */
@@ -309,8 +314,14 @@ export function estenderBordas(ctx: CanvasRenderingContext2D, foto: Foto, d: Ret
   if (dr < W && db < H) ctx.drawImage(img, sw - e, sh - e, e, e, dr, db, W - dr, H - db);
 }
 
-const CONDENSADO = 0.84; // fonte do guia é condensada: texto normal comprimido na horizontal
-const FONTE_GUIA = '"Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+// Tipografia da imagem de medidas: a condensada (padrão) ou a mesma da imagem de benefícios (Helvetica Neue, sem comprimir). Vale para a caixa e para os rótulos.
+const TIPOGRAFIAS: Record<TipografiaMedidas, { familia: string; condensado: number }> = {
+  condensada: { familia: '"Arial Narrow", "Helvetica Neue", Arial, sans-serif', condensado: 0.84 },
+  helvetica: { familia: '"Helvetica Neue", Helvetica, Arial, sans-serif', condensado: 1 },
+  arial: { familia: 'Arial, "Helvetica Neue", sans-serif', condensado: 1 },
+};
+let CONDENSADO = TIPOGRAFIAS.condensada.condensado, FONTE_GUIA = TIPOGRAFIAS.condensada.familia; // definidos no início de cada desenho da imagem de medidas
+function escolherTipografia(t?: TipografiaMedidas) { const x = TIPOGRAFIAS[t || "condensada"] || TIPOGRAFIAS.condensada; CONDENSADO = x.condensado; FONTE_GUIA = x.familia; }
 function medirCondensado(ctx: CanvasRenderingContext2D, t: string, px: number, peso = 400) { ctx.font = `${peso} ${px}px ${FONTE_GUIA}`; return ctx.measureText(t).width * CONDENSADO; }
 function textoCond(ctx: CanvasRenderingContext2D, t: string, x: number, y: number, px: number, cor: string, alinhar: "left" | "center" | "right" = "left", peso = 400) {
   ctx.save(); ctx.font = `${peso} ${px}px ${FONTE_GUIA}`; ctx.fillStyle = cor; ctx.textBaseline = "alphabetic";
@@ -328,6 +339,7 @@ function seta(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number,
 /** Monta a imagem de medidas e devolve o layout usado (a tela usa para mostrar/ajustar a caixa do produto). */
 export function desenharGuiaMedidas(ctx: CanvasRenderingContext2D, p: PadraoImagem, foto: Foto, m: MedidasProduto, caixaProduto?: CaixaFrac | null, estender = false, edicao?: EdicaoMedidas | null): LayoutGuia {
   const W = p.largura, H = p.altura; const { mascara, corpo } = analisarFoto(foto);
+  escolherTipografia(edicao?.tipografia);
   const troca = (auto: string, novo?: string) => (novo === undefined ? auto : novo.trim().slice(0, 24)); // texto editado à mão vale; vazio esconde
   const textos = { altura: troca(textoMedida(m.altura), edicao?.textos?.altura), largura: troca(textoMedida(m.largura), edicao?.textos?.largura), comprimento: troca(textoMedida(m.comprimento), edicao?.textos?.comprimento), capacidade: troca(String(m.capacidade || "").trim(), edicao?.textos?.capacidade), extras: extrasValidos(m.extras) };
   const l = calcularLayoutGuia({ edicao: edicao || undefined, W, H, fotoW: foto.largura, fotoH: foto.altura, mascara, corpo: caixaProduto || corpo, textos, medir: (t, px) => medirCondensado(ctx, t, px) });
@@ -419,8 +431,10 @@ export function desenharBeneficios(ctx: CanvasRenderingContext2D, p: PadraoImage
   const d = dadosDosBeneficios(p, c);
   const l = calcularLayoutBeneficios({ W, H, linha1: d.linha1, linha2: d.linha2, beneficios: d.beneficios, medir });
   const cor = p.cor_texto, destaque = p.cor_destaque, f = l.fontes;
-  const caixa = colocarProduto(l, W, H, foto.largura, foto.altura, analisarFoto(foto).mascara);
-  ctx.drawImage(foto.img, caixa.x, caixa.y, caixa.w, caixa.h); // o produto é o maior possível sem encostar no título
+  const caixaAuto = colocarProduto(l, W, H, foto.largura, foto.altura, analisarFoto(foto).mascara);
+  c.tamanhoAuto = tamanhoAutomaticoInteira(caixaAuto, foto.largura, foto.altura, W, H);
+  const caixa = ajustarCaixaInteira(caixaAuto, foto.largura, foto.altura, W, H, c.enquadre); // automático: o maior possível sem encostar no título; à mão: tamanho e posição escolhidos
+  ctx.drawImage(foto.img, caixa.x, caixa.y, caixa.w, caixa.h);
   ctx.textBaseline = "alphabetic"; ctx.fillStyle = cor;
   if (d.linha1) { ctx.font = `300 ${f.linha1}px ${FONTE_BEN}`; ctx.fillText(d.linha1, l.linha1.x, l.linha1.y); }
   if (d.linha2) { ctx.font = `800 ${f.linha2}px ${FONTE_BEN}`; ctx.fillText(d.linha2, l.linha2.x, l.linha2.y); }
@@ -467,14 +481,26 @@ export function montarImagem(p: PadraoImagem, c: ContextoMontagem): HTMLCanvasEl
   const fonte = (px: number, peso = 600) => `${peso} ${Math.round(px * escala)}px "Helvetica Neue", Arial, sans-serif`;
 
   if (fotos.length) {
+    const aj = temAjuste(c.enquadre) ? c.enquadre : null;
+    const naCaixa = (f: Foto, q: Retangulo) => { // foto inteira no retângulo `q`, recortada por ele (mexer no tamanho/posição só muda onde ela cai)
+      const d = ajustarFotoNoQuadro(q, f.largura, f.altura, aj); ctx.save(); ctx.beginPath(); ctx.rect(q.x, q.y, q.w, q.h); ctx.clip(); ctx.drawImage(f.img, d.x, d.y, d.w, d.h); ctx.restore();
+    };
     if (p.layout === "foto_unica") {
-      if (!liso && analisarFoto(fotos[0]).fundo === "cena") desenhar(ctx, fotos[0], { x: 0, y: 0, w: p.largura, h: p.altura }, "cobrir"); // foto de cenário: ocupa a imagem toda
-      else { if (!liso) estenderBordas(ctx, fotos[0], enquadrar(fotos[0].largura, fotos[0].altura, util, "conter").destino, p.largura, p.altura); desenhar(ctx, fotos[0], util, "conter"); }
-    } else if (p.layout === "detalhe") desenhar(ctx, fotos[0], util, "cobrir");
+      const cenario = !liso && analisarFoto(fotos[0]).fundo === "cena";
+      if (cenario) { c.tamanhoAuto = TAMANHO_AUTO_QUADRO; if (aj) naCaixa(fotos[0], { x: 0, y: 0, w: p.largura, h: p.altura }); else desenhar(ctx, fotos[0], { x: 0, y: 0, w: p.largura, h: p.altura }, "cobrir"); } // foto de cenário: ocupa a imagem toda
+      else {
+        const auto = enquadrar(fotos[0].largura, fotos[0].altura, util, "conter").destino; c.tamanhoAuto = tamanhoAutomaticoInteira(auto, fotos[0].largura, fotos[0].altura, p.largura, p.altura);
+        const d = ajustarCaixaInteira(auto, fotos[0].largura, fotos[0].altura, p.largura, p.altura, aj);
+        if (!liso) estenderBordas(ctx, fotos[0], d, p.largura, p.altura);
+        ctx.drawImage(fotos[0].img, d.x, d.y, d.w, d.h);
+      }
+    } else if (p.layout === "detalhe") { c.tamanhoAuto = TAMANHO_AUTO_QUADRO; if (aj) naCaixa(fotos[0], util); else desenhar(ctx, fotos[0], util, "cobrir"); }
     else if (p.layout === "colagem") {
       const grade = gradeColagem(fotos.length, util, Math.round(16 * escala));
       grade.forEach((cx, i) => {
-        ctx.save(); ctx.beginPath(); ctx.rect(cx.x, cx.y, cx.w, cx.h); ctx.clip(); desenhar(ctx, fotos[i], cx, "cobrir"); ctx.restore();
+        c.tamanhoAuto = TAMANHO_AUTO_QUADRO;
+        if (aj) naCaixa(fotos[i], cx);
+        else { ctx.save(); ctx.beginPath(); ctx.rect(cx.x, cx.y, cx.w, cx.h); ctx.clip(); desenhar(ctx, fotos[i], cx, "cobrir"); ctx.restore(); }
         if (liso) { ctx.save(); ctx.strokeStyle = "#e4e4e4"; ctx.lineWidth = Math.max(1.5, 2 * escala); ctx.strokeRect(cx.x, cx.y, cx.w, cx.h); ctx.restore(); } // fundo branco: o contorno separa as fotos
       });
     } else if (p.layout === "medidas") {

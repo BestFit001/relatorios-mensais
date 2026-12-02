@@ -80,8 +80,11 @@ export interface TextosGuia { altura?: string; largura?: string; comprimento?: s
 export const linhasDoGuia = (t: TextosGuia): number => (t.altura ? 1 : 0) + (t.largura ? 1 : 0) + (t.comprimento ? 1 : 0) + (t.extras?.length || 0);
 /** Ajuste manual de um elemento da imagem de medidas. dx/dy: deslocamento em fração da largura/altura da imagem. */
 export interface AjusteElemento { ocultar?: boolean; dx?: number; dy?: number }
+/** Letra da imagem de medidas: condensada (padrão), a mesma da imagem de benefícios (Helvetica Neue) ou Arial. */
+export type TipografiaMedidas = "condensada" | "helvetica" | "arial";
 /** Edição manual da imagem de medidas, aplicada por cima do layout automático. Tudo é opcional: o que não vier fica automático. */
 export interface EdicaoMedidas {
+  tipografia?: TipografiaMedidas;
   /** fator: tamanho do produto (0,3 a 1; vazio = o maior que cabe); dx/dy deslocam o produto junto com as setas e os rótulos */
   produto?: { fator?: number; dx?: number; dy?: number };
   /** multiplica o tamanho dos textos dos rótulos (0,6 a 1,6) */
@@ -164,7 +167,7 @@ export function calcularLayoutGuia(e: EntradaGuia): LayoutGuia {
   let l = automatico();
   const ed = e.edicao, pr = ed?.produto;
   if (pr && (pr.fator != null || pr.dx || pr.dy)) { // tamanho/posição do produto escolhidos à mão
-    const fator = Math.min(1, Math.max(0.3, pr.fator ?? l.fator));
+    const fator = Math.min(1, Math.max(0.05, pr.fator ?? l.fator));
     const m = montar(e, fator, { dx: pr.dx || 0, dy: pr.dy || 0 }).l; l = { ...m, limpo: bate(m) === 0 };
   }
   return ed ? aplicarEdicao(l, e) : l;

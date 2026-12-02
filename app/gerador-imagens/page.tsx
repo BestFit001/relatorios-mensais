@@ -12,7 +12,8 @@ import {
 } from "../../lib/imagensAnuncio";
 import { extrairQuadros, quadrosIniciais, type Quadro } from "../../lib/videoQuadros";
 import * as XLSX from "xlsx";
-import { MAX_EXTRAS, textoMedida, type EdicaoMedidas } from "../../lib/guiaMedidas";
+import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
+import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
 import { chaveProduto, emLotes, linhasUnicas, linhaDoProduto, modelosDaPlanilha, MARCA_PADRAO, type ModeloPadrao } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
@@ -22,13 +23,14 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", proces
 
 interface FotoEnviada extends Foto { url: string; nome: string }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
-interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string }
+interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
 interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any }
 interface PreviaProdutos { arquivo: string; modelos: (ModeloPadrao & { marcada: boolean })[]; ignoradas: number }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
-interface AjusteMedidas { foto?: number; corpo?: CaixaFrac; edicao?: EdicaoMedidas }
+interface AjusteMedidas { foto?: number; corpo?: CaixaFrac; edicao?: EdicaoMedidas; enquadre?: AjusteEnquadre }
+type Detalhe = FotoEnviada & { base64: string; mime: string; posicoes: number[] | null }   // posicoes: em quais imagens (Cena IA) entra; null = em todas
 interface StatusIA { configurado: boolean; mensagem: string }
 
 const ROTULO_LOGO: Record<LogoPosicao, string> = {
@@ -62,13 +64,21 @@ function fotoReduzida(f: Foto, maxLado = 1024, qualidade = 0.85): { base64: stri
   return { base64: c.toDataURL("image/jpeg", qualidade).split(",")[1], mime: "image/jpeg" };
 }
 
-/** Controle deslizante com nome e valor, usado na edição da imagem de medidas. */
+/** Controle deslizante com nome e valor; o número ao lado também pode ser digitado. Usado na edição das imagens. */
 function Desliza({ rot, id, min, max, valor, unidade = "%", onMudar }: { rot: string; id: string; min: number; max: number; valor: number; unidade?: string; onMudar: (v: number) => void }) {
+  const atual = Math.min(max, Math.max(min, Math.round(valor)));
+  const [txt, setTxt] = useState(String(atual));
+  useEffect(() => { if (Number(txt) !== atual) setTxt(String(atual)); }, [atual]); // mudou por fora (arrastar a imagem, voltar ao automático)
   return (
     <label className="flex items-center gap-2">
       <span className="w-28 shrink-0">{rot}</span>
-      <input data-gi-ed={id} type="range" min={min} max={max} value={Math.min(max, Math.max(min, Math.round(valor)))} onChange={(e) => onMudar(Number(e.target.value))} className="flex-1" />
-      <span className="w-10 text-right tabular-nums text-gray-400">{Math.round(valor)}{unidade}</span>
+      <input data-gi-ed={id} type="range" min={min} max={max} value={atual} onChange={(e) => onMudar(Number(e.target.value))} className="flex-1" />
+      <span className="flex items-center gap-0.5 text-gray-400">
+        <input data-gi-num={id} type="number" min={min} max={max} value={txt} aria-label={`${rot} (número)`}
+          onChange={(e) => { setTxt(e.target.value); if (e.target.value !== "" && Number.isFinite(Number(e.target.value))) onMudar(limitar(Number(e.target.value), min, max)); }}
+          onBlur={() => setTxt(String(atual))}
+          className="w-14 bg-[#0d0f18] border border-gray-700 rounded px-1 py-0.5 text-right tabular-nums text-gray-200" />{unidade}
+      </span>
     </label>
   );
 }
@@ -116,7 +126,7 @@ export default function GeradorImagensPage() {
   const [statusIA, setStatusIA] = useState<StatusIA>({ configurado: false, mensagem: "Verificando o serviço de imagem…" });
   const [quadros, setQuadros] = useState<Quadro[]>([]);
   const [quadrosSel, setQuadrosSel] = useState<number[]>([]);
-  const [detalhes, setDetalhes] = useState<(FotoEnviada & { base64: string; mime: string })[]>([]);
+  const [detalhes, setDetalhes] = useState<Detalhe[]>([]);
   const [textoLogo, setTextoLogo] = useState("");
   const [lendoVideo, setLendoVideo] = useState(false);
   const [canva, setCanva] = useState<{ chaves: boolean; conectado: boolean; mensagem: string }>({ chaves: false, conectado: false, mensagem: "Verificando o Canva…" });
@@ -135,6 +145,10 @@ export default function GeradorImagensPage() {
   const [modeloId, setModeloId] = useState("");
   const [dadosModelo, setDadosModelo] = useState<DadosModelo>(DADOS_VAZIOS);
   const [qtdBeneficios, setQtdBeneficios] = useState(4);
+  const posicoesCena = padroes.filter((x) => x.tipo === "cena_ia" && x.ativo).map((x) => x.posicao);
+  const [fotoBeneficios, setFotoBeneficios] = useState(0);   // 0 = automática; senão, o número da foto usada na imagem de benefícios
+  const fotoBeneficiosRef = useRef(0);
+  const [arrastando, setArrastando] = useState<number | null>(null);
 
   async function carregarMarcas(manter?: string) {
     const [a, b] = await Promise.all([supabase.from("produtos_imagens").select("marca"), supabase.from("padroes_imagens").select("marca")]);
@@ -175,8 +189,8 @@ export default function GeradorImagensPage() {
     const livres = MAX_DETALHES - detalhes.length;
     if (!arquivos.length || livres <= 0) return;
     try {
-      const novas: (FotoEnviada & { base64: string; mime: string })[] = [];
-      for (const a of arquivos.slice(0, livres)) { const f = await carregarFoto(a); novas.push({ ...f, nome: a.name, ...fotoReduzida(f, 1280, 0.9) }); }
+      const novas: Detalhe[] = [];
+      for (const a of arquivos.slice(0, livres)) { const f = await carregarFoto(a); novas.push({ ...f, nome: a.name, ...fotoReduzida(f, 1280, 0.9), posicoes: null }); }
       setDetalhes((l) => [...l, ...novas]);
     } catch (err: any) { setMsg("Não consegui abrir a foto de detalhe: " + (err?.message || err)); }
   }
@@ -367,15 +381,17 @@ export default function GeradorImagensPage() {
     setOcupado("Montando as imagens…");
   }
   /** Monta uma imagem do tipo "montagem"; na de medidas aceita foto e caixa do produto escolhidas à mão. */
-  async function montarUma(p: PadraoImagem, ajuste?: AjusteMedidas): Promise<{ blob: Blob; guia?: GuiaUsado; semLogo: boolean; aviso?: string }> {
+  async function montarUma(p: PadraoImagem, ajuste?: AjusteMedidas): Promise<{ blob: Blob; guia?: GuiaUsado; semLogo: boolean; aviso?: string; fotoUsada: number; tamanhoAuto?: number }> {
     const logo = await carregarLogo(p);
-    const usado: PadraoImagem = p.layout === "medidas" && ajuste?.foto ? { ...p, fotos: [ajuste.foto] } : p;
+    // foto escolhida à mão (qualquer imagem de uma foto só); na de benefícios vale também a escolha feita na seção de benefícios
+    const fotoEscolhida = ajuste?.foto ?? (p.layout === "beneficios" && fotoBeneficiosRef.current > 0 ? fotoBeneficiosRef.current : undefined);
+    const usado: PadraoImagem = p.layout !== "colagem" && fotoEscolhida && fotoEscolhida <= fotos.length ? { ...p, fotos: [fotoEscolhida] } : p;
     await prepararRecortes(usado);
-    const ctxM = { fotos, logo, medidas, caixaProduto: ajuste?.corpo || null, edicaoMedidas: ajuste?.edicao || null, modelo: { ...dadosModelo, marca: modeloAtual?.marca || marca } } as Parameters<typeof montarImagem>[1];
+    const ctxM = { fotos, logo, medidas, caixaProduto: ajuste?.corpo || null, edicaoMedidas: ajuste?.edicao || null, enquadre: ajuste?.enquadre || null, modelo: { ...dadosModelo, marca: modeloAtual?.marca || marca } } as Parameters<typeof montarImagem>[1];
     const canvas = montarImagem(usado, ctxM);
     const blob = await canvasParaBlob(canvas, p.formato);
     const g = ctxM.layoutGuia;
-    return { blob, guia: g ? { foto: (fotosDaPosicao(usado, fotos.length)[0] ?? 0) + 1, corpo: ajuste?.corpo || { x0: (g.corpo.x - g.foto.x) / g.foto.w, y0: (g.corpo.y - g.foto.y) / g.foto.h, x1: (g.corpo.x + g.corpo.w - g.foto.x) / g.foto.w, y1: (g.corpo.y + g.corpo.h - g.foto.y) / g.foto.h }, limpo: g.limpo, fator: g.fator } : undefined, semLogo: !!p.logo_url && !logo, aviso: ctxM.avisoFundo };
+    return { blob, guia: g ? { foto: (fotosDaPosicao(usado, fotos.length)[0] ?? 0) + 1, corpo: ajuste?.corpo || { x0: (g.corpo.x - g.foto.x) / g.foto.w, y0: (g.corpo.y - g.foto.y) / g.foto.h, x1: (g.corpo.x + g.corpo.w - g.foto.x) / g.foto.w, y1: (g.corpo.y + g.corpo.h - g.foto.y) / g.foto.h }, limpo: g.limpo, fator: g.fator } : undefined, semLogo: !!p.logo_url && !logo, aviso: ctxM.avisoFundo, fotoUsada: (fotosDaPosicao(usado, fotos.length)[0] ?? 0) + 1, tamanhoAuto: ctxM.tamanhoAuto };
   }
   async function ajustarMedidas(posicao: number, mudanca: AjusteMedidas) {
     const p = padroes.find((x) => x.posicao === posicao); if (!p) return;
@@ -385,11 +401,49 @@ export default function GeradorImagensPage() {
     try {
       const r = await montarUma(p, novo);
       if (minha !== seqAjuste.current[posicao]) return; // chegou um ajuste mais novo
-      setResultados((lista) => lista.map((x) => { if (x.posicao !== posicao) return x; if (x.url) URL.revokeObjectURL(x.url); return { ...x, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso }; }));
-    } catch (e: any) { setMsg("Não consegui refazer a imagem de medidas: " + (e?.message || e)); }
+      setResultados((lista) => lista.map((x) => { if (x.posicao !== posicao) return x; if (x.url) URL.revokeObjectURL(x.url); return { ...x, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto }; }));
+    } catch (e: any) { setMsg("Não consegui refazer a imagem: " + (e?.message || e)); }
   }
   /** Muda só a edição manual da imagem de medidas (tamanho/posição do produto, guia, rótulos, textos). */
   const editarMedidas = (posicao: number, f: (e: EdicaoMedidas) => EdicaoMedidas) => ajustarMedidas(posicao, { edicao: f(ajustesRef.current[posicao]?.edicao || {}) });
+  /** Tamanho e posição do produto nas imagens que não são a de medidas (foto inteira, detalhe, colagem, benefícios). */
+  const ajustarEnquadre = (posicao: number, mudanca: AjusteEnquadre) => ajustarMedidas(posicao, { enquadre: mesclarEnquadre(ajustesRef.current[posicao]?.enquadre, mudanca) });
+  /** Posição do produto (fração da imagem); na imagem de medidas desloca o produto junto com as setas e os rótulos. */
+  const moverProduto = (posicao: number, medidasImg: boolean, dx: number, dy: number) => medidasImg
+    ? editarMedidas(posicao, (e) => ({ ...e, produto: { ...e.produto, dx: limitar(dx, -0.3, 0.3), dy: limitar(dy, -0.3, 0.3) } }))
+    : ajustarEnquadre(posicao, { dx, dy });
+  // Arrastar com o mouse (ou o dedo): a imagem é refeita enquanto se move; só o último movimento vale
+  const arraste = useRef<{ posicao: number; medidas: boolean; x0: number; y0: number; dx0: number; dy0: number; w: number; h: number; rodando: boolean; ultimo: { dx: number; dy: number } | null } | null>(null);
+  function iniciarArraste(e: React.PointerEvent<HTMLDivElement>, r: Resultado) {
+    if (!r.url || !r.montagem || e.button > 0) return;
+    const caixa = e.currentTarget.getBoundingClientRect(); if (caixa.width <= 0 || caixa.height <= 0) return;
+    const aj = ajustesRef.current[r.posicao]; const medidasImg = !!r.guia;
+    const base = medidasImg ? { dx: aj?.edicao?.produto?.dx || 0, dy: aj?.edicao?.produto?.dy || 0 } : { dx: aj?.enquadre?.dx || 0, dy: aj?.enquadre?.dy || 0 };
+    arraste.current = { posicao: r.posicao, medidas: medidasImg, x0: e.clientX, y0: e.clientY, dx0: base.dx, dy0: base.dy, w: caixa.width, h: caixa.height, rodando: false, ultimo: null };
+    e.currentTarget.setPointerCapture(e.pointerId); setArrastando(r.posicao);
+  }
+  async function moverArraste(e: React.PointerEvent<HTMLDivElement>) {
+    const a = arraste.current; if (!a) return;
+    a.ultimo = { dx: a.dx0 + (e.clientX - a.x0) / a.w, dy: a.dy0 + (e.clientY - a.y0) / a.h };
+    if (a.rodando) return; a.rodando = true;
+    while (a.ultimo) { const v = a.ultimo; a.ultimo = null; await moverProduto(a.posicao, a.medidas, v.dx, v.dy); }
+    a.rodando = false;
+  }
+  function soltarArraste() { arraste.current = null; setArrastando(null); }
+  /** Foto escolhida na seção de benefícios: vale ao gerar e já refaz a imagem de benefícios que estiver na tela. */
+  function mudarFotoBeneficios(n: number) {
+    fotoBeneficiosRef.current = n; setFotoBeneficios(n);
+    padroes.filter((p) => p.layout === "beneficios" && resultados.some((r) => r.posicao === p.posicao && r.url)).forEach((p) => ajustarMedidas(p.posicao, { foto: n || undefined }));
+  }
+  /** Marca/desmarca em quais imagens (Cena IA) a foto de close da etiqueta/logo é usada. null = em todas. */
+  function alternarPosicaoDetalhe(i: number, posicao: number) {
+    const cenas = padroes.filter((p) => p.tipo === "cena_ia" && p.ativo).map((p) => p.posicao);
+    setDetalhes((l) => l.map((d, k) => {
+      if (k !== i) return d;
+      const atual = d.posicoes ?? cenas; const novo = atual.includes(posicao) ? atual.filter((x) => x !== posicao) : [...atual, posicao].sort((a, b) => a - b);
+      return { ...d, posicoes: cenas.length > 0 && cenas.every((x) => novo.includes(x)) ? null : novo };
+    }));
+  }
   /** Prompt final da cena: preenche {{titulo}}, {{beneficios}}, {{altura}}… com o modelo escolhido e junta o prompt negativo ("não pode acontecer"). */
   function promptDaCena(p: PadraoImagem, refs?: RefsDoPedido): string {
     return montarPromptCena(p.prompt_ia, p.prompt_negativo, {
@@ -407,7 +461,7 @@ export default function GeradorImagensPage() {
           const idx = fotosDaPosicao(p, fotos.length);
           const refsFotos = (idx.length ? idx : [0]).slice(0, 4).map((i) => fotoReduzida(fotos[i] ?? fotos[0]));
           const refsQuadros = quadrosSel.map((i) => quadros[i]).filter(Boolean).map((q) => ({ base64: q.base64, mime: q.mime }));
-          const refsDetalhes = detalhes.map((d) => ({ base64: d.base64, mime: d.mime }));
+          const refsDetalhes = detalhes.filter((d) => d.posicoes === null || d.posicoes.includes(p.posicao)).map((d) => ({ base64: d.base64, mime: d.mime }));   // só os closes marcados para esta imagem
           const refs = [...refsFotos, ...refsDetalhes, ...refsQuadros]; // fotos principais, depois close da etiqueta/logo e, por último, os quadros do vídeo (só complemento)
           const blob = await cenaPeloCanva(promptDaCena(p, { fotos: refsFotos.length, quadros: refsQuadros.length, detalhes: refsDetalhes.length, textoLogo }), refs, p.largura, p.altura);
           return { ...base, blob, url: URL.createObjectURL(blob), aviso: !modeloAtual && /\{\{/.test(p.prompt_ia) ? "Sem modelo escolhido: a cena foi pedida sem título, benefícios e medidas do produto." : undefined };
@@ -424,7 +478,7 @@ export default function GeradorImagensPage() {
       } catch (e: any) { return { ...base, erro: String(e?.message || e) }; }
     }
     const r = await montarUma(p, ajuste);
-    return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso };
+    return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso, montagem: true, layout: p.layout, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto };
   }
   async function gerar() {
     setMsg(""); setResultados([]); setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
@@ -582,6 +636,14 @@ export default function GeradorImagensPage() {
                       <div key={d.url} data-gi-detalhe className="relative w-24">
                         <img src={d.url} alt={d.nome} className="w-24 h-24 object-cover rounded-lg border border-gray-700" />
                         <button type="button" onClick={() => setDetalhes((l) => { URL.revokeObjectURL(l[i].url); return l.filter((_, k) => k !== i); })} className="absolute top-1 right-1 bg-black/70 hover:bg-red-700 text-xs w-5 h-5 rounded cursor-pointer" aria-label="Remover foto de detalhe">×</button>
+                        <div data-gi-detalhe-posicoes={i} className="mt-1 space-y-0.5 text-[11px] text-gray-300">
+                          <p className="text-gray-400">Usar nas imagens:</p>
+                          {posicoesCena.length === 0 ? <p className="text-amber-300">Nenhuma imagem de Cena (IA) ativa.</p>
+                            : posicoesCena.map((n) => (
+                              <label key={n} className="flex items-center gap-1 cursor-pointer">
+                                <input type="checkbox" data-gi-detalhe-pos={`${i}-${n}`} checked={d.posicoes === null || d.posicoes.includes(n)} onChange={() => alternarPosicaoDetalhe(i, n)} /> Imagem {n}
+                              </label>))}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -661,6 +723,11 @@ export default function GeradorImagensPage() {
                       <button type="button" data-gi-salvar-modelo onClick={salvarDadosModelo} disabled={!!ocupado} className={`${botao} bg-gray-700 hover:bg-gray-600 text-white py-1.5`}>Salvar no modelo</button>
                     </div>
                   </div>
+                  <label className="flex items-center gap-2 text-xs text-gray-300">Foto usada na imagem de benefícios
+                    <select data-gi-ben-foto value={fotoBeneficios} onChange={(e) => mudarFotoBeneficios(Number(e.target.value))} className="bg-[#0d0f18] border border-gray-700 rounded px-2 py-1">
+                      <option value={0}>Automática</option>
+                      {fotos.map((_, i) => <option key={i} value={i + 1}>Foto {i + 1}</option>)}
+                    </select></label>
                   <div className="grid md:grid-cols-2 gap-3">
                     <input data-gi-linha1 value={dadosModelo.linha1} onChange={(e) => setDadosModelo((d) => ({ ...d, linha1: e.target.value }))} placeholder="Título, linha 1 (fina) — ex.: Touca" className={campo} />
                     <input data-gi-linha2 value={dadosModelo.linha2} onChange={(e) => setDadosModelo((d) => ({ ...d, linha2: e.target.value }))} placeholder="Título, linha 2 (grossa) — ex.: Flat Swim Cap" className={campo} />
@@ -692,7 +759,12 @@ export default function GeradorImagensPage() {
                   {resultados.map((r) => (
                     <div key={r.posicao} data-gi-imagem={r.posicao} className="bg-[#0d0f18] border border-gray-800 rounded-xl p-3 space-y-2">
                       <p className="text-sm font-semibold">{r.posicao}. {r.nome}</p>
-                      {r.url ? <img src={r.url} alt={r.nome} className="w-full rounded-lg border border-gray-800 bg-white" />
+                      {r.url ? (
+                        <div data-gi-arraste={r.posicao} onPointerDown={(e) => iniciarArraste(e, r)} onPointerMove={moverArraste} onPointerUp={soltarArraste} onPointerCancel={soltarArraste}
+                          title={r.montagem ? "Arraste para mover o produto" : undefined} style={{ touchAction: r.montagem ? "none" : undefined }}
+                          className={`relative ${r.montagem ? (arrastando === r.posicao ? "cursor-grabbing" : "cursor-grab") : ""}`}>
+                          <img src={r.url} alt={r.nome} draggable={false} className="w-full rounded-lg border border-gray-800 bg-white select-none" />
+                        </div>)
                         : <div data-gi-travada className="aspect-square flex items-center justify-center text-center text-sm text-gray-400 border border-dashed border-gray-700 rounded-lg p-4">
                             {r.travada ? `🔒 ${r.travada}` : `⚠️ ${r.erro || "não gerou"}`}
                           </div>}
@@ -706,6 +778,23 @@ export default function GeradorImagensPage() {
                         </span>
                       </div>
                       {r.aviso && <p data-gi-aviso className="text-xs text-amber-300">{r.aviso}</p>}
+                      {r.montagem && !r.guia && r.url && (() => {
+                        const enq = ajustes[r.posicao]?.enquadre; const tam = enq?.tamanho ?? r.tamanhoAuto ?? 50;
+                        return (
+                          <div data-gi-enquadre={r.posicao} className="border-t border-gray-800 pt-2 space-y-1 text-xs text-gray-300">
+                            <p className="text-gray-400">Arraste a imagem com o mouse para mover o produto, ou use os controles. O que você muda vale só para esta imagem.</p>
+                            {r.layout !== "colagem" && fotos.length > 1 && (
+                              <label className="flex items-center gap-2">Foto usada
+                                <select data-gi-ajuste-foto value={r.fotoUsada || 1} onChange={(e) => ajustarMedidas(r.posicao, { foto: Number(e.target.value) })} className="bg-[#0d0f18] border border-gray-700 rounded px-2 py-1">
+                                  {fotos.map((_, i) => <option key={i} value={i + 1}>Foto {i + 1}</option>)}
+                                </select></label>)}
+                            <Desliza rot="Tamanho (0–100)" id="enq-tamanho" min={1} max={100} unidade="" valor={tam} onMudar={(v) => ajustarEnquadre(r.posicao, { tamanho: v })} />
+                            <Desliza rot="Mover ← →" id="enq-dx" min={-50} max={50} valor={(enq?.dx || 0) * 100} onMudar={(v) => ajustarEnquadre(r.posicao, { dx: v / 100 })} />
+                            <Desliza rot="Mover ↑ ↓" id="enq-dy" min={-50} max={50} valor={(enq?.dy || 0) * 100} onMudar={(v) => ajustarEnquadre(r.posicao, { dy: v / 100 })} />
+                            {enq && <button type="button" data-gi-enq-reset onClick={() => ajustarMedidas(r.posicao, { enquadre: undefined })} className="text-amber-300 hover:text-amber-200 cursor-pointer">Voltar ao automático</button>}
+                          </div>
+                        );
+                      })()}
                       {r.guia && (
                         <div data-gi-ajuste className="border-t border-gray-800 pt-2 space-y-2 text-xs text-gray-300">
                           {!r.guia.limpo && !ajustes[r.posicao]?.edicao && <p className="text-amber-300">As medidas não couberam sem encostar no produto. Use outra foto ou ajuste a caixa abaixo.</p>}
@@ -713,7 +802,8 @@ export default function GeradorImagensPage() {
                             <select data-gi-ajuste-foto value={r.guia.foto} onChange={(e) => ajustarMedidas(r.posicao, { foto: Number(e.target.value) })} className="bg-[#0d0f18] border border-gray-700 rounded px-2 py-1">
                               {fotos.map((_, i) => <option key={i} value={i + 1}>Foto {i + 1}</option>)}
                             </select></label>
-                          <p className="text-gray-400">Caixa do corpo do produto (onde as setas encostam). Ajuste se alguma seta ficou fora do lugar:</p>
+                          <p className="text-gray-400">Arraste a imagem com o mouse para mover o produto. A caixa abaixo é o corpo do produto (onde as setas encostam); ajuste se alguma seta ficou fora do lugar:</p>
+                          
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                             {([["x0", "Esquerda"], ["x1", "Direita"], ["y0", "Topo"], ["y1", "Base"]] as const).map(([k, rot]) => (
                               <label key={k} className="flex items-center gap-2">{rot}
@@ -732,9 +822,15 @@ export default function GeradorImagensPage() {
                                   <p className="text-gray-400">Tudo é opcional: o que você não mexer continua automático. O que você muda vale só para esta imagem.</p>
                                   <div className="space-y-1">
                                     <p className="font-semibold text-gray-200">Produto</p>
-                                    <Desliza rot="Tamanho" id="produto-fator" min={30} max={100} valor={(pr.fator ?? r.guia!.fator) * 100} onMudar={(v) => ped((e) => ({ ...e, produto: { ...e.produto, fator: v / 100 } }))} />
+                                    <Desliza rot="Tamanho (0–100)" id="produto-fator" min={5} max={100} unidade="" valor={(pr.fator ?? r.guia!.fator) * 100} onMudar={(v) => ped((e) => ({ ...e, produto: { ...e.produto, fator: v / 100 } }))} />
                                     <Desliza rot="Mover ← →" id="produto-dx" min={-30} max={30} valor={(pr.dx || 0) * 100} onMudar={(v) => ped((e) => ({ ...e, produto: { ...e.produto, dx: v / 100 } }))} />
                                     <Desliza rot="Mover ↑ ↓" id="produto-dy" min={-30} max={30} valor={(pr.dy || 0) * 100} onMudar={(v) => ped((e) => ({ ...e, produto: { ...e.produto, dy: v / 100 } }))} />
+                                    <label className="flex items-center gap-2"><span className="w-28 shrink-0">Tipografia</span>
+                                      <select data-gi-ed="tipografia" value={ed.tipografia || "condensada"} onChange={(e) => ped((x) => ({ ...x, tipografia: e.target.value as TipografiaMedidas }))} className="bg-[#0d0f18] border border-gray-700 rounded px-2 py-1">
+                                        <option value="condensada">Condensada (padrão)</option>
+                                        <option value="helvetica">Helvetica Neue (a dos benefícios)</option>
+                                        <option value="arial">Arial</option>
+                                      </select></label>
                                     <Desliza rot="Tamanho do texto" id="fonte" min={60} max={160} valor={(ed.fonte || 1) * 100} onMudar={(v) => ped((e) => ({ ...e, fonte: v / 100 }))} />
                                   </div>
                                   <div className="space-y-1">
