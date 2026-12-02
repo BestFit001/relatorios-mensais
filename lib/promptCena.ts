@@ -94,11 +94,48 @@ export function textoDasReferencias(r: RefsDoPedido): string {
   return partes.join(" ");
 }
 
+/**
+ * Como ESTE tipo de produto é usado de verdade, para a cena não sair com pose sem sentido (garrafa segurada pela tampa, apontando para cima, mochila no braço etc.).
+ * Reconhece o tipo pelo título e pela categoria do modelo escolhido; tipo desconhecido não recebe nada (vale o resto do prompt).
+ */
+const USOS: { chaves: RegExp; tipo: string; uso: string }[] = [
+  { chaves: /garrafa|squeeze|caneca|copo termico|copo/, tipo: "bottle",
+    uso: "This product is a drinking bottle. Show it the way people really use a bottle: held upright in one relaxed hand by its body at waist or chest height, or the person drinking from it, or the bottle standing on a bench, table, towel or sand next to the person, or in a bag side pocket. Never hold it up by the cap or the neck, never balance it on an open palm pointing upward, never lift it like a trophy or a torch, and never show it upside down or lying in the air. Keep the lid closed (unless drinking), and keep the whole bottle and its print clearly visible." },
+  { chaves: /pochete|pouch/, tipo: "waist bag",
+    uso: "This product is a waist bag (fanny pack). Show it worn the way it is really worn: fastened around the waist or crossed over the chest, sitting flat against the body with the strap fastened, zipper side facing outward. Do not hold it in the hand or hang it from a finger." },
+  { chaves: /cooler|termic[ao] (de )?(bolsa|lancheira)|bolsa termica|lancheira|lunch/, tipo: "cooler bag",
+    uso: "This product is an insulated cooler bag. Show it carried by its handle or shoulder strap in a picnic, beach or park moment, or standing closed on a surface (a picnic blanket, a bench, the sand) next to the person. Do not wear it like a backpack unless it clearly has backpack straps. Keep it upright, closed and fully visible." },
+  { chaves: /mochila|backpack/, tipo: "backpack",
+    uso: "This product is a backpack. Show it worn the way a backpack is worn: on the back with both straps over the shoulders, in a three-quarter back or side view that shows the print on the front panel and the straps, or carried by the top handle at the side. Do not carry it like a handbag, and do not drag it." },
+  { chaves: /\bmala\b|valise|trolley/, tipo: "suitcase",
+    uso: "This product is a travel bag or suitcase. Show it standing upright next to the person, held by its handle at the side (pulled if it has wheels), or being carried by its handles, in a travel moment. Keep the whole bag visible with its print and straps." },
+  { chaves: /necessaire|nécessaire|estojo|porta objetos|case /, tipo: "pouch",
+    uso: "This product is a small pouch or case. Show it held in one hand at waist or chest height, or placed on a table, bench or towel with a few matching everyday items (never covering the print), zipper closed or slightly open. It is not worn on the body." },
+  { chaves: /bolsa|bag\b|tote|sacola|ecobag/, tipo: "handbag",
+    uso: "This product is a handbag. Show it the way a handbag is carried: on the shoulder, crossed over the body, or held by the handle(s) at the side of the body, with the print facing the camera and the handle or strap lying naturally. Do not hold it up in the air." },
+  { chaves: /touca|natacao/, tipo: "swim cap",
+    uso: "This product is a swim cap. Show it worn on the head, snug, in a pool or beach moment." },
+  { chaves: /toalha/, tipo: "towel",
+    uso: "This product is a towel. Show it draped over the shoulders, laid out on sand or a lounger, or held folded, with the print visible." },
+];
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export function usoNaturalDoProduto(d: Pick<DadosPrompt, "titulo" | "categoria">): string {
+  const titulo = semAcento(limpo(d.titulo)), categoria = semAcento(limpo(d.categoria));
+  // o tipo do produto é a primeira palavra-chave do título ("Mochila Porta Garrafa" é mochila); depois vem a categoria e, por último, o título todo
+  const escopos = [titulo.split(" ").slice(0, 3).join(" "), categoria.split(">").pop() || "", titulo, categoria].filter((t) => t.trim());
+  for (const t of escopos) {
+    let melhor: { i: number; uso: string } | null = null;
+    for (const u of USOS) { const m = t.match(u.chaves); if (m && m.index !== undefined && (!melhor || m.index < melhor.i)) melhor = { i: m.index, uso: u.uso }; }
+    if (melhor) return `Product-specific use (follow this, it overrides any other pose idea): ${melhor.uso}`;
+  }
+  return "";
+}
+
 /** Texto final enviado ao gerador: o prompt com os dados do produto + as proibições (uma por linha vira um item). */
 export function montarPromptCena(positivo: string, negativo: string | null | undefined, d: DadosPrompt, refs?: RefsDoPedido): string {
   let base = preencherPrompt(positivo, d);
-  const complemento = refs ? textoDasReferencias(refs) : "";
-  if (complemento) { // logo depois do primeiro parágrafo
+  const complemento = [usoNaturalDoProduto(d), refs ? textoDasReferencias(refs) : ""].filter(Boolean).join("\n\n"); // o uso do produto e as referências entram logo depois do primeiro parágrafo
+  if (complemento) {
     const corte = base.indexOf("\n\n");
     base = corte < 0 ? `${base}\n\n${complemento}` : `${base.slice(0, corte)}\n\n${complemento}${base.slice(corte)}`;
   }

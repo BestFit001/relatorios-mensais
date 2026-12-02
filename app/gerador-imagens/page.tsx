@@ -155,6 +155,7 @@ export default function GeradorImagensPage() {
   const [fotoBeneficios, setFotoBeneficios] = useState(0);   // 0 = automática; senão, o número da foto usada na imagem de benefícios
   const fotoBeneficiosRef = useRef(0);
   const [arrastando, setArrastando] = useState<number | null>(null);
+  const [fotosCena, setFotosCena] = useState<Record<number, number[]>>({});   // Cena (IA): quais fotos (1..N) vão como referência, por imagem; vazio = automático
 
   async function carregarMarcas(manter?: string) {
     const [a, b] = await Promise.all([supabase.from("produtos_imagens").select("marca"), supabase.from("padroes_imagens").select("marca")]);
@@ -469,6 +470,35 @@ export default function GeradorImagensPage() {
       return { ...d, posicoes: novo.length === cenas.length && cenas.every((x) => novo.includes(x)) ? null : novo };
     }));
   }
+  /** Fotos (índices 0-based) que a Cena (IA) usa como referência: as marcadas na tela ou, sem marcação, o automático do padrão. */
+  const fotosDaCena = (p: PadraoImagem) => {
+    const marcadas = (fotosCena[p.posicao] || []).filter((n) => n >= 1 && n <= fotos.length).sort((a, b) => a - b).map((n) => n - 1);
+    return marcadas.length ? marcadas.slice(0, 4) : fotosDaPosicao(p, fotos.length);
+  };
+  const alternarFotoCena = (posicao: number, n: number) => setFotosCena((m) => {
+    const atual = m[posicao] || []; const novo = atual.includes(n) ? atual.filter((x) => x !== n) : atual.length >= 4 ? atual : [...atual, n];
+    return { ...m, [posicao]: novo };
+  });
+  /** Escolha das fotos de referência da Cena (IA): miniaturas clicáveis; nenhuma marcada = automático. */
+  const escolhaFotosCena = (p: PadraoImagem, depois?: boolean) => (
+    <div data-gi-cena-fotos={p.posicao} className="space-y-1 text-xs text-gray-300">
+      <p className="text-gray-400">{depois ? "Fotos usadas como referência (depois de mudar, clique em ↻ Regerar):" : `Imagem ${p.posicao} (${p.nome || "Cena (IA)"}): escolha a(s) foto(s) que a IA vai usar como referência.`}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {fotos.map((f, i) => {
+          const marcada = (fotosCena[p.posicao] || []).includes(i + 1);
+          return (
+            <button type="button" key={f.url} data-gi-cena-foto={`${p.posicao}-${i + 1}`} aria-pressed={marcada} onClick={() => alternarFotoCena(p.posicao, i + 1)} title={`Foto ${i + 1}`}
+              className={`relative w-14 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${marcada ? "border-purple-400" : "border-gray-700 opacity-70"}`}>
+              <img src={f.url} alt={`Foto ${i + 1}`} className="w-full h-full object-cover" />
+              <span className="absolute bottom-0 left-0 bg-black/70 text-[10px] px-1">{i + 1}</span>
+              {marcada && <span className="absolute top-0.5 right-0.5 bg-purple-600 text-[10px] px-1 rounded">✓</span>}
+            </button>);
+        })}
+        <span data-gi-cena-auto className="text-gray-500">{(fotosCena[p.posicao] || []).length ? "" : `Automático: Foto ${(fotosDaCena(p)[0] ?? 0) + 1}`}</span>
+      </div>
+      {(fotosCena[p.posicao] || []).length > 1 && <p className="text-gray-500">No Canva, cada foto de referência além da primeira consome créditos de IA a mais.</p>}
+    </div>
+  );
   /** Prompt final da cena: preenche {{titulo}}, {{beneficios}}, {{altura}}… com o modelo escolhido e junta o prompt negativo ("não pode acontecer"). */
   function promptDaCena(p: PadraoImagem, refs?: RefsDoPedido): string {
     return montarPromptCena(p.prompt_ia, p.prompt_negativo, {
@@ -483,7 +513,7 @@ export default function GeradorImagensPage() {
       if (canva.conectado) {
         setOcupado(`Gerando “${base.nome}” no Canva… (pode levar até 1 minuto)`);
         try {
-          const idx = fotosDaPosicao(p, fotos.length);
+          const idx = fotosDaCena(p);
           const refsFotos = (idx.length ? idx : [0]).slice(0, 4).map((i) => fotoReduzida(fotos[i] ?? fotos[0]));
           const refsQuadros = quadrosSel.map((i) => quadros[i]).filter(Boolean).map((q) => ({ base64: q.base64, mime: q.mime }));
           const refsDetalhes = closesDaPosicao(p).map((d) => ({ base64: d.base64, mime: d.mime }));   // só os closes marcados para esta imagem
@@ -494,7 +524,7 @@ export default function GeradorImagensPage() {
       }
       if (!statusIA.configurado) return { ...base, travada: canva.chaves ? "Conecte o Canva (botão no topo da página) para gerar a cena por IA." : statusIA.mensagem };
       try {
-        const ref = fotoReduzida(fotos[fotosDaPosicao(p, fotos.length)[0] ?? 0]);
+        const ref = fotoReduzida(fotos[fotosDaCena(p)[0] ?? 0]);
         const r = await fetch("/api/gerar-cena-ia", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: promptDaCena(p), fotoBase64: ref.base64, fotoMime: ref.mime, largura: p.largura, altura: p.altura }) });
         const j = await r.json();
         if (!r.ok) return { ...base, travada: r.status === 423 ? String(j.mensagem || statusIA.mensagem) : undefined, erro: r.status === 423 ? undefined : String(j.erro || "falhou") };
@@ -775,6 +805,13 @@ export default function GeradorImagensPage() {
                   {dadosModelo.beneficios.length === 0 && <p className="text-xs text-gray-500">Ainda sem benefícios neste modelo: clique em “Sugerir benefícios com IA” (a IA só reorganiza o que está na descrição do modelo) ou escreva à mão. Depois salve no modelo.</p>}
                 </div>
               )}
+              {fotos.length > 0 && padroes.some((x) => x.tipo === "cena_ia" && x.ativo) && (
+                <div data-gi-cena-bloco className="border border-gray-800 rounded-xl p-4 space-y-3">
+                  <p className="text-sm font-semibold text-purple-300">Foto usada na Cena (IA) (imagem ambientada)</p>
+                  {padroes.filter((x) => x.tipo === "cena_ia" && x.ativo).sort((a, b) => a.posicao - b.posicao).map((x) => <div key={x.posicao}>{escolhaFotosCena(x)}</div>)}
+                  <p className="text-xs text-gray-500">A IA também lê o produto escolhido (título, categoria e medidas) para mostrar o uso certo: garrafa na mão ou sobre a mesa, mochila nas costas, bolsa no ombro etc.</p>
+                </div>
+              )}
               <button type="button" data-gi-gerar onClick={gerar} disabled={!!ocupado || !marca || !fotos.length}
                 className={`${botao} bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5`}>Gerar {ativosQtd || ""} imagem(ns)</button>
             </div>
@@ -811,6 +848,7 @@ export default function GeradorImagensPage() {
                         </span>
                       </div>
                       {r.aviso && <p data-gi-aviso className="text-xs text-amber-300">{r.aviso}</p>}
+                      {(() => { const pc = padroes.find((x) => x.posicao === r.posicao && x.tipo === "cena_ia"); return pc && fotos.length > 0 ? <div className="border-t border-gray-800 pt-2">{escolhaFotosCena(pc, true)}</div> : null; })()}
                       {r.montagem && !r.guia && r.url && (() => {
                         const enq = ajustes[r.posicao]?.enquadre; const tam = enq?.tamanho ?? r.tamanhoAuto ?? 50;
                         return (
