@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { calcularAnaliseAnual, NOMES_DIA, NOMES_MES, type ModalidadeAnual } from "@/lib/analiseAnual";
+import { agruparPeriodos, calcularAnaliseAnual, NOMES_DIA, NOMES_MES, type Granularidade, type ModalidadeAnual } from "@/lib/analiseAnual";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const brlCurto = (v: number) => (Math.abs(v) >= 1_000_000 ? `R$ ${(v / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} mi` : Math.abs(v) >= 10_000 ? `R$ ${(v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil` : brl(v));
@@ -19,6 +19,20 @@ function Variacao({ pct, rotulo }: { pct: number | null; rotulo: string }) {
       {sobe ? "▲" : "▼"} {Math.abs(pct).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% {rotulo}
     </span>
   );
+}
+
+const GRANULARIDADES: { valor: Granularidade; rotulo: string }[] = [
+  { valor: "MES", rotulo: "Mês a mês" },
+  { valor: "TRIMESTRE", rotulo: "Trimestre a trimestre" },
+  { valor: "SEMESTRE", rotulo: "Semestre a semestre" },
+];
+
+/** Crescimento (verde) ou queda (vermelho) contra o período anterior; período ainda em andamento não é comparável e fica em cinza. */
+function Delta({ pct, parcial }: { pct: number | null; parcial?: boolean }) {
+  if (pct === null) return <span className="text-slate-600">—</span>;
+  const sobe = pct >= 0;
+  const cor = parcial ? "text-slate-400" : sobe ? "text-emerald-400" : "text-rose-400";
+  return <span className={`font-bold ${cor}`} data-delta={sobe ? "alta" : "queda"} title={parcial ? "Período em andamento: ainda não dá para comparar com o anterior fechado" : undefined}>{sobe ? "▲" : "▼"} {Math.abs(pct).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</span>;
 }
 
 function Secao({ titulo, subtitulo, children, dado }: { titulo: string; subtitulo?: string; children: React.ReactNode; dado: string }) {
@@ -43,6 +57,7 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
   const filtros = useMemo(() => ({ canal, modalidade: escopo }), [canal, escopo]);
   const [ocultar, setOcultar] = useState(false);
   const [mostrarTodosProdutos, setMostrarTodosProdutos] = useState(false);
+  const [gran, setGran] = useState<Granularidade>("MES");
   const [skuX, setSkuX] = useState("");
   const [skuY, setSkuY] = useState("");
 
@@ -60,6 +75,7 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
 
   const prodX = a.produtos.find((p) => p.sku === skuX) || null;
   const prodY = a.produtos.find((p) => p.sku === skuY) || null;
+  const periodos = useMemo(() => agruparPeriodos(a, gran), [a, gran]);
   const maxMes = Math.max(1, ...a.meses.map((m) => m.faturado));
   const maxDia = Math.max(1, ...a.picos.diaSemana.map((d) => d.valor));
   const maxComp = Math.max(1, ...(prodX?.qtdPorMes || []), ...(prodY?.qtdPorMes || []));
@@ -182,6 +198,76 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
                 </div>
               ))}
             </div>
+          </Secao>
+
+          {/* EVOLUÇÃO POR PERÍODO */}
+          <Secao dado="evolucao" titulo="Evolução por período" subtitulo="Quanto faturou em cada período, se cresceu ou diminuiu em relação ao anterior e o que mais vendeu">
+            <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="Agrupar por">
+              {GRANULARIDADES.map((g) => (
+                <button key={g.valor} type="button" data-anual-gran={g.valor} aria-pressed={gran === g.valor} onClick={() => setGran(g.valor)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${gran === g.valor ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500"}`}>{g.rotulo}</button>
+              ))}
+            </div>
+            {periodos.length === 0 ? <p className="text-xs text-slate-500">Nenhum período iniciado em {ano}.</p> : (
+              <div className="space-y-6">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left" data-anual-periodos>
+                    <thead className="text-[10px] text-slate-500 border-b border-slate-800">
+                      <tr><th className="py-2 pr-3">Período</th><th className="py-2 pr-3 text-right">Faturamento</th><th className="py-2 pr-3 text-right">Contra o anterior</th><th className="py-2 pr-3">Canal que mais faturou</th><th className="py-2">Produtos que mais venderam</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 align-top">
+                      {periodos.map((p) => (
+                        <tr key={p.chave} data-anual-periodo={p.chave} data-valor={p.faturado.toFixed(2)} data-parcial={p.parcial ? "sim" : "nao"}>
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            <div className="font-bold text-slate-100">{p.rotulo}</div>
+                            {p.descricao && <div className="text-[10px] text-slate-500">{p.descricao}</div>}
+                            {p.parcial && <span className="inline-block mt-0.5 text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-bold">em andamento</span>}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono text-white whitespace-nowrap">{p.faturado > 0 ? brl(p.faturado) : "—"}</td>
+                          <td className="py-2.5 pr-3 text-right whitespace-nowrap"><Delta pct={p.variacaoPct} parcial={p.parcial} /></td>
+                          <td className="py-2.5 pr-3 min-w-[140px]">{p.canalLider ? <><div className="font-bold text-slate-100">{p.canalLider.canal}</div><div className="text-[10px] text-slate-500">{brlCurto(p.canalLider.valor)} · {p.canalLider.participacao.toFixed(0)}% do período</div></> : <span className="text-slate-600">—</span>}</td>
+                          <td className="py-2.5 min-w-[240px]">
+                            {p.produtos.length === 0 ? <span className="text-slate-600">—</span> : (
+                              <ol className="space-y-0.5">
+                                {p.produtos.map((pr, i) => <li key={pr.sku} data-anual-periodo-produto={pr.sku} className="flex justify-between gap-3"><span className="truncate max-w-[260px] text-slate-200"><span className="text-slate-500">{i + 1}º</span> {pr.produto || pr.sku}</span><span className="font-mono text-slate-400 shrink-0">{num(pr.qtd)} un.</span></li>)}
+                              </ol>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div>
+                  <h4 className="text-xs font-black text-slate-200 mb-2">Cada canal ao longo do tempo</h4>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs" data-anual-canais-tempo>
+                      <thead className="text-[10px] text-slate-500 border-b border-slate-800">
+                        <tr><th className="py-2 pr-3 text-left sticky left-0 bg-slate-900">Canal</th>{periodos.map((p) => <th key={p.chave} className="py-2 px-2 text-right whitespace-nowrap">{gran === "MES" ? p.rotulo.slice(0, 3) : p.rotulo}{p.parcial ? "*" : ""}</th>)}</tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {a.canais.map((c) => (
+                          <tr key={c.canal} data-anual-canal-tempo={c.canal}>
+                            <td className="py-2 pr-3 font-bold text-slate-100 whitespace-nowrap sticky left-0 bg-slate-900">{c.canal}</td>
+                            {periodos.map((p) => {
+                              const pc = p.canais.find((x) => x.canal === c.canal);
+                              return (
+                                <td key={p.chave} className="py-2 px-2 text-right whitespace-nowrap align-top" data-valor={(pc?.valor || 0).toFixed(2)}>
+                                  <div className={pc && pc.valor > 0 ? "text-slate-100 font-mono" : "text-slate-600"}>{pc && pc.valor > 0 ? brlCurto(pc.valor).replace("R$ ", "") : "—"}</div>
+                                  {pc && pc.variacaoPct !== null && <div className="text-[10px]"><Delta pct={pc.variacaoPct} parcial={p.parcial} /></div>}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-2">Valores em R$. A seta compara cada período com o anterior. {periodos.some((p) => p.parcial) ? "* Período em andamento: ainda sem comparação confiável." : ""}</p>
+                </div>
+              </div>
+            )}
           </Secao>
 
           {/* CANAIS DE DESTAQUE */}

@@ -256,3 +256,61 @@ export function calcularPicos(db: BancoDash, ano: number, filtros: FiltrosAnuais
   for (const [inicio, valor] of porSemana) if (!melhorSemana || valor > melhorSemana.valor) melhorSemana = { inicio, valor };
   return { disponivel: true, diaSemana, melhorDiaSemana, melhorDia, melhorSemana };
 }
+
+// ---------- Evolução por período (mês a mês, trimestre a trimestre, semestre a semestre) ----------
+
+export type Granularidade = "MES" | "TRIMESTRE" | "SEMESTRE";
+export interface PeriodoCanal { canal: string; isFisico: boolean; valor: number; variacaoPct: number | null }
+export interface PeriodoProduto { sku: string; produto: string; qtd: number; faturamento: number }
+export interface PeriodoAnalise {
+  chave: string;                       // "M01", "T1", "S2"
+  rotulo: string;                      // "Janeiro", "1º trimestre", "2º semestre"
+  descricao: string;                   // "jan a mar"
+  meses: number[];                     // meses do ano que o período cobre (1..12)
+  parcial: boolean;                    // ainda não terminou (mês em andamento ou meses futuros dentro do período): a variação não é comparável
+  faturado: number;
+  variacaoPct: number | null;          // contra o período anterior (null no primeiro período ou quando o anterior foi zero)
+  canais: PeriodoCanal[];              // do que mais faturou para o que menos (só canais com faturamento no período)
+  canalLider: { canal: string; valor: number; participacao: number } | null;
+  produtos: PeriodoProduto[];          // os que mais venderam no período, por unidades
+}
+
+const variacaoPct = (atual: number, antes: number | null) => (antes !== null && antes > 0 ? ((atual - antes) / antes) * 100 : null);
+
+/** Agrupa a análise anual em meses, trimestres ou semestres e compara cada período com o anterior (por canal e no total). */
+export function agruparPeriodos(a: AnaliseAnual, gran: Granularidade, topProdutos = 5): PeriodoAnalise[] {
+  const tam = gran === "MES" ? 1 : gran === "TRIMESTRE" ? 3 : 6;
+  const grupos: number[][] = [];
+  for (let ini = 1; ini <= 12; ini += tam) grupos.push(Array.from({ length: tam }, (_, i) => ini + i));
+  const rotulos = (g: number[], idx: number) => gran === "MES"
+    ? { rotulo: NOMES_MES[g[0] - 1].charAt(0).toUpperCase() + NOMES_MES[g[0] - 1].slice(1), descricao: "" }
+    : { rotulo: gran === "TRIMESTRE" ? `${idx + 1}º trimestre` : `${idx + 1}º semestre`, descricao: `${NOMES_MES[g[0] - 1].slice(0, 3)} a ${NOMES_MES[g[g.length - 1] - 1].slice(0, 3)}` };
+  const soma = (arr: number[], meses: number[]) => meses.reduce((t, m) => t + (arr[m - 1] || 0), 0);
+
+  const iniciados = grupos.filter((g) => g[0] <= a.ateMes);
+  const valoresCanal = (g: number[]) => new Map(a.canais.map((c) => [c.canal, soma(c.porMes, g)] as const));
+
+  return iniciados.map((g, idx) => {
+    const anterior = idx > 0 ? iniciados[idx - 1] : null;
+    const faturado = soma(a.meses.map((m) => m.faturado), g);
+    const faturadoAnt = anterior ? soma(a.meses.map((m) => m.faturado), anterior) : null;
+    const atuais = valoresCanal(g), antes = anterior ? valoresCanal(anterior) : null;
+    const canais: PeriodoCanal[] = a.canais
+      .map((c) => ({ canal: c.canal, isFisico: c.isFisico, valor: atuais.get(c.canal) || 0, variacaoPct: variacaoPct(atuais.get(c.canal) || 0, antes ? antes.get(c.canal) || 0 : null) }))
+      .filter((c) => c.valor > 0 || (antes?.get(c.canal) || 0) > 0)
+      .sort((x, y) => y.valor - x.valor);
+    const lider = canais.find((c) => c.valor > 0) || null;
+    const produtos: PeriodoProduto[] = a.produtos
+      .map((p) => ({ sku: p.sku, produto: p.produto, qtd: soma(p.qtdPorMes, g), faturamento: soma(p.faturamentoPorMes, g) }))
+      .filter((p) => p.qtd > 0)
+      .sort((x, y) => y.qtd - x.qtd || y.faturamento - x.faturamento)
+      .slice(0, topProdutos);
+    const parcial = g.some((m) => m > a.ateMes) || (a.anoEmAndamento && g.includes(a.ateMes));
+    return {
+      chave: gran === "MES" ? `M${String(g[0]).padStart(2, "0")}` : gran === "TRIMESTRE" ? `T${grupos.indexOf(g) + 1}` : `S${grupos.indexOf(g) + 1}`,
+      ...rotulos(g, grupos.indexOf(g)), meses: g, parcial, faturado, variacaoPct: variacaoPct(faturado, faturadoAnt), canais,
+      canalLider: lider ? { canal: lider.canal, valor: lider.valor, participacao: faturado > 0 ? (lider.valor / faturado) * 100 : 0 } : null,
+      produtos,
+    };
+  });
+}
