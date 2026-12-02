@@ -10,6 +10,7 @@ import { mesNoNomeDoArquivo } from "../../lib/mesNoNomeDoArquivo";
 import { caminhoDoArquivo, selecionarPlanilhas, textoIgnorados } from "../../lib/arquivosDaPasta";
 import { expandirZips } from "../../lib/lerZip";
 import { removerSufixoFba } from "../../lib/fulfillment";
+import { CABECALHO_PLANILHA, linhasParaPlanilha, interpretarPlanilha } from "../../lib/skusForaDaBase";
 import { alimentarFullPeloUpload, mesDoFull } from "../../lib/fullMotor";
 import { registrarSkusNaBaseCadastrada, linhaAvisoCadastro } from "../../lib/cadastros";
 import { AcumuladorAfiliados, analisarAfiliados } from "../../lib/afiliados";
@@ -307,6 +308,9 @@ export default function UpdatesPage() {
   const [selecionadosPendentes, setSelecionadosPendentes] = useState<{ [id: number]: boolean }>({});
   const [skuEmLote, setSkuEmLote] = useState("");
   const [filtroPendentes, setFiltroPendentes] = useState<"todos" | "sem_sku" | "fora_base">("todos");
+  const [selecionadosGrupos, setSelecionadosGrupos] = useState<{ [sku: string]: boolean }>({});   // SKUs marcados na tabela "fora da base"
+  const [planilhaForaProcessando, setPlanilhaForaProcessando] = useState(false);
+  const [resultadoPlanilhaFora, setResultadoPlanilhaFora] = useState<any | null>(null);
   // Cadastro rápido de custo (lápis) para SKUs que existem nas vendas mas não na base de custos
   // `novo` = SKU digitado à mão (aba Custos); `vendas` = quantas linhas de venda serão atualizadas (vindo das pendentes)
   const [cadastroCusto, setCadastroCusto] = useState<{ sku: string; produto: string; marca: string; custo: string; novo?: boolean; vendas?: number; skusOriginais?: string[] } | null>(null);
@@ -700,6 +704,115 @@ export default function UpdatesPage() {
 
   const listaPendentesVisivel = () =>
     vendasPendentes.filter((v) => filtroPendentes === "todos" || (filtroPendentes === "sem_sku" ? v.__semSku : v.__foraBase));
+
+  // ---- Exclusão de vendas pendentes (uma, várias ou todas as vendas dos SKUs marcados)
+  const excluirVendasPendentes = async (ids: number[], descricao: string) => {
+    if (ids.length === 0) return alert("Nada selecionado para excluir.");
+    if (!confirm(`Excluir ${descricao}?\n\n${ids.length} venda(s) serão apagadas do banco e isso não pode ser desfeito.`)) return;
+    setLoading(true);
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error } = await supabase.from("vendas_canais").delete().in("id", ids.slice(i, i + 100));
+        if (error) throw error;
+      }
+      const apagados = new Set(ids);
+      setVendasPendentes((prev) => prev.filter((v) => !apagados.has(v.id)));
+      setSelecionadosPendentes((prev) => { const c = { ...prev }; ids.forEach((id) => delete c[id]); return c; });
+      setSelecionadosGrupos({});
+      await carregarVendasPendentes();
+    } catch (err: any) {
+      alert("Erro ao excluir: " + err.message);
+    }
+    setLoading(false);
+  };
+
+  const excluirPendentesSelecionados = () => {
+    const ids = listaPendentesVisivel().filter((v) => selecionadosPendentes[v.id]).map((v) => v.id);
+    excluirVendasPendentes(ids, "os pedidos selecionados");
+  };
+
+  const idsDosGrupos = (skus: string[]) => {
+    const alvo = new Set(skus);
+    return vendasPendentes.filter((v) => v.__foraBase && alvo.has(normalizarSku(v.sku))).map((v) => v.id);
+  };
+
+  const excluirGruposSelecionados = () => {
+    const skus = Object.keys(selecionadosGrupos).filter((k) => selecionadosGrupos[k]);
+    excluirVendasPendentes(idsDosGrupos(skus), `todas as vendas de ${skus.length} SKU(s) fora da base`);
+  };
+
+  // ---- Planilha de correção em massa (SKU correto, título e custo)
+  const baixarPlanilhaForaDaBase = () => {
+    const grupos = agruparForaDaBase();
+    if (grupos.length === 0) return alert("Não há SKUs fora da base para baixar.");
+    const ws = XLSX.utils.json_to_sheet(linhasParaPlanilha(grupos), { header: CABECALHO_PLANILHA });
+    ws["!cols"] = [{ wch: 18 }, { wch: 40 }, { wch: 34 }, { wch: 8 }, { wch: 12 }, { wch: 18 }, { wch: 40 }, { wch: 14 }, { wch: 14 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "SKUs fora da base");
+    XLSX.writeFile(wb, `skus_fora_da_base_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  const subirPlanilhaForaDaBase = async (arquivo: File) => {
+    setPlanilhaForaProcessando(true);
+    setResultadoPlanilhaFora(null);
+    try {
+      const linhas = await lerArquivoComoLinhas(arquivo);
+      const grupos = agruparForaDaBase();
+      const custos = await fetchTodosRegistros("tabela_custos_skus", "sku, produto");
+      const base = new Map<string, { sku: string; produto: string }>();
+      custos.forEach((c: any) => { const k = normalizarSku(c.sku); if (k) base.set(k, { sku: String(c.sku), produto: String(c.produto ?? "") }); });
+
+      const plano = interpretarPlanilha(linhas, new Set(grupos.map((g) => g.sku)), base, normalizarSku, parseSmartFloat);
+      const erros: string[] = [];
+      let cadastrados = 0, corrigidosNaBase = 0, vendasAtualizadas = 0, skusRenomeados = 0;
+
+      for (const a of plano.acoes) {
+        try {
+          const existente = base.get(a.skuCorreto);
+          // 1) base de custos
+          if (existente) {
+            const campos: any = {};
+            if (a.titulo) campos.produto = a.titulo;
+            if (a.custo) campos.custo_unitario = a.custo;
+            if (a.marca) campos.marca = a.marca;
+            if (Object.keys(campos).length > 0) {
+              const { error } = await supabase.from("tabela_custos_skus").update(campos).eq("sku", existente.sku);
+              if (error) throw error;
+              corrigidosNaBase++;
+            }
+          } else {
+            const { error } = await supabase.from("tabela_custos_skus").upsert({ sku: a.skuCorreto, produto: a.titulo, marca: a.marca || "BEST FIT", custo_unitario: a.custo }, { onConflict: "sku" });
+            if (error) throw error;
+            cadastrados++;
+            base.set(a.skuCorreto, { sku: a.skuCorreto, produto: a.titulo || "" });
+          }
+          // 2) vendas desse SKU: novo SKU e título (o custo é lido da base por SKU)
+          const produto = a.titulo || existente?.produto || "";
+          const ids = idsDosGrupos([a.skuAtual]);
+          const camposVenda: any = {};
+          if (a.renomear) camposVenda.sku = a.skuCorreto;
+          if (produto) camposVenda.produto = produto;
+          if (Object.keys(camposVenda).length > 0) {
+            for (let i = 0; i < ids.length; i += 100) {
+              const { error } = await supabase.from("vendas_canais").update(camposVenda).in("id", ids.slice(i, i + 100));
+              if (error) throw error;
+            }
+            vendasAtualizadas += ids.length;
+          }
+          if (a.renomear) skusRenomeados++;
+        } catch (e: any) {
+          erros.push(`${a.skuAtual}: ${e.message}`);
+        }
+      }
+
+      setResultadoPlanilhaFora({ arquivo: arquivo.name, linhasAplicadas: plano.acoes.length - erros.length, cadastrados, corrigidosNaBase, skusRenomeados, vendasAtualizadas, semPreenchimento: plano.semPreenchimento, incompletas: plano.incompletas, naoEncontradas: plano.naoEncontradas, repetidas: plano.repetidas, erros });
+      await carregarVendasPendentes();
+      pesquisarCustosNoBanco();
+    } catch (err: any) {
+      setResultadoPlanilhaFora({ arquivo: arquivo.name, falha: err.message });
+    }
+    setPlanilhaForaProcessando(false);
+  };
 
   const selecionarTodosPendentes = (e: ChangeEvent<HTMLInputElement>) => {
     const checked = e.target.checked;
@@ -2122,6 +2235,15 @@ export default function UpdatesPage() {
                 >
                   Salvar Selecionados
                 </button>
+                <button
+                  type="button"
+                  onClick={excluirPendentesSelecionados}
+                  disabled={loading}
+                  data-excluir-selecionados
+                  className="bg-rose-700 hover:bg-rose-600 text-white font-bold px-4 py-1.5 rounded-lg text-xs uppercase transition cursor-pointer shadow"
+                >
+                  🗑️ Excluir selecionados ({listaPendentesVisivel().filter((v) => selecionadosPendentes[v.id]).length})
+                </button>
               </div>
             </div>
 
@@ -2204,18 +2326,61 @@ export default function UpdatesPage() {
             {/* CADASTRAR PRODUTO: 1 linha por SKU fora da base (vale para todas as vendas dele) */}
             {filtroPendentes !== "sem_sku" && agruparForaDaBase().length > 0 && (
               <div className="rounded-xl border border-yellow-700/40 bg-slate-950/60" data-painel-fora-base>
-                <div className="px-4 py-3 border-b border-slate-800">
-                  <h3 className="text-xs font-black text-yellow-300 uppercase tracking-wider">➕ SKUs fora da base de custos ({agruparForaDaBase().length})</h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Cadastre o produto uma única vez: o custo e o título passam a valer para todas as vendas desse SKU.</p>
+                <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-black text-yellow-300 uppercase tracking-wider">➕ SKUs fora da base de custos ({agruparForaDaBase().length})</h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Cadastre o produto uma única vez: o custo e o título passam a valer para todas as vendas desse SKU.</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" data-baixar-planilha-fora onClick={baixarPlanilhaForaDaBase}
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase cursor-pointer">
+                      ⬇️ Baixar planilha
+                    </button>
+                    <label className={`bg-yellow-500/20 hover:bg-yellow-500/40 border border-yellow-500/50 text-yellow-200 px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase cursor-pointer ${planilhaForaProcessando ? "opacity-60 pointer-events-none" : ""}`}>
+                      {planilhaForaProcessando ? "Aplicando…" : "⬆️ Subir planilha preenchida"}
+                      <input type="file" accept=".xlsx,.xls,.csv,.txt" data-subir-planilha-fora className="hidden"
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) subirPlanilhaForaDaBase(f); }} />
+                    </label>
+                    <button type="button" data-excluir-grupos onClick={excluirGruposSelecionados} disabled={loading}
+                      className="bg-rose-700 hover:bg-rose-600 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase cursor-pointer">
+                      🗑️ Excluir selecionados ({Object.keys(selecionadosGrupos).filter((k) => selecionadosGrupos[k]).length})
+                    </button>
+                  </div>
                 </div>
+                <p className="px-4 pt-2 text-[11px] text-slate-500">
+                  Na planilha baixada, preencha <strong>SKU CORRETO</strong> (se o SKU estiver errado), <strong>TÍTULO DO PRODUTO</strong> e <strong>CUSTO UNITÁRIO</strong> (marca é opcional; sem ela fica BEST FIT) e suba de volta aqui.
+                  SKU que já está na base só precisa do SKU correto; linhas em branco são ignoradas.
+                </p>
+                {resultadoPlanilhaFora && (
+                  <div data-resultado-planilha-fora className="mx-4 mt-3 rounded-lg border border-slate-700 bg-slate-900/70 p-3 text-[11px] space-y-1">
+                    {resultadoPlanilhaFora.falha ? (
+                      <div className="text-rose-300">❌ {resultadoPlanilhaFora.arquivo}: {resultadoPlanilhaFora.falha}</div>
+                    ) : (<>
+                      <div className="text-emerald-300 font-bold">✅ {resultadoPlanilhaFora.arquivo}: {resultadoPlanilhaFora.linhasAplicadas} SKU(s) corrigido(s), {resultadoPlanilhaFora.vendasAtualizadas} venda(s) atualizada(s).</div>
+                      <div className="text-slate-300">{resultadoPlanilhaFora.cadastrados} cadastrado(s) na base · {resultadoPlanilhaFora.corrigidosNaBase} corrigido(s) na base · {resultadoPlanilhaFora.skusRenomeados} SKU(s) renomeado(s) · {resultadoPlanilhaFora.semPreenchimento} linha(s) em branco ignorada(s)</div>
+                      {resultadoPlanilhaFora.incompletas.length > 0 && <div className="text-amber-300">⚠️ {resultadoPlanilhaFora.incompletas.length} linha(s) incompleta(s), nada foi gravado para elas: {resultadoPlanilhaFora.incompletas.slice(0, 3).map((x: any) => `${x.sku} (${x.motivo})`).join(" | ")}</div>}
+                      {resultadoPlanilhaFora.naoEncontradas.length > 0 && <div className="text-amber-300">⚠️ {resultadoPlanilhaFora.naoEncontradas.length} SKU(s) da planilha não estão mais fora da base (ex.: {resultadoPlanilhaFora.naoEncontradas.slice(0, 5).join(", ")}).</div>}
+                      {resultadoPlanilhaFora.repetidas > 0 && <div className="text-amber-300">⚠️ {resultadoPlanilhaFora.repetidas} SKU(s) apareciam mais de uma vez; valeu a última linha.</div>}
+                      {resultadoPlanilhaFora.erros.length > 0 && <div className="text-rose-300">❌ Erros: {resultadoPlanilhaFora.erros.slice(0, 3).join(" | ")}</div>}
+                    </>)}
+                  </div>
+                )}
                 <div className="overflow-x-auto max-h-[280px]">
                   <table className="w-full text-left text-xs whitespace-nowrap">
                     <thead className="bg-slate-950 sticky top-0 text-slate-400 font-bold uppercase text-[10px]">
-                      <tr><th className="p-3">SKU</th><th className="p-3">Produto (planilha)</th><th className="p-3">Canais</th><th className="p-3 text-right">Vendas</th><th className="p-3 text-right">Preço médio</th><th className="p-3 text-center">Ação</th></tr>
+                      <tr><th className="p-3 text-center w-10"><input type="checkbox" data-selecionar-todos-grupos aria-label="Selecionar todos os SKUs"
+                          checked={agruparForaDaBase().length > 0 && agruparForaDaBase().every((g) => selecionadosGrupos[g.sku])}
+                          onChange={(e) => { const m: { [k: string]: boolean } = {}; if (e.target.checked) agruparForaDaBase().forEach((g) => { m[g.sku] = true; }); setSelecionadosGrupos(m); }}
+                          className="w-4 h-4 rounded bg-slate-900 border-slate-700 cursor-pointer" /></th><th className="p-3">SKU</th><th className="p-3">Produto (planilha)</th><th className="p-3">Canais</th><th className="p-3 text-right">Vendas</th><th className="p-3 text-right">Preço médio</th><th className="p-3 text-center">Ação</th></tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
                       {agruparForaDaBase().sort((x, y) => y.linhas - x.linhas).map((g) => (
                         <tr key={g.sku} className="hover:bg-slate-800/40" data-grupo-fora-base={g.sku}>
+                          <td className="p-3 text-center">
+                            <input type="checkbox" data-grupo-check aria-label={`Selecionar ${g.sku}`} checked={!!selecionadosGrupos[g.sku]}
+                              onChange={(e) => setSelecionadosGrupos({ ...selecionadosGrupos, [g.sku]: e.target.checked })}
+                              className="w-4 h-4 rounded bg-slate-900 border-slate-700 cursor-pointer" />
+                          </td>
                           <td className="p-3 font-mono font-bold text-rose-400">{g.sku}</td>
                           <td className="p-3 max-w-[280px] truncate text-slate-300" title={g.produtos[0] || ""}>{g.produtos[0] || "—"}</td>
                           <td className="p-3 text-slate-400">{Array.from(g.canais).join(" / ")}</td>
@@ -2309,6 +2474,17 @@ export default function UpdatesPage() {
                               ➕ Cadastrar
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => excluirVendasPendentes([item.id], `o pedido ${item.id_pedido} (${item.canal})`)}
+                            disabled={loading}
+                            title="Excluir este pedido"
+                            aria-label="Excluir pedido"
+                            data-excluir-pedido
+                            className="bg-rose-900/40 hover:bg-rose-800/60 border border-rose-700/60 text-rose-300 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all"
+                          >
+                            🗑️
+                          </button>
                         </div>
                       </td>
                     </tr>
