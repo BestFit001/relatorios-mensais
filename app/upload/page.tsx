@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { lerArquivoComoMatriz, lerArquivoComoLinhas } from "../../lib/lerArquivo";
 import { mesNoNomeDoArquivo } from "../../lib/mesNoNomeDoArquivo";
 import { caminhoDoArquivo, selecionarPlanilhas, textoIgnorados } from "../../lib/arquivosDaPasta";
+import { expandirZips } from "../../lib/lerZip";
 import { removerSufixoFba } from "../../lib/fulfillment";
 import { alimentarFullPeloUpload, mesDoFull } from "../../lib/fullMotor";
 import { registrarSkusNaBaseCadastrada, linhaAvisoCadastro } from "../../lib/cadastros";
@@ -803,17 +804,27 @@ export default function UpdatesPage() {
     }
   };
 
+  /**
+   * Lê a seleção do campo de arquivo: abre os .zip (no navegador), separa as planilhas do resto e monta o aviso de ignorados.
+   * O campo é limpo na hora (os arquivos já estão copiados), para dar para escolher a mesma coisa de novo.
+   */
+  const prepararSelecao = async (entrada: HTMLInputElement) => {
+    const brutos = Array.from(entrada.files || []);
+    try { entrada.value = ""; } catch { /* ignora */ }
+    const exp = await expandirZips(brutos);
+    const sel = selecionarPlanilhas(exp.arquivos);
+    const aviso = [textoIgnorados(sel.ignorados), ...exp.avisos.map((a) => `⚠️ ${a}`)].filter(Boolean).join("\n");
+    return { arquivos: sel.planilhas, ignorados: sel.ignorados, avisosZip: exp.avisos, aviso, vazia: brutos.length === 0 };
+  };
+  const avisoSemPlanilha = (aviso: string) => `Nenhuma planilha encontrada na seleção.${aviso ? `\n${aviso}` : ""}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt (também dentro de pastas e arquivos .zip).`;
+
   const handleSubirFaturados = async (e: ChangeEvent<HTMLInputElement>) => {
-    const entrada = e.target;
-    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
-    const avisoIgnorados = textoIgnorados(ignorados);
-    if (arquivos.length === 0) {
-      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
-      try { entrada.value = ""; } catch { /* ignora */ }
-      return;
-    }
     setLoading(true);
     try {
+      const sel = await prepararSelecao(e.target);
+      const arquivos = sel.arquivos, avisoIgnorados = sel.aviso;
+      if (sel.vazia) return;
+      if (arquivos.length === 0) { alert(avisoSemPlanilha(avisoIgnorados)); return; }
       // Com mais de um arquivo o mês escolhido na tela não serve (valeria para todos): cada pedido vai para o mês da data da NF-e
       const modoNota = variosMeses || arquivos.length > 1;
       const idxId = letraParaIndice(colunaIdFaturados);
@@ -895,7 +906,6 @@ export default function UpdatesPage() {
       alert("Erro ao importar Faturados: " + err.message);
     } finally {
       setLoading(false);
-      try { entrada.value = ""; } catch { /* ignora */ }
     }
   };
 
@@ -1461,31 +1471,36 @@ export default function UpdatesPage() {
     }
   };
 
-  const handleSubirVendasCanal = async (e: ChangeEvent<HTMLInputElement>) => {
-    const entrada = e.target;
-    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
-    const avisoIgnorados = textoIgnorados(ignorados);
-    const limpar = () => { try { entrada.value = ""; } catch { /* ignora */ } };
-    if (arquivos.length === 0) {
-      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
-      limpar();
-      return;
-    }
+  // Arquivos de layouts diferentes na mesma seleção (ex.: o zip do Magalu traz "pedidos" e "pacotes"): só um deles é o relatório de vendas
+  const [escolhaLayout, setEscolhaLayout] = useState<{ grupos: { id: string; cabecalho: string[]; arquivos: File[] }[]; escolhido: string; aviso: string } | null>(null);
+  useEffect(() => { setEscolhaLayout(null); }, [canalAlvoDash]);
 
-    // Vários arquivos de uma loja física: monta a lista com o mês detectado pelo nome (ou pelas pastas) para o usuário conferir
-    if (arquivos.length > 1 && ehCanalClube(canalAlvoDash)) {
-      setFilaClube(arquivos.map((file, i) => {
-        const d = mesNoNomeDoArquivo(file.name, anoUpload) || mesNoNomeDoArquivo(caminhoDoArquivo(file), anoUpload);
-        return { id: `${i}-${caminhoDoArquivo(file)}`, file, mm: d?.mm || "", aa: d?.aa || anoUpload, detectado: !!d };
-      }));
-      setFilaIgnorados(ignorados);
-      limpar();
-      return;
+  /** Agrupa os arquivos pelo cabeçalho (primeira linha) e diz quais grupos têm "SKU" na coluna de SKU configurada do canal. */
+  const agruparPorLayout = async (arquivos: File[]) => {
+    const { data: regra } = await supabase.from('config_regras_canais').select('*').eq('canal', canalAlvoDash).maybeSingle();
+    const n = normalizarCanal(canalAlvoDash);
+    const letraSku = regra?.col_sku || regra?.coluna_sku || (n.includes("mercado livre") ? 'E' : (n.includes("amazon") ? 'L' : 'B'));
+    const grupos = new Map<string, { id: string; cabecalho: string[]; arquivos: File[]; temSku: boolean }>();
+    for (const f of arquivos) {
+      const json = await lerArquivoComoLinhas(f);
+      const cab = (json[0] || []).map((c: any) => String(c ?? "").trim());
+      const assinatura = cab.map((c: string) => textoSemAcento(c)).join("|").slice(0, 600);
+      const g = grupos.get(assinatura) || { id: `layout-${grupos.size + 1}`, cabecalho: cab, arquivos: [], temSku: false };
+      if (g.arquivos.length === 0) {
+        const idxSku = n.includes("site") ? acharColunaPorCabecalho(cab, ["produto - sku"]) : letraParaIndice(letraSku);
+        g.temSku = idxSku >= 0 && textoSemAcento(cab[idxSku] || "").includes("sku");
+      }
+      g.arquivos.push(f);
+      grupos.set(assinatura, g);
     }
+    return Array.from(grupos.values());
+  };
 
+  /** modoNota: o mês de cada pedido vem da NF-e (vários arquivos escolhidos, ou "Vários meses" ligado), mesmo que sobre um arquivo só depois de separar os layouts. */
+  const processarVendasArquivos = async (arquivos: File[], avisoIgnorados: string, modoNota: boolean) => {
     setLoading(true);
     try {
-      if (arquivos.length > 1 || variosMeses) {
+      if (modoNota || arquivos.length > 1 || variosMeses) {
         // Cada pedido entra no mês da sua NF-e, arquivo por arquivo (serve para planilha de um mês só ou de vários)
         const partes: string[] = [];
         for (let i = 0; i < arquivos.length; i++) {
@@ -1499,12 +1514,12 @@ export default function UpdatesPage() {
             partes.push(`━━ ${caminhoDoArquivo(file)} ━━\n⚠️ Erro: ${err?.message || err}. Os outros arquivos seguiram normalmente.`);
           }
         }
-        alert(arquivos.length > 1 ? [`Vendas de ${canalAlvoDash}: ${arquivos.length} planilhas processadas, cada pedido no mês da sua NF-e.`, ...partes, ...(avisoIgnorados ? [avisoIgnorados] : [])].join("\n\n") : partes[0]);
+        alert(arquivos.length > 1 ? [`Vendas de ${canalAlvoDash}: ${arquivos.length} planilhas processadas, cada pedido no mês da sua NF-e.`, ...partes, ...(avisoIgnorados ? [avisoIgnorados] : [])].join("\n\n") : [partes[0], avisoIgnorados].filter(Boolean).join("\n\n"));
         carregarVendasPendentes();
       } else {
         const json = await lerArquivoComoLinhas(arquivos[0]);   // qualquer formato: xlsx, xls, csv, txt...
         const r = await importarVendasMes(arquivos[0], json, { mesAlvoDash, mesUpload, anoUpload });
-        alert(r.texto);
+        alert([r.texto, avisoIgnorados].filter(Boolean).join("\n\n"));
         if (!r.semFaturados) carregarVendasPendentes();
       }
     } catch (err: any) {
@@ -1512,21 +1527,75 @@ export default function UpdatesPage() {
     } finally {
       setProgressoMeses("");
       setLoading(false);
-      limpar();
     }
   };
 
-  const handleSubirTarifasSite = async (e: ChangeEvent<HTMLInputElement>) => {
-    const entrada = e.target;
-    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
-    const avisoIgnorados = textoIgnorados(ignorados);
-    if (arquivos.length === 0) {
-      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
-      try { entrada.value = ""; } catch { /* ignora */ }
+  const importarLayoutEscolhido = async () => {
+    if (!escolhaLayout) return;
+    const escolhido = escolhaLayout.grupos.find((g) => g.id === escolhaLayout.escolhido);
+    if (!escolhido) return;
+    const fora = escolhaLayout.grupos.filter((g) => g.id !== escolhido.id).flatMap((g) => g.arquivos);
+    const avisoFora = fora.length ? `• Não importados (outro layout): ${fora.length} (ex.: ${fora.slice(0, 2).map(caminhoDoArquivo).join(", ")}${fora.length > 2 ? ", ..." : ""})` : "";
+    const aviso = [escolhaLayout.aviso, avisoFora].filter(Boolean).join("\n");
+    setEscolhaLayout(null);
+    await processarVendasArquivos(escolhido.arquivos, aviso, true);
+  };
+
+  const handleSubirVendasCanal = async (e: ChangeEvent<HTMLInputElement>) => {
+    setLoading(true);
+    let arquivos: File[] = [], ignorados: string[] = [], avisosZip: string[] = [], avisoIgnorados = "", modoNota = false;
+    try {
+      const sel = await prepararSelecao(e.target);
+      if (sel.vazia) { setLoading(false); return; }
+      arquivos = sel.arquivos; ignorados = sel.ignorados; avisosZip = sel.avisosZip; avisoIgnorados = sel.aviso;
+      modoNota = arquivos.length > 1;   // com vários arquivos escolhidos, cada pedido entra no mês da sua NF-e
+      if (arquivos.length === 0) { alert(avisoSemPlanilha(avisoIgnorados)); setLoading(false); return; }
+
+      // Vários arquivos de uma loja física: monta a lista com o mês detectado pelo nome (ou pelas pastas/zips) para o usuário conferir
+      if (arquivos.length > 1 && ehCanalClube(canalAlvoDash)) {
+        setFilaClube(arquivos.map((file, i) => {
+          const d = mesNoNomeDoArquivo(file.name, anoUpload) || mesNoNomeDoArquivo(caminhoDoArquivo(file), anoUpload);
+          return { id: `${i}-${caminhoDoArquivo(file)}`, file, mm: d?.mm || "", aa: d?.aa || anoUpload, detectado: !!d };
+        }));
+        setFilaIgnorados(ignorados);
+        if (avisosZip.length) alert(avisosZip.map((a) => `⚠️ ${a}`).join("\n"));
+        setLoading(false);
+        return;
+      }
+
+      // E-commerce com vários arquivos: se forem de layouts diferentes, só um é o relatório de vendas
+      if (arquivos.length > 1) {
+        let grupos: Awaited<ReturnType<typeof agruparPorLayout>> = [];
+        try { grupos = await agruparPorLayout(arquivos); } catch { grupos = []; }   // se não deu para ler um arquivo, segue: o erro aparece na importação dele
+        if (grupos.length > 1) {
+          const comSku = grupos.filter((g) => g.temSku);
+          if (comSku.length === 1) {
+            // só um layout tem a coluna de SKU do canal: é o de vendas; os outros ficam de fora e o aviso diz quais
+            const fora = grupos.filter((g) => g !== comSku[0]).flatMap((g) => g.arquivos);
+            avisoIgnorados = [avisoIgnorados, `• Não importados (layout sem a coluna de SKU de ${canalAlvoDash}): ${fora.length} (ex.: ${fora.slice(0, 2).map(caminhoDoArquivo).join(", ")}${fora.length > 2 ? ", ..." : ""})`].filter(Boolean).join("\n");
+            arquivos = comSku[0].arquivos;
+          } else {
+            setEscolhaLayout({ grupos, escolhido: comSku[0]?.id || "", aviso: avisoIgnorados });
+            setLoading(false);
+            return;
+          }
+        }
+      }
+    } catch (err: any) {
+      alert("Erro ao ler os arquivos: " + (err?.message || err));
+      setLoading(false);
       return;
     }
+    await processarVendasArquivos(arquivos, avisoIgnorados, modoNota);
+  };
+
+  const handleSubirTarifasSite = async (e: ChangeEvent<HTMLInputElement>) => {
     setLoading(true);
     try {
+      const sel = await prepararSelecao(e.target);
+      const arquivos = sel.arquivos, avisoIgnorados = sel.aviso;
+      if (sel.vazia) return;
+      if (arquivos.length === 0) { alert(avisoSemPlanilha(avisoIgnorados)); return; }
       // A base de tarifas é regravada inteira a cada envio: com vários arquivos, todos são lidos antes e gravados juntos
       // (enviar um de cada vez apagaria o anterior).
       const porPedido = new Map<string, number>();
@@ -1591,7 +1660,6 @@ export default function UpdatesPage() {
       alert("Erro ao importar Tarifas do Site: " + err.message);
     } finally {
       setLoading(false);
-      try { entrada.value = ""; } catch { /* ignora */ }
     }
   };
 
@@ -2368,7 +2436,7 @@ export default function UpdatesPage() {
                     <span>📁 Escolher uma pasta inteira</span>
                     <input type="file" multiple data-pasta-faturados onChange={handleSubirFaturados} className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} />
                   </label>
-                  <p className="text-[10px] text-slate-500" data-dica-multi-faturados>Pode escolher vários arquivos ou uma pasta inteira: com mais de um arquivo, cada pedido entra no mês da data da NF-e.</p>
+                  <p className="text-[10px] text-slate-500" data-dica-multi-faturados>Pode escolher vários arquivos, uma pasta inteira ou arquivos .zip: com mais de um arquivo, cada pedido entra no mês da data da NF-e.</p>
                 </div>
               </div>
             </div>
@@ -2438,8 +2506,8 @@ export default function UpdatesPage() {
                   </label>
                   <p className="text-[10px] text-slate-500" data-dica-multi-vendas>
                     {ehCanalClube(canalAlvoDash)
-                      ? "Pode escolher várias planilhas (uma por mês) ou uma pasta inteira: você confere o mês de cada uma antes de gravar."
-                      : "Pode escolher várias planilhas ou uma pasta inteira: cada pedido entra no mês da sua NF-e, então os faturados dos meses precisam estar salvos."}
+                      ? "Pode escolher várias planilhas (uma por mês), uma pasta ou arquivos .zip: você confere o mês de cada uma antes de gravar."
+                      : "Pode escolher várias planilhas, uma pasta ou arquivos .zip: cada pedido entra no mês da sua NF-e, então os faturados dos meses precisam estar salvos."}
                   </p>
                   {filaClube.length > 0 && (
                     <div className="rounded-lg border border-purple-500/40 bg-slate-900 p-3 space-y-2" data-fila-clube>
@@ -2464,6 +2532,26 @@ export default function UpdatesPage() {
                       <div className="flex gap-2">
                         <button type="button" data-fila-importar disabled={!filaCompleta || loading} onClick={importarFilaClube} className="flex-1 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs py-2 rounded-lg cursor-pointer">Importar {filaClube.length} planilhas</button>
                         <button type="button" data-fila-cancelar disabled={loading} onClick={() => { setFilaClube([]); setFilaIgnorados([]); }} className="px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-lg cursor-pointer">Cancelar</button>
+                      </div>
+                    </div>
+                  )}
+                  {escolhaLayout && (
+                    <div className="rounded-lg border border-amber-500/50 bg-slate-900 p-3 space-y-2" data-escolha-layout>
+                      <p className="text-[10px] font-bold text-amber-300">Os arquivos têm layouts diferentes. Qual deles é o relatório de vendas de {canalAlvoDash}?</p>
+                      {escolhaLayout.grupos.map((g) => (
+                        <label key={g.id} className={`block rounded-lg border p-2 cursor-pointer ${escolhaLayout.escolhido === g.id ? "border-amber-400 bg-amber-500/10" : "border-slate-700"}`} data-layout-grupo={g.id}>
+                          <span className="flex items-start gap-2">
+                            <input type="radio" name="layout-vendas" data-layout-radio={g.id} checked={escolhaLayout.escolhido === g.id} onChange={() => setEscolhaLayout((x) => x ? { ...x, escolhido: g.id } : x)} className="mt-0.5 cursor-pointer" />
+                            <span className="min-w-0">
+                              <span className="block text-[11px] font-bold text-slate-100">{g.arquivos.length} arquivo{g.arquivos.length === 1 ? "" : "s"}: {g.arquivos.slice(0, 2).map(caminhoDoArquivo).join(", ")}{g.arquivos.length > 2 ? ", ..." : ""}</span>
+                              <span className="block text-[10px] text-slate-400 truncate" title={g.cabecalho.join(" | ")}>Colunas: {g.cabecalho.slice(0, 6).join(" · ")}{g.cabecalho.length > 6 ? " …" : ""}</span>
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                      <div className="flex gap-2">
+                        <button type="button" data-layout-importar disabled={!escolhaLayout.escolhido || loading} onClick={importarLayoutEscolhido} className="flex-1 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs py-2 rounded-lg cursor-pointer">Importar só este layout</button>
+                        <button type="button" data-layout-cancelar disabled={loading} onClick={() => setEscolhaLayout(null)} className="px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-lg cursor-pointer">Cancelar</button>
                       </div>
                     </div>
                   )}
@@ -2493,7 +2581,7 @@ export default function UpdatesPage() {
                     <span>📁 Escolher uma pasta inteira</span>
                     <input type="file" multiple data-pasta-tarifas onChange={handleSubirTarifasSite} className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} />
                   </label>
-                  <p className="text-[10px] text-slate-500" data-dica-multi-tarifas>Com várias planilhas (uma por mês, por exemplo), escolha todas de uma vez ou a pasta inteira: a base é regravada a cada envio e as tarifas são juntadas.</p>
+                  <p className="text-[10px] text-slate-500" data-dica-multi-tarifas>Com várias planilhas (uma por mês, por exemplo), escolha todas de uma vez, a pasta inteira ou arquivos .zip: a base é regravada a cada envio e as tarifas são juntadas.</p>
                 </div>
               </div>
             </div>
