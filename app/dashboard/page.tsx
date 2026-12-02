@@ -37,20 +37,13 @@ export default function DashboardPage() {
 
   const [viewMode, setViewMode] = useState<'cards' | 'linhas'>('cards');
 
-  const currentMonthDefault = new Date().toISOString().slice(0, 7);
-  const previousMonthDefault = useMemo(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().slice(0, 7);
-  }, []);
-
-  const [dateFilter, setDateFilter] = useState('MES_ATUAL');
-  const [customStartDate, setCustomStartDate] = useState(currentMonthDefault + '-01');
-  const [customEndDate, setCustomEndDate] = useState(new Date().toISOString().slice(0, 10));
-  
-  const [appliedDateFilter, setAppliedDateFilter] = useState('MES_ATUAL');
-  const [appliedStartDate, setAppliedStartDate] = useState(currentMonthDefault + '-01');
-  const [appliedEndDate, setAppliedEndDate] = useState(new Date().toISOString().slice(0, 10));
+  // Período = um mês fechado (mês + ano). Começa sempre no mês vigente, pela data de Brasília (não pela do servidor/UTC).
+  const mesVigente = useMemo(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7), []);   // "2026-12"
+  const [mesFiltro, setMesFiltro] = useState(mesVigente.slice(5, 7));
+  const [anoFiltro, setAnoFiltro] = useState(mesVigente.slice(0, 4));
+  const [appliedMes, setAppliedMes] = useState(mesVigente.slice(5, 7));
+  const [appliedAno, setAppliedAno] = useState(mesVigente.slice(0, 4));
+  const anosDisponiveis = useMemo(() => { const a = Number(mesVigente.slice(0, 4)); return [a, a - 1, a - 2, a - 3].map(String); }, [mesVigente]);
   
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [tarifasSiteMap, setTarifasSiteMap] = useState<Record<string, number>>({});
@@ -95,9 +88,8 @@ export default function DashboardPage() {
     setTimeout(() => {
       setAppliedChannelFilter(selectedChannelFilter);
       setAppliedModalidadeFilter(modalidadeFilter);
-      setAppliedDateFilter(dateFilter);
-      setAppliedStartDate(customStartDate);
-      setAppliedEndDate(customEndDate);
+      setAppliedMes(mesFiltro);
+      setAppliedAno(anoFiltro);
       setIsRecalculating(false);
     }, 300);
   };
@@ -173,11 +165,7 @@ export default function DashboardPage() {
 
 
   // Harmonização universal de formatos de mês (ex: 2026-10 <-> 10/2026 <-> outubro de 2026)
-  const currentRefMonth = useMemo(() => {
-    if (appliedDateFilter === 'PERSONALIZADO' && appliedStartDate) return appliedStartDate.slice(0, 7);
-    if (appliedDateFilter === 'MES_ANTERIOR') return previousMonthDefault;
-    return currentMonthDefault;
-  }, [appliedDateFilter, appliedStartDate, currentMonthDefault, previousMonthDefault]);
+  const currentRefMonth = useMemo(() => `${appliedAno}-${appliedMes}`, [appliedAno, appliedMes]);
 
   const mesRefFormatos = useMemo(() => {
     const [ano, mes] = currentRefMonth.split('-');
@@ -789,21 +777,17 @@ export default function DashboardPage() {
             ✉️ Enviar Relatório
           </button>
 
-          <div className="flex gap-2 items-center bg-slate-950 p-1.5 rounded-xl border border-slate-700">
+          <div className="flex gap-2 items-center bg-slate-950 p-1.5 rounded-xl border border-slate-700" data-filtro-periodo>
             <span className="text-xs pl-2">📅</span>
-            <select value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="bg-transparent text-indigo-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer">
-              <option value="MES_ATUAL" className="bg-slate-900 text-white">Mês Atual ({mesRefFormatos.barra})</option>
-              <option value="MES_ANTERIOR" className="bg-slate-900 text-white">Mês Anterior</option>
-              <option value="PERSONALIZADO" className="bg-slate-900 text-white">Personalizado</option>
+            <select data-filtro-mes value={mesFiltro} onChange={(e) => setMesFiltro(e.target.value)} aria-label="Mês" className="bg-transparent text-indigo-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer">
+              {Object.entries(MESES_MAP).sort(([a], [b]) => a.localeCompare(b)).map(([num, nome]) => (
+                <option key={num} value={num} className="bg-slate-900 text-white">{nome.charAt(0).toUpperCase() + nome.slice(1)}{`${anoFiltro}-${num}` === mesVigente ? ' (atual)' : ''}</option>
+              ))}
+            </select>
+            <select data-filtro-ano value={anoFiltro} onChange={(e) => setAnoFiltro(e.target.value)} aria-label="Ano" className="bg-transparent text-indigo-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer">
+              {anosDisponiveis.map((a) => <option key={a} value={a} className="bg-slate-900 text-white">{a}</option>)}
             </select>
           </div>
-          {dateFilter === 'PERSONALIZADO' && (
-            <div className="flex items-center gap-2 bg-slate-950 p-1.5 rounded-xl border border-slate-700">
-              <input type="date" value={customStartDate} onChange={(e) => setCustomStartDate(e.target.value)} className="bg-transparent text-slate-300 font-bold text-xs focus:outline-none" />
-              <span className="text-slate-500 text-xs font-bold">até</span>
-              <input type="date" value={customEndDate} onChange={(e) => setCustomEndDate(e.target.value)} className="bg-transparent text-slate-300 font-bold text-xs focus:outline-none" />
-            </div>
-          )}
 
           <div className="flex gap-2 items-center bg-slate-950 p-1.5 rounded-xl border border-slate-700">
             <span className="text-xs pl-2">🏷️</span>

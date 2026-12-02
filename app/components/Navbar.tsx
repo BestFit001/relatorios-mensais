@@ -345,7 +345,7 @@ export default function Navbar() {
             </button>
             <button type="button" onClick={() => window.dispatchEvent(new Event(EVENTO_PEDIR_ATUALIZACAO))} data-atualizar-permissoes title="Atualizar minhas permissões (sem sair e entrar de novo)" aria-label="Atualizar minhas permissões" className="hub-acao">
               <RefreshCw size={15} />
-              {sidebarAberta && <span>Atualizar permissões</span>}
+              {sidebarAberta && <span>Atualizar</span>}
             </button>
             <button onClick={handleSair} title="Sair da conta" aria-label="Sair da conta" className="hub-acao" data-perigo="true">
               <LogOut size={15} />
