@@ -106,3 +106,19 @@ export function montarPromptCena(positivo: string, negativo: string | null | und
   if (!itens.length) return base;
   return `${base}\n\nMust NOT happen (hard requirements, never break these):\n${itens.map((x) => "- " + x).join("\n")}`;
 }
+
+/**
+ * Pedido para melhorar só a logo/etiqueta de uma imagem de anúncio já montada (a foto real do produto).
+ * A imagem 1 é a montagem e deve sair praticamente igual (cerca de 90%); as demais são close-ups da logo, que servem de conceito para redesenhá-la com mais qualidade.
+ */
+export function promptMelhorarLogo(nClose: number, textoLogo?: string): string {
+  const d = Math.max(1, Math.floor(nClose));
+  const logo = String(textoLogo || "").replace(/["\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const closes = d === 1 ? "Image 2 is a close-up of the product's logo/label" : `Images 2 to ${d + 1} are close-ups of the product's logo/label`;
+  return [
+    "Edit the first image, which is a finished e-commerce product image. Keep it about 90% identical to the original: same composition, same product, same shape, colors, print, background, text, framing and size. Do not add, remove, move or restyle anything.",
+    `Change only the brand logo/label on the product. ${closes}; use ${d === 1 ? "it" : "them"} as the concept and redraw the logo on the product with the same design, colors, lettering, size and position, but sharper, cleaner and higher quality.`,
+    logo ? `The logo/label reads exactly: "${logo}". Keep these exact letters, correctly spelled and legible.` : "",
+    "Never blur, replace, invent or misspell the logo, and never alter any other part of the image.",
+  ].filter(Boolean).join(" ");
+}

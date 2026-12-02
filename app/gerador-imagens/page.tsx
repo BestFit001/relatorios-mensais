@@ -15,7 +15,7 @@ import * as XLSX from "xlsx";
 import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
 import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
 import { chaveProduto, emLotes, linhasUnicas, linhaDoProduto, modelosDaPlanilha, MARCA_PADRAO, type ModeloPadrao } from "../../lib/produtosImagens";
-import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, type RefsDoPedido } from "../../lib/promptCena";
+import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
@@ -23,7 +23,7 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", proces
 
 interface FotoEnviada extends Foto { url: string; nome: string }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
-interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
+interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
 interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any }
 interface PreviaProdutos { arquivo: string; modelos: (ModeloPadrao & { marcada: boolean })[]; ignoradas: number }
@@ -57,6 +57,13 @@ const campo = "bg-[#0d0f18] border border-gray-700 rounded-lg px-3 py-2 text-sm 
 const botao = "px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
 
 /** Foto reduzida (máx. 1024 px) em base64, para mandar de referência ao serviço de imagem. */
+/** Imagem montada (blob) reduzida e em base64, para mandar como referência à IA. */
+async function blobReduzido(blob: Blob, maxLado = 1280, qualidade = 0.9): Promise<{ base64: string; mime: string }> {
+  const bmp = await createImageBitmap(blob); const k = Math.min(1, maxLado / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+  return { base64: c.toDataURL("image/jpeg", qualidade).split(",")[1], mime: "image/jpeg" };
+}
 function fotoReduzida(f: Foto, maxLado = 1024, qualidade = 0.85): { base64: string; mime: string } {
   const k = Math.min(1, maxLado / Math.max(f.largura, f.altura));
   const c = document.createElement("canvas"); c.width = Math.round(f.largura * k); c.height = Math.round(f.altura * k);
@@ -145,7 +152,6 @@ export default function GeradorImagensPage() {
   const [modeloId, setModeloId] = useState("");
   const [dadosModelo, setDadosModelo] = useState<DadosModelo>(DADOS_VAZIOS);
   const [qtdBeneficios, setQtdBeneficios] = useState(4);
-  const posicoesCena = padroes.filter((x) => x.tipo === "cena_ia" && x.ativo).map((x) => x.posicao);
   const [fotoBeneficios, setFotoBeneficios] = useState(0);   // 0 = automática; senão, o número da foto usada na imagem de benefícios
   const fotoBeneficiosRef = useRef(0);
   const [arrastando, setArrastando] = useState<number | null>(null);
@@ -401,7 +407,7 @@ export default function GeradorImagensPage() {
     try {
       const r = await montarUma(p, novo);
       if (minha !== seqAjuste.current[posicao]) return; // chegou um ajuste mais novo
-      setResultados((lista) => lista.map((x) => { if (x.posicao !== posicao) return x; if (x.url) URL.revokeObjectURL(x.url); return { ...x, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto }; }));
+      setResultados((lista) => lista.map((x) => { if (x.posicao !== posicao) return x; if (x.url) URL.revokeObjectURL(x.url); return { ...x, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: x.logoMelhorada ? "Ao mexer na imagem, a melhoria da logo saiu. Clique em “Melhorar logo com IA” para aplicar de novo." : r.aviso, logoMelhorada: false, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto }; }));
     } catch (e: any) { setMsg("Não consegui refazer a imagem: " + (e?.message || e)); }
   }
   /** Muda só a edição manual da imagem de medidas (tamanho/posição do produto, guia, rótulos, textos). */
@@ -435,13 +441,32 @@ export default function GeradorImagensPage() {
     fotoBeneficiosRef.current = n; setFotoBeneficios(n);
     padroes.filter((p) => p.layout === "beneficios" && resultados.some((r) => r.posicao === p.posicao && r.url)).forEach((p) => ajustarMedidas(p.posicao, { foto: n || undefined }));
   }
-  /** Marca/desmarca em quais imagens (Cena IA) a foto de close da etiqueta/logo é usada. null = em todas. */
+  /** Fotos de close da logo marcadas para esta imagem. Sem marcação explícita, valem só para as imagens de Cena (IA); nas montagens só entram se você marcar. */
+  const closesDaPosicao = (p: PadraoImagem) => detalhes.filter((d) => (d.posicoes === null ? p.tipo === "cena_ia" : d.posicoes.includes(p.posicao)));
+  /** Montagem (foto real): a IA mexe só na logo/etiqueta, usando o close como conceito, e o resto fica como está. */
+  async function melhorarLogo(blob: Blob, p: PadraoImagem): Promise<Blob> {
+    const closes = closesDaPosicao(p); if (!closes.length) return blob;
+    if (!canva.conectado) throw new Error(canva.chaves ? "conecte o Canva (botão no topo da página) para melhorar a logo por IA" : "a melhoria da logo por IA precisa do Canva conectado");
+    const refs = [await blobReduzido(blob), ...closes.map((d) => ({ base64: d.base64, mime: d.mime }))];
+    return await cenaPeloCanva(promptMelhorarLogo(closes.length, textoLogo), refs, p.largura, p.altura);
+  }
+  /** Botão do cartão: aplica (ou reaplica, depois de mexer no tamanho/posição) a melhoria da logo na imagem que está na tela. */
+  async function melhorarLogoDoCartao(posicao: number) {
+    const p = padroes.find((x) => x.posicao === posicao); const atual = resultados.find((x) => x.posicao === posicao); if (!p || !atual?.blob) return;
+    setMsg(""); setRegerando(posicao); setOcupado(`Melhorando a logo de “${p.nome || `Imagem ${posicao}`}” no Canva… (pode levar até 1 minuto)`);
+    try {
+      const novo = await melhorarLogo(atual.blob, p);
+      setResultados((lista) => lista.map((x) => { if (x.posicao !== posicao) return x; if (x.url) URL.revokeObjectURL(x.url); return { ...x, blob: novo, url: URL.createObjectURL(novo), logoMelhorada: true, aviso: undefined }; }));
+    } catch (e: any) { setMsg("Não consegui melhorar a logo: " + (e?.message || e)); }
+    setRegerando(null); setOcupado("");
+  }
+  /** Marca/desmarca em quais imagens a foto de close da etiqueta/logo é usada (qualquer imagem do padrão). null = padrão: todas as de Cena (IA). */
   function alternarPosicaoDetalhe(i: number, posicao: number) {
     const cenas = padroes.filter((p) => p.tipo === "cena_ia" && p.ativo).map((p) => p.posicao);
     setDetalhes((l) => l.map((d, k) => {
       if (k !== i) return d;
       const atual = d.posicoes ?? cenas; const novo = atual.includes(posicao) ? atual.filter((x) => x !== posicao) : [...atual, posicao].sort((a, b) => a - b);
-      return { ...d, posicoes: cenas.length > 0 && cenas.every((x) => novo.includes(x)) ? null : novo };
+      return { ...d, posicoes: novo.length === cenas.length && cenas.every((x) => novo.includes(x)) ? null : novo };
     }));
   }
   /** Prompt final da cena: preenche {{titulo}}, {{beneficios}}, {{altura}}… com o modelo escolhido e junta o prompt negativo ("não pode acontecer"). */
@@ -461,7 +486,7 @@ export default function GeradorImagensPage() {
           const idx = fotosDaPosicao(p, fotos.length);
           const refsFotos = (idx.length ? idx : [0]).slice(0, 4).map((i) => fotoReduzida(fotos[i] ?? fotos[0]));
           const refsQuadros = quadrosSel.map((i) => quadros[i]).filter(Boolean).map((q) => ({ base64: q.base64, mime: q.mime }));
-          const refsDetalhes = detalhes.filter((d) => d.posicoes === null || d.posicoes.includes(p.posicao)).map((d) => ({ base64: d.base64, mime: d.mime }));   // só os closes marcados para esta imagem
+          const refsDetalhes = closesDaPosicao(p).map((d) => ({ base64: d.base64, mime: d.mime }));   // só os closes marcados para esta imagem
           const refs = [...refsFotos, ...refsDetalhes, ...refsQuadros]; // fotos principais, depois close da etiqueta/logo e, por último, os quadros do vídeo (só complemento)
           const blob = await cenaPeloCanva(promptDaCena(p, { fotos: refsFotos.length, quadros: refsQuadros.length, detalhes: refsDetalhes.length, textoLogo }), refs, p.largura, p.altura);
           return { ...base, blob, url: URL.createObjectURL(blob), aviso: !modeloAtual && /\{\{/.test(p.prompt_ia) ? "Sem modelo escolhido: a cena foi pedida sem título, benefícios e medidas do produto." : undefined };
@@ -478,7 +503,12 @@ export default function GeradorImagensPage() {
       } catch (e: any) { return { ...base, erro: String(e?.message || e) }; }
     }
     const r = await montarUma(p, ajuste);
-    return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob: r.blob, url: URL.createObjectURL(r.blob), guia: r.guia, aviso: r.aviso, montagem: true, layout: p.layout, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto };
+    let blob = r.blob, aviso = r.aviso, logoMelhorada = false;
+    if (closesDaPosicao(p).length) {
+      setOcupado(`Melhorando a logo de “${base.nome}” no Canva… (pode levar até 1 minuto)`);
+      try { blob = await melhorarLogo(r.blob, p); logoMelhorada = true; } catch (e: any) { aviso = [aviso, "A logo não foi melhorada: " + (e?.message || e) + ". A imagem ficou como a montagem original."].filter(Boolean).join(" "); }
+    }
+    return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob, url: URL.createObjectURL(blob), guia: r.guia, aviso, logoMelhorada, montagem: true, layout: p.layout, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto };
   }
   async function gerar() {
     setMsg(""); setResultados([]); setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
@@ -626,7 +656,7 @@ export default function GeradorImagensPage() {
               )}
               <div className="border-t border-gray-800 pt-4 space-y-2" data-gi-logo-bloco>
                 <h3 className="text-sm font-semibold text-purple-300">Etiqueta / logo do produto (recomendado para a Cena de IA)</h3>
-                <p className="text-xs text-gray-500">O gerador erra letras pequenas. Para a logo sair certa: escreva o texto exato da etiqueta e, se puder, suba até {MAX_DETALHES} fotos de perto (close) da etiqueta ou da logo. Elas vão para a Cena (IA) como referência para copiar igual. No Canva, cada foto de referência além da primeira consome créditos de IA a mais.</p>
+                <p className="text-xs text-gray-500">O gerador erra letras pequenas. Para a logo sair certa: escreva o texto exato da etiqueta e, se puder, suba até {MAX_DETALHES} fotos de perto (close) da etiqueta ou da logo. Elas vão para a Cena (IA) como referência para copiar igual. Em cada foto de close, marque em quais imagens ela vale: nas imagens de montagem (foto real) a IA melhora só a logo, mantendo o resto da imagem, e isso usa o Canva. No Canva, cada foto de referência além da primeira consome créditos de IA a mais.</p>
                 <input data-gi-texto-logo maxLength={120} value={textoLogo} onChange={(e) => setTextoLogo(e.target.value)} placeholder="Texto exato da etiqueta/logo (ex.: FARM RIO etc)" className={campo} />
                 <input data-gi-detalhe-arquivo type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={escolherDetalhes} disabled={detalhes.length >= MAX_DETALHES}
                   className="block text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-gray-700 file:text-white file:font-semibold file:cursor-pointer" />
@@ -638,10 +668,10 @@ export default function GeradorImagensPage() {
                         <button type="button" onClick={() => setDetalhes((l) => { URL.revokeObjectURL(l[i].url); return l.filter((_, k) => k !== i); })} className="absolute top-1 right-1 bg-black/70 hover:bg-red-700 text-xs w-5 h-5 rounded cursor-pointer" aria-label="Remover foto de detalhe">×</button>
                         <div data-gi-detalhe-posicoes={i} className="mt-1 space-y-0.5 text-[11px] text-gray-300">
                           <p className="text-gray-400">Usar nas imagens:</p>
-                          {posicoesCena.length === 0 ? <p className="text-amber-300">Nenhuma imagem de Cena (IA) ativa.</p>
-                            : posicoesCena.map((n) => (
-                              <label key={n} className="flex items-center gap-1 cursor-pointer">
-                                <input type="checkbox" data-gi-detalhe-pos={`${i}-${n}`} checked={d.posicoes === null || d.posicoes.includes(n)} onChange={() => alternarPosicaoDetalhe(i, n)} /> Imagem {n}
+                          {padroes.filter((x) => x.ativo).length === 0 ? <p className="text-amber-300">Essa marca não tem imagens ativas no padrão.</p>
+                            : padroes.filter((x) => x.ativo).sort((a, b) => a.posicao - b.posicao).map((x) => (
+                              <label key={x.posicao} className="flex items-center gap-1 cursor-pointer" title={x.tipo === "cena_ia" ? "Cena (IA): a foto de close vai como referência" : "Montagem: a IA melhora só a logo na foto real (gasta créditos do Canva)"}>
+                                <input type="checkbox" data-gi-detalhe-pos={`${i}-${x.posicao}`} checked={d.posicoes === null ? x.tipo === "cena_ia" : d.posicoes.includes(x.posicao)} onChange={() => alternarPosicaoDetalhe(i, x.posicao)} /> Imagem {x.posicao}{x.tipo === "cena_ia" ? " (IA)" : ""}
                               </label>))}
                         </div>
                       </div>
@@ -774,6 +804,9 @@ export default function GeradorImagensPage() {
                           <button type="button" data-gi-regerar={r.posicao} onClick={() => regerar(r.posicao)} disabled={!!ocupado}
                             title={padroes.find((x) => x.posicao === r.posicao)?.tipo === "cena_ia" ? "Gera outra imagem só desta posição (consome créditos de IA do Canva)" : "Refaz só esta imagem com os dados atuais da tela"}
                             className="text-amber-300 hover:text-amber-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">{regerando === r.posicao ? "Regerando…" : "↻ Regerar"}</button>
+                          {r.montagem && r.url && !r.logoMelhorada && (() => { const pp = padroes.find((x) => x.posicao === r.posicao); return pp && closesDaPosicao(pp).length > 0 ? (
+                            <button type="button" data-gi-melhorar-logo={r.posicao} onClick={() => melhorarLogoDoCartao(r.posicao)} disabled={!!ocupado} title="A IA melhora só a logo, usando o close enviado (gasta créditos de IA do Canva)"
+                              className="text-sky-300 hover:text-sky-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">✨ Melhorar logo com IA</button>) : null; })()}
                           {r.url && <button type="button" onClick={() => baixar(r)} className="text-purple-300 hover:text-purple-200 cursor-pointer">Baixar</button>}
                         </span>
                       </div>
