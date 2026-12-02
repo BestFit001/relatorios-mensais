@@ -10,6 +10,7 @@ import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
 import AvisoConstrucao from "./components/AvisoConstrucao";
 import ChatInterno from "./components/ChatInterno";
 import EscolherAvatar from "./components/EscolherAvatar";
+import SessaoSync from "./components/SessaoSync";
 
 export const metadata: Metadata = {
   title: "Hub Best Fit",
@@ -37,6 +38,7 @@ export default function RootLayout({
         <AvisoConstrucao />
         <ChatInterno />
         <EscolherAvatar />
+        <SessaoSync />
       </body>
     </html>
   );

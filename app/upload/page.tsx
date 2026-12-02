@@ -253,6 +253,15 @@ const MESES_NOMES: Record<string, string> = {
   "09": "setembro", "10": "outubro", "11": "novembro", "12": "dezembro"
 };
 
+type ResultadoVendasMes = { texto: string; importados: number; cancelados: number; descartados: number; foraDoMes: number; vistos: Set<string>; entraram: Set<string>; semFaturados: boolean };
+
+/** "2026-03-14" -> "março de 2026" (o mesmo texto de mes_referencia que o resto do sistema usa). Datas fora de 2000-2100 não valem. */
+function rotuloMesDaData(iso: string): string {
+  const ano = Number(iso.slice(0, 4));
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso) || ano < 2000 || ano > 2100 || !MESES_NOMES[iso.slice(5, 7)]) return "";
+  return `${MESES_NOMES[iso.slice(5, 7)]} de ${iso.slice(0, 4)}`;
+}
+
 export default function UpdatesPage() {
   const router = useRouter();
   const [abaAtiva, setAbaAtiva] = useState<"relatorios" | "custos" | "regras_ml" | "vendas_pendentes" | "dashboard_admin">("relatorios");
@@ -306,6 +315,9 @@ export default function UpdatesPage() {
   const [mesUpload, setMesUpload] = useState("10");
   const [anoUpload, setAnoUpload] = useState("2026");
   const mesAlvoDash = `${MESES_NOMES[mesUpload] || "outubro"} de ${anoUpload}`;
+  // Vários meses de uma vez: cada NF-e vai para o mês da SUA data e os pedidos seguem a NF-e (em vez de tudo cair no mês escolhido)
+  const [variosMeses, setVariosMeses] = useState(false);
+  const [progressoMeses, setProgressoMeses] = useState("");
 
   const [canalAlvoDash, setCanalAlvoDash] = useState("Mercado Livre 1");
   const [canaisDashList, setCanaisDashList] = useState<string[]>([
@@ -803,6 +815,8 @@ export default function UpdatesPage() {
         const idxData = letraParaIndice(colunaDataFaturados);
 
         const registros = [];
+        const porId = new Map<string, { id_pedido: string; data_faturamento: string; mes_referencia: string }>();   // vários meses: um registro por pedido
+        let semData = 0, duplicados = 0;
         for (let i = 1; i < json.length; i++) {
           const row = json[i];
           if (!row) continue;
@@ -812,6 +826,17 @@ export default function UpdatesPage() {
 
           const dataFaturamento = paraDataIso(row[idxData]);
 
+          if (pedidoId && variosMeses) {
+            // o mês vem da data da NF-e; sem data válida não dá para saber o mês, então a linha fica de fora
+            const mesDaNota = dataFaturamento ? rotuloMesDaData(dataFaturamento) : "";
+            if (!mesDaNota) { semData++; continue; }
+            const idN = normalizarIdPedido(pedidoId);
+            const ant = porId.get(idN);
+            if (ant) { duplicados++; if (dataFaturamento >= ant.data_faturamento) continue; }   // pedido com mais de uma NF: vale a mais antiga
+            porId.set(idN, { id_pedido: idN, data_faturamento: dataFaturamento, mes_referencia: mesDaNota });
+            continue;
+          }
+
           if (pedidoId) {
             registros.push({
               id_pedido: normalizarIdPedido(pedidoId),
@@ -819,6 +844,30 @@ export default function UpdatesPage() {
               mes_referencia: mesAlvoDash
             });
           }
+        }
+
+        if (variosMeses) {
+          // Cada pedido vai para o mês da data da NF-e. Troca só os pedidos que vieram na planilha (não apaga o resto de nenhum mês),
+          // então dá para reenviar a planilha sem duplicar e sem perder o que já estava salvo.
+          const lista = Array.from(porId.values());
+          const ids = lista.map((r) => r.id_pedido);
+          for (let i = 0; i < ids.length; i += 150) {
+            const { error } = await supabase.from('faturados').delete().in('id_pedido', ids.slice(i, i + 150));
+            if (error) throw new Error("ao limpar os faturados antigos: " + error.message);
+          }
+          for (let i = 0; i < lista.length; i += 500) {
+            const { error } = await supabase.from('faturados').insert(lista.slice(i, i + 500));
+            if (error) throw new Error("ao gravar os faturados: " + error.message);
+          }
+          const porMes = new Map<string, number>();
+          lista.forEach((r) => porMes.set(r.data_faturamento.slice(0, 7), (porMes.get(r.data_faturamento.slice(0, 7)) || 0) + 1));
+          const linhasMes = Array.from(porMes.entries()).sort().map(([k, n]) => `• ${MESES_NOMES[k.slice(5, 7)]} de ${k.slice(0, 4)}: ${n} pedido${n === 1 ? "" : "s"}`);
+          alert([`✅ Faturados salvos, cada pedido no mês da data da NF-e (${lista.length} pedidos):`, ...linhasMes,
+            ...(duplicados > 0 ? [`• ${duplicados} linha(s) repetidas do mesmo pedido: valeu a NF mais antiga.`] : []),
+            ...(semData > 0 ? [`⚠️ ${semData} linha(s) sem data de NF válida na coluna ${colunaDataFaturados}: ficaram de fora.`] : []),
+            "Agora suba as vendas de cada canal (Passo 2) com 'Vários meses de uma vez' ligado."].join("\n"));
+          setLoading(false);
+          return;
         }
 
         if (registros.length > 0) {
@@ -840,16 +889,14 @@ export default function UpdatesPage() {
     reader.readAsArrayBuffer(file);
   };
 
-  const handleSubirVendasCanal = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      try {
-        const json = await lerArquivoComoLinhas(file);   // qualquer formato: xlsx, xls, csv, txt...
-
+  /**
+   * Importa as vendas de UM mês de competência a partir das linhas já lidas da planilha. Só entram os pedidos faturados naquele mês
+   * (pela tabela de faturados ou pela Nota Fiscal da planilha). O envio de vários meses chama isto uma vez por mês.
+   */
+  const importarVendasMes = async (file: File, json: any[][], ctx: { mesAlvoDash: string; mesUpload: string; anoUpload: string; pularFull?: boolean }): Promise<ResultadoVendasMes> => {
+    const { mesAlvoDash, mesUpload, anoUpload } = ctx;
+    const idsVistos = new Set<string>();
+    {
         const canalNorm = canalAlvoDash.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
         const isFisico = ehCanalClube(canalAlvoDash);
         const isML = canalNorm.includes("mercado livre");
@@ -859,7 +906,7 @@ export default function UpdatesPage() {
         // Mercado Livre: a mesma planilha alimenta o relatório do Full (pedidos "Mercado Envios Full") e a base das recomendações.
         // Os pedidos do Full têm nota fiscal própria (não aparecem nos faturados), então entram sem exigir faturamento.
         let msgFull = "";
-        if (isML) {
+        if (isML && !ctx.pularFull) {
           try {
             const matrizFull = await lerArquivoComoMatriz(file);
             const rFull = await alimentarFullPeloUpload(supabase, { canal: canalAlvoDash, mes: mesDoFull(mesUpload, anoUpload), matriz: matrizFull });
@@ -907,9 +954,10 @@ export default function UpdatesPage() {
         });
         
         if (!isFisico && idsFaturadosSet.size === 0 && idxNF < 0) {
-          alert(`⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Suba os faturados no Passo 1 primeiro (ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}`);
-          setLoading(false);
-          return;
+          return {
+            texto: `⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Suba os faturados no Passo 1 primeiro (ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}`,
+            importados: 0, cancelados: 0, descartados: 0, foraDoMes: 0, vistos: idsVistos, entraram: new Set<string>(), semFaturados: true,
+          };
         }
 
         const { data: regraData } = await supabase
@@ -1021,6 +1069,7 @@ export default function UpdatesPage() {
 
           const idFormatado = normalizarIdPedido(rawId);
           const idSemTracos = idFormatado.replace(/[^A-Z0-9]/g, '');
+          idsVistos.add(idFormatado);
 
           if (!isFisico) {
             const noBanco = idsFaturadosSet.has(idFormatado) || idsFaturadosSemTracos.has(idSemTracos);
@@ -1309,11 +1358,80 @@ export default function UpdatesPage() {
           linhasMsg.push(`⚠️ Nada foi importado${motivos.length ? ": " + motivos.join("; ") : ""}. Confira a coluna do ID do pedido (${isSite && ehWake ? "Pedido Id" : colIdDef}) e se os faturados do mês foram subidos antes.`);
         }
         if (isSite && ehWake) linhasMsg.push(`• Colunas lidas pelo título da planilha Wake: Pedido Id, Produto - SKU, Nota Fiscal${wStatus >= 0 ? ", Situacao - Nome" : ""}${wData >= 0 ? ", Data" : ""}.`);
-        alert(linhasMsg.join("\n"));
-        carregarVendasPendentes();
+        return {
+          texto: linhasMsg.join("\n"), importados: totalImportados, cancelados: canceladosGravados, descartados: ignoradosForaDoMes, foraDoMes: foraDoMesData,
+          vistos: idsVistos, entraram: new Set<string>(novasVendas.map((v: any) => String(v.id_pedido))), semFaturados: false,
+        };
+    }
+  };
+
+  /**
+   * Vários meses de uma vez: a planilha inteira é cruzada com os faturados de cada mês (que o Passo 1 gravou pela data da NF-e) e cada
+   * pedido entra no mês da sua NF-e. A importação de um mês é a mesma de sempre, rodada uma vez por mês: um mês sem pedidos nesta
+   * planilha não é apagado nem alterado.
+   */
+  const importarVendasVariosMeses = async (file: File, json: any[][]): Promise<string> => {
+    const canalNorm = canalAlvoDash.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (ehCanalClube(canalAlvoDash)) return "⚠️ Loja física (clubes) não tem Nota Fiscal para decidir o mês. Desligue 'Vários meses de uma vez' e envie mês a mês.";
+    // Site (Wake): o faturamento vem da Nota Fiscal da própria planilha, e o mês é o da data do pedido (testa todos os meses do ano escolhido)
+    const usaNFDaPlanilha = !!String(cfgImportAtual.colNF || "").trim() || canalNorm.includes("site");
+    const ano = Number(anoUpload);
+    const candidatos: { mm: string; aa: number; rotulo: string }[] = [];
+    for (const aa of usaNFDaPlanilha ? [ano] : [ano - 1, ano]) for (let m = 1; m <= 12; m++) { const mm = String(m).padStart(2, "0"); candidatos.push({ mm, aa, rotulo: `${MESES_NOMES[mm]} de ${aa}` }); }
+
+    const meses: typeof candidatos = [];
+    for (const c of candidatos) {
+      if (usaNFDaPlanilha) { meses.push(c); continue; }
+      const { count, error } = await supabase.from('faturados').select('id', { count: 'exact', head: true }).eq('mes_referencia', c.rotulo);
+      if (error) throw new Error("ao conferir os faturados: " + error.message);
+      if ((count || 0) > 0) meses.push(c);
+    }
+    if (meses.length === 0) return "⚠️ Não há faturados salvos para cruzar. Suba as NF-e no Passo 1 (com 'Vários meses de uma vez' ligado) antes das vendas.";
+
+    const linhas: string[] = [];
+    const vistos = new Set<string>(), entraram = new Set<string>();
+    let totalItens = 0, totalCancelados = 0, mesesComVendas = 0;
+    for (const c of meses) {
+      setProgressoMeses(`Importando ${c.rotulo}…`);
+      const r = await importarVendasMes(file, json, { mesAlvoDash: c.rotulo, mesUpload: c.mm, anoUpload: String(c.aa), pularFull: true });
+      r.vistos.forEach((id) => vistos.add(id)); r.entraram.forEach((id) => entraram.add(id));
+      if (r.importados > 0) {
+        mesesComVendas++; totalItens += r.importados; totalCancelados += r.cancelados;
+        linhas.push(`• ${c.rotulo}: ${r.importados} itens${r.cancelados ? ` (${r.cancelados} cancelados)` : ""}`);
+      }
+    }
+    setProgressoMeses("");
+    const sem = Array.from(vistos).filter((id) => !entraram.has(id));
+    const topo = totalItens === 0
+      ? `⚠️ Nada foi importado em ${canalAlvoDash}. Confira se os faturados do Passo 1 foram enviados com 'Vários meses de uma vez' e a coluna do ID do pedido.`
+      : `✅ Vendas de ${canalAlvoDash} importadas em ${mesesComVendas} mês(es), cada pedido no mês da sua NF-e: ${totalItens} itens${totalCancelados ? `, ${totalCancelados} cancelados (abatidos no dashboard)` : ""}.`;
+    return [topo, ...linhas,
+      `• Pedidos da planilha sem NF-e em nenhum mês (não entram, como sempre): ${sem.length}${sem.length ? ` (ex.: ${sem.slice(0, 6).join(", ")})` : ""}`,
+      ...(canalNorm.includes("mercado livre") ? ["• Full do Mercado Livre: não foi atualizado neste envio de vários meses; para o Full, suba a planilha do mês corrente normalmente."] : []),
+    ].join("\n");
+  };
+
+  const handleSubirVendasCanal = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLoading(true);
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const json = await lerArquivoComoLinhas(file);   // qualquer formato: xlsx, xls, csv, txt...
+        if (variosMeses) {
+          alert(await importarVendasVariosMeses(file, json));
+          carregarVendasPendentes();
+        } else {
+          const r = await importarVendasMes(file, json, { mesAlvoDash, mesUpload, anoUpload });
+          alert(r.texto);
+          if (!r.semFaturados) carregarVendasPendentes();
+        }
       } catch (err: any) {
         alert("Erro ao cruzar e importar vendas: " + err.message);
       } finally {
+        setProgressoMeses("");
         setLoading(false);
         try { (e.target as HTMLInputElement).value = ""; } catch { /* ignora */ }
       }
@@ -2107,6 +2225,14 @@ export default function UpdatesPage() {
         {abaAtiva === "dashboard_admin" && (
           <div className="space-y-6">
             
+            <label data-varios-meses className={`flex items-start gap-3 max-w-3xl cursor-pointer rounded-2xl border p-4 ${variosMeses ? "border-emerald-700 bg-emerald-950/30" : "border-slate-800 bg-slate-900/90"}`}>
+              <input type="checkbox" checked={variosMeses} onChange={(e) => setVariosMeses(e.target.checked)} className="mt-1 h-4 w-4 cursor-pointer accent-emerald-500" />
+              <span className="text-xs text-slate-300 leading-relaxed">
+                <strong className="text-white">📅 Vários meses de uma vez</strong> — para enviar o ano todo (ex.: janeiro a setembro) numa planilha só. Cada NF-e vai para o mês da <strong className="text-white">data da NF-e</strong>, e cada pedido entra no mês da sua NF-e.
+                Use nos dois passos: primeiro as NF-e (Passo 1), depois as vendas de cada canal (Passo 2).
+              </span>
+            </label>
+
             {/* PASSO 1: FATURADOS */}
             <div className="grid grid-cols-1 gap-6 max-w-xl">
               <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4">
@@ -2117,7 +2243,7 @@ export default function UpdatesPage() {
                     <div className="grid grid-cols-2 gap-2">
                       <select 
                         value={mesUpload} 
-                        onChange={e => setMesUpload(e.target.value)} 
+                        onChange={e => setMesUpload(e.target.value)} disabled={variosMeses} 
                         className="bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white outline-none font-bold cursor-pointer"
                       >
                         {meses.map(m => <option key={m.valor} value={m.valor}>{m.nome}</option>)}
@@ -2131,7 +2257,7 @@ export default function UpdatesPage() {
                       </select>
                     </div>
                     <span className="text-[10px] text-emerald-400 font-bold mt-1.5 block">
-                      Cadastrando como: <span className="font-mono uppercase">{mesAlvoDash}</span>
+                      {variosMeses ? <span data-varios-meses-nota>Cada NF-e entra no mês da sua data (o ano escolhido vale só para o Passo 2)</span> : <>Cadastrando como: <span className="font-mono uppercase">{mesAlvoDash}</span></>}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -2162,7 +2288,7 @@ export default function UpdatesPage() {
                     <div className="grid grid-cols-2 gap-2">
                       <select 
                         value={mesUpload} 
-                        onChange={e => setMesUpload(e.target.value)} 
+                        onChange={e => setMesUpload(e.target.value)} disabled={variosMeses} 
                         className="bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none font-bold cursor-pointer"
                       >
                         {meses.map(m => <option key={m.valor} value={m.valor}>{m.nome}</option>)}
@@ -2176,7 +2302,7 @@ export default function UpdatesPage() {
                       </select>
                     </div>
                     <span className="text-[10px] text-emerald-400 font-bold mt-1.5 block">
-                      Referência: <span className="font-mono uppercase">{mesAlvoDash}</span>
+                      {variosMeses ? <span data-varios-meses-nota>Cada pedido entra no mês da sua NF-e (ano base {anoUpload})</span> : <>Referência: <span className="font-mono uppercase">{mesAlvoDash}</span></>}
                     </span>
                   </div>
                   <div>
@@ -2208,9 +2334,10 @@ export default function UpdatesPage() {
                     <p className="text-[10px] text-slate-500">Em branco = não usa. Vale para qualquer formato de arquivo (xlsx, xls, csv, txt). Nos clubes, a última linha com valores (total) é sempre ignorada.</p>
                   </div>
                   <label className="block w-full text-center bg-purple-600 hover:bg-purple-500 transition text-white font-bold text-xs py-2.5 rounded-lg shadow cursor-pointer">
-                    <span>Importar e Cruzar Vendas</span>
+                    <span>{variosMeses ? "Importar e Cruzar Vendas (vários meses)" : "Importar e Cruzar Vendas"}</span>
                     <input type="file" onChange={handleSubirVendasCanal} className="hidden" />
                   </label>
+                  {progressoMeses && <p className="text-[11px] font-bold text-emerald-400" data-progresso-meses>{progressoMeses}</p>}
                 </div>
               </div>
 
@@ -2243,7 +2370,7 @@ export default function UpdatesPage() {
                 <div className="grid grid-cols-2 gap-2 w-48">
                   <select 
                     value={mesUpload} 
-                    onChange={e => setMesUpload(e.target.value)} 
+                    onChange={e => setMesUpload(e.target.value)}
                     className="bg-slate-950 border border-slate-700 rounded-lg p-1.5 text-xs text-white font-bold outline-none cursor-pointer"
                   >
                     {meses.map(m => <option key={m.valor} value={m.valor}>{m.nome}</option>)}

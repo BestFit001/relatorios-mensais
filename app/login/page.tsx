@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
+import { gravarSessao } from "../../lib/sessaoUsuario";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -29,7 +30,7 @@ export default function LoginPage() {
     }
 
     // Grava a sessão localmente para o sistema saber quem está logado
-    localStorage.setItem("usuario_logado", JSON.stringify(usuario));
+    gravarSessao(usuario);   // sem o campo senha: ela não precisa ficar guardada no navegador
 
     setLoading(false);
     router.push("/inicio");

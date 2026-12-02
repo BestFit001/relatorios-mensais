@@ -9,11 +9,12 @@ import { ROTAS_DISPONIVEIS, SECOES_MENU, secaoDoCaminho } from "@/lib/rotasMenu"
 import { slugCanal } from "@/lib/adsImportDb";
 import { AGENDAS, agendasDoUsuario, type ChaveAgenda } from "@/lib/agendaAcesso";
 import { carregarCanaisAfiliados, EVENTO_CANAIS_AFILIADOS } from "@/lib/afiliadosDb";
+import { EVENTO_PEDIR_ATUALIZACAO, EVENTO_SESSAO_ATUALIZADA } from "@/lib/sessaoUsuario";
 import Avatar from "./Avatar";
 import { abrirEscolhaDeAvatar } from "./EscolherAvatar";
 import {
   BarChart3, CalendarDays, ChevronDown, Circle, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
-  Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
+  RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 
 /** Ícone de cada seção do menu (o texto vem de lib/rotasMenu.ts). */
@@ -47,6 +48,7 @@ export default function Navbar() {
   const [emailUsuario, setEmailUsuario] = useState("");
   const [menuExpandido, setMenuExpandido] = useState<string | null>(null);
   const [canaisAds, setCanaisAds] = useState<string[]>([]);      // canais visíveis no Adsense (Regras Gerais)
+  const [versaoSessao, setVersaoSessao] = useState(0);   // muda quando a sessão é relida (refaz as sub-abas da Agenda)
   const [agendasMenu, setAgendasMenu] = useState<{ geral: boolean; agendas: ChaveAgenda[] } | null>(null);   // sub-abas da Agenda (do banco, sempre atuais)
   const [canaisAfil, setCanaisAfil] = useState<string[]>([]);      // canais escolhidos em Afiliados > Configurações
   const [gruposAbertos, setGruposAbertos] = useState<Record<string, boolean>>({});
@@ -57,6 +59,26 @@ export default function Navbar() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
   // Mantém aberta, na barra lateral, a seção da página atual
+  /** Lê a sessão guardada no navegador e monta o menu conforme o perfil e as páginas liberadas. */
+  const carregarUsuarioDoNavegador = () => {
+    const usuarioLogado = localStorage.getItem("usuario_logado");
+    if (!usuarioLogado) return;
+    try {
+      const user = JSON.parse(usuarioLogado);
+      setEmailUsuario(user.email || "");
+      setPerfilUsuario(user.perfil || "compras");
+      if (acessoTotal(user.perfil)) {
+        // Admin Geral vê tudo; Admin de Área vê tudo menos a tela Admin
+        setPaginasPermitidas(ROTAS_DISPONIVEIS.map((r) => r.id).filter((id) => user.perfil === "admin" || id !== "/admin"));
+      } else {
+        setPaginasPermitidas(user.paginas_permitidas || ["/"]);
+      }
+      setVersaoSessao((v) => v + 1);
+    } catch (e) {
+      setPaginasPermitidas(["/"]);
+    }
+  };
+
   useEffect(() => {
     if (!pathname) return;
     const secao = secaoDoCaminho(pathname);
@@ -80,24 +102,11 @@ export default function Navbar() {
       document.documentElement.classList.add("dark");
     }
 
-    const usuarioLogado = localStorage.getItem("usuario_logado");
-    if (usuarioLogado) {
-      try {
-        const user = JSON.parse(usuarioLogado);
-        setEmailUsuario(user.email || "");
-        setPerfilUsuario(user.perfil || "compras");
-        if (acessoTotal(user.perfil)) {
-          // Admin Geral vê tudo; Admin de Área vê tudo menos a tela Admin
-          setPaginasPermitidas(ROTAS_DISPONIVEIS.map((r) => r.id).filter((id) => user.perfil === "admin" || id !== "/admin"));
-        } else {
-          setPaginasPermitidas(user.paginas_permitidas || ["/"]);
-        }
-      } catch (e) {
-        setPaginasPermitidas(["/"]);
-      }
-    }
-
+    carregarUsuarioDoNavegador();
+    // o SessaoSync avisa quando o banco trouxe permissões novas: o menu se refaz sem precisar sair e entrar
+    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, carregarUsuarioDoNavegador);
     carregarLogoGlobal();
+    return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, carregarUsuarioDoNavegador);
   }, []);
 
   // Sub-abas da Agenda: o que o Admin Geral liberou para esta pessoa (lido do banco, não do login guardado)
@@ -111,7 +120,7 @@ export default function Navbar() {
       if (ativo && u) setAgendasMenu({ geral: u.perfil === "admin", agendas: agendasDoUsuario(u.perfil, u.agendas) });
     })();
     return () => { ativo = false; };
-  }, [emailUsuario]);
+  }, [emailUsuario, versaoSessao]);
 
   const toggleSidebar = () => {
     const novoEstado = !sidebarAberta;
@@ -333,6 +342,10 @@ export default function Navbar() {
             <button onClick={alternarTema} title="Alternar tema claro / escuro" aria-label="Alternar tema claro / escuro" className="hub-acao">
               {modoEscuro ? <Sun size={15} /> : <Moon size={15} />}
               {sidebarAberta && <span>{modoEscuro ? "Claro" : "Escuro"}</span>}
+            </button>
+            <button type="button" onClick={() => window.dispatchEvent(new Event(EVENTO_PEDIR_ATUALIZACAO))} data-atualizar-permissoes title="Atualizar minhas permissões (sem sair e entrar de novo)" aria-label="Atualizar minhas permissões" className="hub-acao">
+              <RefreshCw size={15} />
+              {sidebarAberta && <span>Atualizar permissões</span>}
             </button>
             <button onClick={handleSair} title="Sair da conta" aria-label="Sair da conta" className="hub-acao" data-perigo="true">
               <LogOut size={15} />
