@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import Navbar from '@/app/components/Navbar';
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formulaRepasse';
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
+import AnaliseAnual from './AnaliseAnual';
 
 const TABELAS_SUPABASE = [
   'vendas_canais',
@@ -33,7 +34,7 @@ export default function DashboardPage() {
   
   const [modalidadeFilter, setModalidadeFilter] = useState('TODAS');
 
-  const [viewMode, setViewMode] = useState<'cards' | 'linhas'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'anual'>('cards');
 
   // Período = um mês fechado (mês + ano). Começa sempre no mês vigente, pela data de Brasília (não pela do servidor/UTC).
   const mesVigente = useMemo(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7), []);   // "2026-12"
@@ -393,15 +394,14 @@ export default function DashboardPage() {
       });
   }, [sales, appliedChannelFilter, appliedModalidadeFilter, mesRefFormatos, produtosCustoMap, tarifasSiteMap, faturadosMap, canaisOficiais, channelRules]);
 
-  const { targetDateStr, labelVendasDia } = useMemo(() => {
+  const { targetDateStr } = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 1);
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
     return {
-      targetDateStr: `${yyyy}-${mm}-${dd}`,
-      labelVendasDia: `Vendas do Dia ${dd}`
+      targetDateStr: `${yyyy}-${mm}-${dd}`
     };
   }, []);
 
@@ -671,39 +671,6 @@ export default function DashboardPage() {
     };
   }, [channelAnalytics, enrichedSales]);
 
-  const ecommerceChannels = channelAnalytics.filter(c => !c.isFisico);
-  const physicalChannels = channelAnalytics.filter(c => c.isFisico);
-
-  const totalEcommerce = useMemo(() => {
-    return ecommerceChannels.reduce((acc, curr) => ({
-      vendasDoDia: acc.vendasDoDia + curr.vendasDoDia,
-      faturadoComRedutor: acc.faturadoComRedutor + curr.faturadoComRedutor,
-      metaValor: acc.metaValor + curr.metaValor,
-      projecaoFaturamento: acc.projecaoFaturamento + curr.projecaoFaturamento,
-      lucroLiquidoReal: acc.lucroLiquidoReal + curr.lucroLiquidoReal
-    }), { vendasDoDia: 0, faturadoComRedutor: 0, metaValor: 0, projecaoFaturamento: 0, lucroLiquidoReal: 0 });
-  }, [ecommerceChannels]);
-
-  const totalPhysical = useMemo(() => {
-    return physicalChannels.reduce((acc, curr) => ({
-      vendasDoDia: acc.vendasDoDia + curr.vendasDoDia,
-      faturadoComRedutor: acc.faturadoComRedutor + curr.faturadoComRedutor,
-      metaValor: acc.metaValor + curr.metaValor,
-      projecaoFaturamento: acc.projecaoFaturamento + curr.projecaoFaturamento,
-      lucroLiquidoReal: acc.lucroLiquidoReal + curr.lucroLiquidoReal
-    }), { vendasDoDia: 0, faturadoComRedutor: 0, metaValor: 0, projecaoFaturamento: 0, lucroLiquidoReal: 0 });
-  }, [physicalChannels]);
-
-  const totalGeral = useMemo(() => {
-    return {
-      vendasDoDia: totalEcommerce.vendasDoDia + totalPhysical.vendasDoDia,
-      faturadoComRedutor: totalEcommerce.faturadoComRedutor + totalPhysical.faturadoComRedutor,
-      metaValor: totalEcommerce.metaValor + totalPhysical.metaValor,
-      projecaoFaturamento: totalEcommerce.projecaoFaturamento + totalPhysical.projecaoFaturamento,
-      lucroLiquidoReal: totalEcommerce.lucroLiquidoReal + totalPhysical.lucroLiquidoReal
-    };
-  }, [totalEcommerce, totalPhysical]);
-
   const handleEnviarEmailAlerta = () => {
     const emailsCadastrados = users && users.length > 0 
       ? users.map((u: any) => u.email || u.username).filter(Boolean).join(';') 
@@ -769,7 +736,7 @@ export default function DashboardPage() {
 
           <div className="flex gap-2 items-center bg-slate-950 p-1.5 rounded-xl border border-slate-700" data-filtro-periodo>
             <span className="text-xs pl-2">📅</span>
-            <select data-filtro-mes value={mesFiltro} onChange={(e) => setMesFiltro(e.target.value)} aria-label="Mês" className="bg-transparent text-indigo-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer">
+            <select data-filtro-mes value={mesFiltro} onChange={(e) => setMesFiltro(e.target.value)} disabled={viewMode === 'anual'} title={viewMode === 'anual' ? 'Na análise anual vale o ano inteiro' : undefined} aria-label="Mês" className="bg-transparent text-indigo-300 font-bold text-xs focus:outline-none pr-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
               {Object.entries(MESES_MAP).sort(([a], [b]) => a.localeCompare(b)).map(([num, nome]) => (
                 <option key={num} value={num} className="bg-slate-900 text-white">{nome.charAt(0).toUpperCase() + nome.slice(1)}{`${anoFiltro}-${num}` === mesVigente ? ' (atual)' : ''}</option>
               ))}
@@ -815,16 +782,18 @@ export default function DashboardPage() {
           <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-200 select-none">
             <input 
               type="checkbox" 
-              checked={viewMode === 'linhas'} 
-              onChange={() => setViewMode('linhas')} 
+              data-modo-anual
+              checked={viewMode === 'anual'} 
+              onChange={() => setViewMode('anual')} 
               className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-purple-600 focus:ring-purple-500 cursor-pointer"
             />
-            <span>Tabela Executiva (Linhas)</span>
+            <span>Análise anual</span>
           </label>
         </div>
       </div>
 
-      {/* 4 CARDS TOTALIZADORES DO TOPO */}
+      {/* 4 CARDS TOTALIZADORES DO TOPO (mensais: só no modo de cards) */}
+      {viewMode === 'cards' && (
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         
         {/* Card 1: Faturamento com Redutor */}
@@ -934,8 +903,9 @@ export default function DashboardPage() {
         </div>
 
       </div>
+      )}
 
-      {/* EXIBIÇÃO: CARDS OU TABELA */}
+      {/* EXIBIÇÃO: CARDS DOS CANAIS OU ANÁLISE ANUAL */}
       {viewMode === 'cards' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {channelAnalytics.map((item: any) => {
@@ -1072,142 +1042,7 @@ export default function DashboardPage() {
           })}
         </div>
       ) : (
-        <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-2xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-200">
-              <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] font-bold border-b border-slate-800 tracking-wider">
-                <tr>
-                  <th className="py-4 px-6">Canal / Responsável</th>
-                  <th className="py-4 px-4 text-right">{labelVendasDia}</th>
-                  <th className="py-4 px-4 text-right">Total Vendas do Mês</th>
-                  <th className="py-4 px-4 text-right">Meta do Mês</th>
-                  <th className="py-4 px-4 text-right">Projeção do Mês</th>
-                  <th className="py-4 px-4 text-center">Meta Atingida</th>
-                  <th className="py-4 px-6 text-right text-emerald-400">Margem Líq.</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 font-medium">
-                
-                {ecommerceChannels.length > 0 && (
-                  <>
-                    <tr className="bg-slate-950/80 font-black text-white text-xs border-y border-slate-800">
-                      <td colSpan={7} className="py-3 px-6 text-indigo-400">
-                        E-COMMERCE
-                      </td>
-                    </tr>
-                    {ecommerceChannels.map((item: any) => {
-                      const metaBatida = item.progressoMetaPct >= 100;
-                      return (
-                        <tr key={item.canal} className="hover:bg-slate-800/40 transition">
-                          <td className="py-3.5 px-6">
-                            <div className="flex items-center gap-3">
-                              {item.logoUrl ? (
-                                <img src={item.logoUrl} alt={item.canal} className="w-8 h-8 rounded-lg bg-white object-contain p-0.5 border border-slate-700" />
-                              ) : (
-                                <div className="w-8 h-8 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500 text-[9px] font-bold">Logo</div>
-                              )}
-                              <div>
-                                <span className="font-bold text-white text-xs block">{item.canal}</span>
-                                <span className="text-[9px] uppercase font-bold text-slate-400">{item.responsavel}</span>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-slate-300">R$ {item.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-bold text-white">R$ {item.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-mono text-slate-400">R$ {item.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-bold text-indigo-300">R$ {item.projecaoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 ${metaBatida ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' : 'bg-rose-500/20 text-rose-400 border-rose-500/40'}`}>
-                              {metaBatida ? '▲' : '▼'} {item.progressoMetaPct.toFixed(1)}%
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-6 text-right font-black text-emerald-400">{item.margemLiquidaPct.toFixed(1)}%</td>
-                        </tr>
-                      );
-                    })}
-                    <tr className="bg-slate-950/40 font-bold text-xs text-white border-t border-slate-800">
-                      <td className="py-3 px-6 text-indigo-300">Total E-Commerce</td>
-                      <td className="py-3 px-4 text-right font-mono text-indigo-300">R$ {totalEcommerce.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right text-indigo-300">R$ {totalEcommerce.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-400">R$ {totalEcommerce.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right text-indigo-300">R$ {totalEcommerce.projecaoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-center text-indigo-300">
-                        {totalEcommerce.metaValor > 0 ? ((totalEcommerce.faturadoComRedutor / totalEcommerce.metaValor) * 100).toFixed(1) : '0.0'}%
-                      </td>
-                      <td className="py-3 px-6 text-right text-emerald-400">-</td>
-                    </tr>
-                  </>
-                )}
-
-                {physicalChannels.length > 0 && (
-                  <>
-                    <tr className="bg-slate-950/80 font-black text-white text-xs border-y border-slate-800">
-                      <td colSpan={7} className="py-3 px-6 text-emerald-400">
-                        LOJAS FÍSICAS
-                      </td>
-                    </tr>
-                    {physicalChannels.map((item: any) => {
-                      const metaBatida = item.progressoMetaPct >= 100;
-                      return (
-                        <tr key={item.canal} className="hover:bg-slate-800/40 transition">
-                          <td className="py-3.5 px-6">
-                            <div className="flex items-center gap-3">
-                              {item.logoUrl ? (
-                                <img src={item.logoUrl} alt={item.canal} className="w-8 h-8 rounded-lg bg-white object-contain p-0.5 border border-slate-700" />
-                              ) : (
-                                <div className="w-8 h-8 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500 text-[9px] font-bold">Logo</div>
-                              )}
-                              <div>
-                                <span className="font-bold text-white text-xs block">{item.canal}</span>
-                                <span className="text-[9px] uppercase font-bold text-slate-400">{item.responsavel}</span>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-slate-300">R$ {item.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-bold text-white">R$ {item.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-mono text-slate-400">R$ {item.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-right font-bold text-emerald-300">R$ {item.projecaoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 ${metaBatida ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' : 'bg-rose-500/20 text-rose-400 border-rose-500/40'}`}>
-                              {metaBatida ? '▲' : '▼'} {item.progressoMetaPct.toFixed(1)}%
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-6 text-right font-black text-emerald-400">{item.margemLiquidaPct.toFixed(1)}%</td>
-                        </tr>
-                      );
-                    })}
-                    <tr className="bg-slate-950/40 font-bold text-xs text-white border-t border-slate-800">
-                      <td className="py-3 px-6 text-emerald-300">Total Lojas Físicas</td>
-                      <td className="py-3 px-4 text-right font-mono text-emerald-300">R$ {totalPhysical.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right text-emerald-300">R$ {totalPhysical.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-400">R$ {totalPhysical.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right text-emerald-300">R$ {totalPhysical.projecaoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-center text-emerald-300">
-                        {totalPhysical.metaValor > 0 ? ((totalPhysical.faturadoComRedutor / totalPhysical.metaValor) * 100).toFixed(1) : '0.0'}%
-                      </td>
-                      <td className="py-3 px-6 text-right text-emerald-400">-</td>
-                    </tr>
-                  </>
-                )}
-
-              </tbody>
-
-              <tfoot className="bg-slate-950 text-white font-black text-xs border-t-2 border-slate-700">
-                <tr>
-                  <td className="py-4 px-6">TOTAL GERAL</td>
-                  <td className="py-4 px-4 text-right font-mono text-emerald-400">R$ {totalGeral.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                  <td className="py-4 px-4 text-right text-white">R$ {totalGeral.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                  <td className="py-4 px-4 text-right font-mono text-slate-300">R$ {totalGeral.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                  <td className="py-4 px-4 text-right text-emerald-400">R$ {totalGeral.projecaoFaturamento.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                  <td className="py-4 px-4 text-center text-purple-400">
-                    {totalGeral.metaValor > 0 ? ((totalGeral.faturadoComRedutor / totalGeral.metaValor) * 100).toFixed(1) : '0.0'}%
-                  </td>
-                  <td className="py-4 px-6 text-right text-emerald-400">-</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
+        <AnaliseAnual database={database} ano={Number(appliedAno)} filtros={{ canal: appliedChannelFilter, modalidade: appliedModalidadeFilter as 'TODAS' | 'FISICO' | 'DIGITAL' }} />
       )}
     </div>
   );

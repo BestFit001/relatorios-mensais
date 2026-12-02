@@ -149,7 +149,7 @@ export function formatosDoMes(mesIso: string) {
  * Com `periodo`: só o que cai entre as datas — vendas pela data de faturamento, devoluções e frete Flex pela própria data;
  * Ads e metas (que são mensais) entram proporcionais aos dias do período; as lojas físicas (que só têm o mês de referência) entram quando o mês inteiro está dentro do período.
  */
-export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date = new Date(), periodo?: PeriodoDatas): ResumoCanal[] {
+export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date = new Date(), periodo?: PeriodoDatas, opcoes?: { produtosLimite?: number }): ResumoCanal[] {
   const mesRefFormatos = formatosDoMes(mesIso);
   const dentro = (d: any) => { const x = dataISO(d); return !!periodo && !!x && x >= periodo.inicio && x <= periodo.fim; };
   const mesesP = periodo ? mesesDoPeriodo(periodo) : [];
@@ -457,7 +457,7 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
       pedidos: pedidosTotal, unidades,
       ticketMedio: pedidosTotal > 0 ? faturadoBrutoPuro / pedidosTotal : 0,
       adsGasto: canalAds, devolucoesValor: devPdvBruto, canceladosValor: cancelamentosMes,
-      topProdutos: Array.from(porSku.values()).sort((a, b) => b.faturamento - a.faturamento).slice(0, 10),
+      topProdutos: Array.from(porSku.values()).sort((a, b) => b.faturamento - a.faturamento).slice(0, opcoes?.produtosLimite ?? 10),
     };
   });
 }

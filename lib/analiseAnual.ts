@@ -1,0 +1,245 @@
+// Análise anual do Dashboard (Simplificado): acumulado do ano, mês a mês, canais de destaque, produtos mais vendidos e picos.
+// Cada mês usa o MESMO cálculo do Dashboard/Início (calcularResumoCanais), então o acumulado é a soma exata dos meses que a tela mensal mostra.
+
+import { calcularResumoCanais, dataISO, isoDoMesRef, parseCurrency, type BancoDash, type ResumoCanal } from "./resumoCanais";
+
+export type ModalidadeAnual = "TODAS" | "FISICO" | "DIGITAL";
+export interface FiltrosAnuais { canal: string; modalidade: ModalidadeAnual }
+
+export interface MesAnual {
+  mes: string;                 // "2026-03"
+  numero: number;              // 1..12
+  faturado: number;            // faturamento efetivo (bruto − devoluções − cancelamentos), como no Dashboard
+  bruto: number; cancelados: number; devolucoes: number; pedidos: number; unidades: number;
+  contado: boolean;            // entra no acumulado (já começou)
+  parcial: boolean;            // é o mês em andamento
+}
+export interface CanalAnual {
+  canal: string; isFisico: boolean; logoUrl: string | null;
+  faturado: number; participacao: number;     // % do total do ano
+  pedidos: number; unidades: number;
+  porMes: number[];                           // 12 posições
+  melhorMes: { numero: number; valor: number } | null;
+  anoAnterior: number | null;                 // mesmo período do ano anterior
+  variacaoPct: number | null;
+}
+export interface ProdutoAnual {
+  sku: string; produto: string; qtd: number; faturamento: number;
+  qtdPorMes: number[]; faturamentoPorMes: number[];     // 12 posições
+  picoMes: { numero: number; qtd: number } | null;      // mês em que mais saiu
+  participacao: number;                                  // % do faturamento bruto dos produtos
+}
+export interface AnaliseAnual {
+  ano: number;
+  ateMes: number;                                       // último mês contado (1..12)
+  anoEmAndamento: boolean;
+  acumulado: number; acumuladoAnoAnterior: number | null; variacaoPct: number | null;
+  bruto: number; cancelados: number; devolucoes: number;
+  pedidos: number; unidades: number; ticketMedio: number;
+  fisico: number; digital: number;
+  meses: MesAnual[];
+  melhorMes: { numero: number; valor: number } | null;
+  piorMes: { numero: number; valor: number } | null;
+  mediaMensal: number;                                   // média dos meses fechados (ou do mês em andamento, se for o único)
+  projecaoAnual: number | null;                          // só no ano em andamento: faturado + ritmo médio dos meses que faltam
+  canais: CanalAnual[];                                  // do maior para o menor
+  produtos: ProdutoAnual[];                              // do que mais saiu (unidades) para o que menos
+  picos: PicosAnuais;
+}
+export interface PicosAnuais {
+  disponivel: boolean;                                   // há vendas com data de NF-e no ano
+  diaSemana: { indice: number; valor: number; pedidos: number }[];   // 0 = domingo
+  melhorDiaSemana: { indice: number; valor: number } | null;
+  melhorDia: { data: string; valor: number } | null;
+  melhorSemana: { inicio: string; valor: number } | null;           // semana que começa na segunda-feira
+}
+
+export const NOMES_MES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+export const NOMES_DIA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+
+const norm = (v: any) => String(v ?? "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
+const chaveCanal = (v: any) => { const n = norm(v); return n.includes("magazine luiza") || n.includes("magalu") ? "magalu" : n; };
+const normPedido = (v: any) => String(v ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "").toLowerCase();
+const normSku = (v: any) => String(v ?? "").trim().toUpperCase();
+const mesIso = (ano: number, m: number) => `${ano}-${String(m).padStart(2, "0")}`;
+
+const passaFiltro = (r: ResumoCanal, f: FiltrosAnuais) => {
+  if (f.modalidade === "FISICO" && !r.isFisico) return false;
+  if (f.modalidade === "DIGITAL" && r.isFisico) return false;
+  if (f.canal && f.canal !== "TODOS" && chaveCanal(r.canal) !== chaveCanal(f.canal)) return false;
+  return true;
+};
+
+/** Meses de um ano que já começaram em `agora` (ano passado: 12; ano em andamento: até o mês atual; ano futuro: 0). */
+function mesesContados(ano: number, hojeIso: string): number {
+  const anoHoje = Number(hojeIso.slice(0, 4)), mesHoje = Number(hojeIso.slice(5, 7));
+  if (ano < anoHoje) return 12;
+  if (ano > anoHoje) return 0;
+  return mesHoje;
+}
+
+const dataDeHoje = (agora: Date) => new Date(agora.getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);   // data de Brasília
+
+export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: FiltrosAnuais, agora: Date = new Date()): AnaliseAnual {
+  const hoje = dataDeHoje(agora);
+  const ateMes = mesesContados(ano, hoje);
+  const anoEmAndamento = ano === Number(hoje.slice(0, 4));
+
+  const meses: MesAnual[] = [];
+  const canais = new Map<string, CanalAnual>();
+  const produtos = new Map<string, ProdutoAnual>();
+  let bruto = 0, cancelados = 0, devolucoes = 0, pedidos = 0, unidades = 0, acumulado = 0, fisico = 0, digital = 0;
+
+  for (let m = 1; m <= 12; m++) {
+    const contado = m <= ateMes;
+    const mes: MesAnual = { mes: mesIso(ano, m), numero: m, faturado: 0, bruto: 0, cancelados: 0, devolucoes: 0, pedidos: 0, unidades: 0, contado, parcial: anoEmAndamento && m === ateMes };
+    if (contado) {
+      const linhas = calcularResumoCanais(db, mes.mes, agora, undefined, { produtosLimite: 100000 }).filter((r) => passaFiltro(r, filtros));
+      for (const r of linhas) {
+        mes.faturado += r.faturadoComRedutor; mes.bruto += r.faturadoBruto; mes.cancelados += r.canceladosValor; mes.devolucoes += r.devolucoesValor;
+        mes.pedidos += r.pedidos; mes.unidades += r.unidades;
+        if (r.isFisico) fisico += r.faturadoComRedutor; else digital += r.faturadoComRedutor;
+        const k = chaveCanal(r.canal);
+        const c = canais.get(k) || { canal: r.canal, isFisico: r.isFisico, logoUrl: r.logoUrl, faturado: 0, participacao: 0, pedidos: 0, unidades: 0, porMes: new Array(12).fill(0), melhorMes: null, anoAnterior: null, variacaoPct: null };
+        c.faturado += r.faturadoComRedutor; c.pedidos += r.pedidos; c.unidades += r.unidades; c.porMes[m - 1] += r.faturadoComRedutor;
+        if (!c.logoUrl && r.logoUrl) c.logoUrl = r.logoUrl;
+        canais.set(k, c);
+        for (const p of r.topProdutos) {
+          const ks = normSku(p.sku);
+          if (!ks || ks === "SEM SKU" || ks === "SEM-SKU") continue;
+          const e = produtos.get(ks) || { sku: p.sku, produto: p.produto, qtd: 0, faturamento: 0, qtdPorMes: new Array(12).fill(0), faturamentoPorMes: new Array(12).fill(0), picoMes: null, participacao: 0 };
+          e.qtd += p.qtd; e.faturamento += p.faturamento; e.qtdPorMes[m - 1] += p.qtd; e.faturamentoPorMes[m - 1] += p.faturamento;
+          if (!e.produto && p.produto) e.produto = p.produto;
+          produtos.set(ks, e);
+        }
+      }
+      acumulado += mes.faturado; bruto += mes.bruto; cancelados += mes.cancelados; devolucoes += mes.devolucoes; pedidos += mes.pedidos; unidades += mes.unidades;
+    }
+    meses.push(mes);
+  }
+
+  // Mesmo período do ano anterior (para dizer se está acima ou abaixo)
+  let acumuladoAnterior: number | null = null;
+  const anterior = new Map<string, number>();
+  if (ateMes > 0) {
+    let soma = 0, achou = false;
+    for (let m = 1; m <= ateMes; m++) {
+      const linhas = calcularResumoCanais(db, mesIso(ano - 1, m), agora).filter((r) => passaFiltro(r, filtros));
+      for (const r of linhas) { soma += r.faturadoComRedutor; anterior.set(chaveCanal(r.canal), (anterior.get(chaveCanal(r.canal)) || 0) + r.faturadoComRedutor); if (r.faturadoComRedutor > 0) achou = true; }
+    }
+    acumuladoAnterior = achou ? soma : null;
+  }
+  const variacao = (atual: number, antes: number | null) => (antes !== null && antes > 0 ? ((atual - antes) / antes) * 100 : null);
+
+  const listaCanais = Array.from(canais.values()).filter((c) => c.faturado > 0 || c.pedidos > 0).sort((a, b) => b.faturado - a.faturado);
+  for (const c of listaCanais) {
+    c.participacao = acumulado > 0 ? (c.faturado / acumulado) * 100 : 0;
+    let melhor: { numero: number; valor: number } | null = null;
+    c.porMes.forEach((v, i) => { if (v > 0 && (!melhor || v > melhor.valor)) melhor = { numero: i + 1, valor: v }; });
+    c.melhorMes = melhor;
+    const ant = anterior.get(chaveCanal(c.canal));
+    c.anoAnterior = ant !== undefined && ant > 0 ? ant : null;
+    c.variacaoPct = variacao(c.faturado, c.anoAnterior);
+  }
+
+  // Produtos líquidos: o que foi cancelado ou devolvido sai da quantidade e do faturamento do produto, no mês em que aconteceu
+  const estorno = (tab: any[], mesDe: (l: any) => string, valorDe: (l: any) => number) => {
+    for (const l of tab || []) {
+      const mes = mesDe(l); if (!mes.startsWith(String(ano))) continue;
+      const m = Number(mes.slice(5, 7)); if (!(m >= 1 && m <= ateMes)) continue;
+      const nome = String(l.canal || "");
+      const n = norm(nome), fis = n.includes("clube") || n.includes("loja fisica");
+      if (filtros.modalidade === "FISICO" && !fis) continue;
+      if (filtros.modalidade === "DIGITAL" && fis) continue;
+      if (filtros.canal && filtros.canal !== "TODOS" && chaveCanal(nome) !== chaveCanal(filtros.canal)) continue;
+      const e = produtos.get(normSku(l.sku)); if (!e) continue;
+      const q = parseCurrency(l.quantidade) || 1, v = valorDe(l);
+      e.qtd = Math.max(0, e.qtd - q); e.qtdPorMes[m - 1] = Math.max(0, e.qtdPorMes[m - 1] - q);
+      e.faturamento = Math.max(0, e.faturamento - v); e.faturamentoPorMes[m - 1] = Math.max(0, e.faturamentoPorMes[m - 1] - v);
+    }
+  };
+  estorno(db.cancelados, (c) => isoDoMesRef(c.mes_referencia), (c) => parseCurrency(c.valor));
+  estorno(db.devolucoes, (d) => isoDoMesRef(d.mes_referencia) || dataISO(d.data_retorno || d.data || d.data_devolucao).slice(0, 7), (d) => parseCurrency(d.pdv || d.valor));
+  for (const [k, p] of Array.from(produtos)) if (p.qtd <= 0) produtos.delete(k);
+
+  const totalProdutos = Array.from(produtos.values()).reduce((t, p) => t + p.faturamento, 0);
+  const listaProdutos = Array.from(produtos.values()).sort((a, b) => b.qtd - a.qtd || b.faturamento - a.faturamento);
+  for (const p of listaProdutos) {
+    p.participacao = totalProdutos > 0 ? (p.faturamento / totalProdutos) * 100 : 0;
+    let pico: { numero: number; qtd: number } | null = null;
+    p.qtdPorMes.forEach((q, i) => { if (q > 0 && (!pico || q > pico.qtd)) pico = { numero: i + 1, qtd: q }; });
+    p.picoMes = pico;
+  }
+
+  const contados = meses.filter((m) => m.contado);
+  const comVenda = contados.filter((m) => m.faturado > 0);
+  let melhorMes: { numero: number; valor: number } | null = null, piorMes: { numero: number; valor: number } | null = null;
+  comVenda.filter((m) => !m.parcial || comVenda.length === 1).forEach((m) => {
+    if (!melhorMes || m.faturado > melhorMes.valor) melhorMes = { numero: m.numero, valor: m.faturado };
+    if (!piorMes || m.faturado < piorMes.valor) piorMes = { numero: m.numero, valor: m.faturado };
+  });
+  // Média dos meses fechados: do primeiro mês com venda até o último mês fechado (meses sem venda no meio contam como zero)
+  const primeiro = comVenda.length ? comVenda[0].numero : 0;
+  const fechados = primeiro ? contados.filter((m) => !m.parcial && m.numero >= primeiro) : [];
+  const baseMedia = fechados.length > 0 ? fechados : comVenda;
+  const mediaMensal = baseMedia.length > 0 ? baseMedia.reduce((t, m) => t + m.faturado, 0) / baseMedia.length : 0;
+  // Projeção: o que já foi faturado + o ritmo médio para os meses que faltam (o mês em andamento vale o maior entre o que já fez e a média)
+  let projecaoAnual: number | null = null;
+  if (anoEmAndamento && fechados.length > 0) {
+    const emAndamento = contados.find((m) => m.parcial);
+    projecaoAnual = acumulado - (emAndamento?.faturado || 0) + Math.max(emAndamento?.faturado || 0, emAndamento ? mediaMensal : 0) + mediaMensal * (12 - ateMes);
+  }
+
+  return {
+    ano, ateMes, anoEmAndamento, acumulado, acumuladoAnoAnterior: acumuladoAnterior, variacaoPct: variacao(acumulado, acumuladoAnterior),
+    bruto, cancelados, devolucoes, pedidos, unidades, ticketMedio: pedidos > 0 ? bruto / pedidos : 0, fisico, digital,
+    meses, melhorMes, piorMes, mediaMensal,
+    projecaoAnual,
+    canais: listaCanais, produtos: listaProdutos, picos: calcularPicos(db, ano, filtros),
+  };
+}
+
+/** Picos por dia: só e-commerce (a data vem da NF-e dos faturados; as lojas físicas são lançadas por mês). Pedidos cancelados ficam de fora. */
+export function calcularPicos(db: BancoDash, ano: number, filtros: FiltrosAnuais): PicosAnuais {
+  const vazio: PicosAnuais = { disponivel: false, diaSemana: NOMES_DIA.map((_, indice) => ({ indice, valor: 0, pedidos: 0 })), melhorDiaSemana: null, melhorDia: null, melhorSemana: null };
+  if (filtros.modalidade === "FISICO") return vazio;
+  const regras = (db.config_regras_canais || []).map((r: any) => String(r.canal || ""));
+  const fisicos = new Set(["clube hebraica", "clube paineiras"]);
+  const ehFisico = (canal: string) => { const n = norm(canal); return fisicos.has(n) || n.includes("clube") || n.includes("loja fisica"); };
+  const oficiais = new Set<string>([...regras.map(chaveCanal), ...Array.from(fisicos)]);
+  const dataDoPedido = new Map<string, string>();
+  (db.faturados || []).forEach((f: any) => { const p = normPedido(f.id_pedido), d = dataISO(f.data_faturamento); if (p && d) dataDoPedido.set(p, d); });
+  const cancelados = new Set<string>();
+  (db.cancelados || []).forEach((c: any) => { const p = normPedido(c.id_pedido); if (p && isoDoMesRef(c.mes_referencia).startsWith(String(ano))) cancelados.add(p); });
+
+  const porDia = new Map<string, number>();
+  const pedidosDoDia = new Map<string, Set<string>>();
+  for (const s of db.vendas_canais || []) {
+    const canal = String(s.canal || "");
+    if (!oficiais.has(chaveCanal(canal)) || ehFisico(canal)) continue;
+    if (filtros.canal && filtros.canal !== "TODOS" && chaveCanal(canal) !== chaveCanal(filtros.canal)) continue;
+    const ped = normPedido(s.id_pedido);
+    const data = dataDoPedido.get(ped);
+    if (!data || !data.startsWith(String(ano)) || cancelados.has(ped)) continue;
+    const valor = parseCurrency(s.preco_venda || s.valor);
+    porDia.set(data, (porDia.get(data) || 0) + valor);
+    (pedidosDoDia.get(data) || pedidosDoDia.set(data, new Set()).get(data)!).add(ped);
+  }
+  if (porDia.size === 0) return vazio;
+
+  const diaSemana = NOMES_DIA.map((_, indice) => ({ indice, valor: 0, pedidos: 0 }));
+  const porSemana = new Map<string, number>();
+  let melhorDia: { data: string; valor: number } | null = null;
+  for (const [data, valor] of porDia) {
+    const d = new Date(data + "T00:00:00Z"); const idx = d.getUTCDay();
+    diaSemana[idx].valor += valor; diaSemana[idx].pedidos += pedidosDoDia.get(data)?.size || 0;
+    if (!melhorDia || valor > melhorDia.valor) melhorDia = { data, valor };
+    const seg = new Date(d.getTime() - ((idx + 6) % 7) * 86400000).toISOString().slice(0, 10);
+    porSemana.set(seg, (porSemana.get(seg) || 0) + valor);
+  }
+  let melhorDiaSemana: { indice: number; valor: number } | null = null;
+  diaSemana.forEach((d) => { if (d.valor > 0 && (!melhorDiaSemana || d.valor > melhorDiaSemana.valor)) melhorDiaSemana = { indice: d.indice, valor: d.valor }; });
+  let melhorSemana: { inicio: string; valor: number } | null = null;
+  for (const [inicio, valor] of porSemana) if (!melhorSemana || valor > melhorSemana.valor) melhorSemana = { inicio, valor };
+  return { disponivel: true, diaSemana, melhorDiaSemana, melhorDia, melhorSemana };
+}
