@@ -213,7 +213,7 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left" data-anual-periodos>
                     <thead className="text-[10px] text-slate-500 border-b border-slate-800">
-                      <tr><th className="py-2 pr-3">Período</th><th className="py-2 pr-3 text-right">Faturamento</th><th className="py-2 pr-3 text-right">Contra o anterior</th><th className="py-2 pr-3">Canal que mais faturou</th><th className="py-2">Produtos que mais venderam</th></tr>
+                      <tr><th className="py-2 pr-3">Período</th><th className="py-2 pr-3 text-right">Faturamento</th><th className="py-2 pr-3 text-right">Contra o anterior</th><th className="py-2 pr-3">Canal que mais faturou</th><th className="py-2">Produtos que mais venderam <span className="font-normal normal-case text-slate-600">(R$ · % das vendas do período · unidades)</span></th></tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 align-top">
                       {periodos.map((p) => (
@@ -226,10 +226,10 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
                           <td className="py-2.5 pr-3 text-right font-mono text-white whitespace-nowrap">{p.faturado > 0 ? brl(p.faturado) : "—"}</td>
                           <td className="py-2.5 pr-3 text-right whitespace-nowrap"><Delta pct={p.variacaoPct} parcial={p.parcial} /></td>
                           <td className="py-2.5 pr-3 min-w-[140px]">{p.canalLider ? <><div className="font-bold text-slate-100">{p.canalLider.canal}</div><div className="text-[10px] text-slate-500">{brlCurto(p.canalLider.valor)} · {p.canalLider.participacao.toFixed(0)}% do período</div></> : <span className="text-slate-600">—</span>}</td>
-                          <td className="py-2.5 min-w-[240px]">
+                          <td className="py-2.5 min-w-[380px]">
                             {p.produtos.length === 0 ? <span className="text-slate-600">—</span> : (
                               <ol className="space-y-0.5">
-                                {p.produtos.map((pr, i) => <li key={pr.sku} data-anual-periodo-produto={pr.sku} className="flex justify-between gap-3"><span className="truncate max-w-[260px] text-slate-200"><span className="text-slate-500">{i + 1}º</span> {pr.produto || pr.sku}</span><span className="font-mono text-slate-400 shrink-0">{num(pr.qtd)} un.</span></li>)}
+                                {p.produtos.map((pr, i) => <li key={pr.sku} data-anual-periodo-produto={pr.sku} data-faturamento={pr.faturamento.toFixed(2)} className="flex items-baseline justify-between gap-3"><span className="truncate max-w-[260px] text-slate-200"><span className="text-slate-500">{i + 1}º</span> {pr.produto || pr.sku}</span><span className="flex items-baseline gap-3 shrink-0 font-mono"><span className="text-emerald-300" data-anual-periodo-produto-valor>{brl(pr.faturamento)}</span><span className="text-slate-500 w-12 text-right" title="Parte das vendas líquidas do período" data-anual-periodo-produto-pct>{pr.participacao.toFixed(1).replace(".", ",")}%</span><span className="text-slate-400 w-14 text-right">{num(pr.qtd)} un.</span></span></li>)}
                               </ol>
                             )}
                           </td>

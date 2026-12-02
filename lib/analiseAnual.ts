@@ -261,7 +261,7 @@ export function calcularPicos(db: BancoDash, ano: number, filtros: FiltrosAnuais
 
 export type Granularidade = "MES" | "TRIMESTRE" | "SEMESTRE";
 export interface PeriodoCanal { canal: string; isFisico: boolean; valor: number; variacaoPct: number | null }
-export interface PeriodoProduto { sku: string; produto: string; qtd: number; faturamento: number }
+export interface PeriodoProduto { sku: string; produto: string; qtd: number; faturamento: number; participacao: number }   // participacao: % das vendas líquidas do período
 export interface PeriodoAnalise {
   chave: string;                       // "M01", "T1", "S2"
   rotulo: string;                      // "Janeiro", "1º trimestre", "2º semestre"
@@ -273,6 +273,7 @@ export interface PeriodoAnalise {
   canais: PeriodoCanal[];              // do que mais faturou para o que menos (só canais com faturamento no período)
   canalLider: { canal: string; valor: number; participacao: number } | null;
   produtos: PeriodoProduto[];          // os que mais venderam no período, por unidades
+  vendasLiquidas: number;              // vendas (preço de venda) do período já sem cancelamentos e devoluções: base do % de cada produto
 }
 
 const variacaoPct = (atual: number, antes: number | null) => (antes !== null && antes > 0 ? ((atual - antes) / antes) * 100 : null);
@@ -300,17 +301,20 @@ export function agruparPeriodos(a: AnaliseAnual, gran: Granularidade, topProduto
       .filter((c) => c.valor > 0 || (antes?.get(c.canal) || 0) > 0)
       .sort((x, y) => y.valor - x.valor);
     const lider = canais.find((c) => c.valor > 0) || null;
+    // Os produtos são contados pelo preço de venda (sem cancelamentos/devoluções), então o % usa a mesma base e não o faturamento com redutores
+    const vendasLiquidas = Math.max(0, soma(a.meses.map((m) => m.bruto), g) - soma(a.meses.map((m) => m.cancelados), g) - soma(a.meses.map((m) => m.devolucoes), g));
     const produtos: PeriodoProduto[] = a.produtos
-      .map((p) => ({ sku: p.sku, produto: p.produto, qtd: soma(p.qtdPorMes, g), faturamento: soma(p.faturamentoPorMes, g) }))
+      .map((p) => ({ sku: p.sku, produto: p.produto, qtd: soma(p.qtdPorMes, g), faturamento: soma(p.faturamentoPorMes, g), participacao: 0 }))
       .filter((p) => p.qtd > 0)
       .sort((x, y) => y.qtd - x.qtd || y.faturamento - x.faturamento)
-      .slice(0, topProdutos);
+      .slice(0, topProdutos)
+      .map((p) => ({ ...p, participacao: vendasLiquidas > 0 ? (p.faturamento / vendasLiquidas) * 100 : 0 }));
     const parcial = g.some((m) => m > a.ateMes) || (a.anoEmAndamento && g.includes(a.ateMes));
     return {
       chave: gran === "MES" ? `M${String(g[0]).padStart(2, "0")}` : gran === "TRIMESTRE" ? `T${grupos.indexOf(g) + 1}` : `S${grupos.indexOf(g) + 1}`,
       ...rotulos(g, grupos.indexOf(g)), meses: g, parcial, faturado, variacaoPct: variacaoPct(faturado, faturadoAnt), canais,
       canalLider: lider ? { canal: lider.canal, valor: lider.valor, participacao: faturado > 0 ? (lider.valor / faturado) * 100 : 0 } : null,
-      produtos,
+      produtos, vendasLiquidas,
     };
   });
 }
