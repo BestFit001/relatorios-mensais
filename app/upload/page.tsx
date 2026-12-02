@@ -7,6 +7,7 @@ import Navbar from "../components/Navbar";
 import { useRouter } from "next/navigation";
 import { lerArquivoComoMatriz, lerArquivoComoLinhas } from "../../lib/lerArquivo";
 import { mesNoNomeDoArquivo } from "../../lib/mesNoNomeDoArquivo";
+import { caminhoDoArquivo, selecionarPlanilhas, textoIgnorados } from "../../lib/arquivosDaPasta";
 import { removerSufixoFba } from "../../lib/fulfillment";
 import { alimentarFullPeloUpload, mesDoFull } from "../../lib/fullMotor";
 import { registrarSkusNaBaseCadastrada, linhaAvisoCadastro } from "../../lib/cadastros";
@@ -804,8 +805,13 @@ export default function UpdatesPage() {
 
   const handleSubirFaturados = async (e: ChangeEvent<HTMLInputElement>) => {
     const entrada = e.target;
-    const arquivos = Array.from(entrada.files || []);
-    if (arquivos.length === 0) return;
+    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
+    const avisoIgnorados = textoIgnorados(ignorados);
+    if (arquivos.length === 0) {
+      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
+      try { entrada.value = ""; } catch { /* ignora */ }
+      return;
+    }
     setLoading(true);
     try {
       // Com mais de um arquivo o mês escolhido na tela não serve (valeria para todos): cada pedido vai para o mês da data da NF-e
@@ -849,7 +855,7 @@ export default function UpdatesPage() {
             });
           }
         }
-        porArquivo.push(`• ${file.name}: ${pedidosDoArquivo} pedido${pedidosDoArquivo === 1 ? "" : "s"}${semDataDoArquivo ? ` (${semDataDoArquivo} sem data de NF válida)` : ""}`);
+        porArquivo.push(`• ${caminhoDoArquivo(file)}: ${pedidosDoArquivo} pedido${pedidosDoArquivo === 1 ? "" : "s"}${semDataDoArquivo ? ` (${semDataDoArquivo} sem data de NF válida)` : ""}`);
       }
 
       if (modoNota) {
@@ -872,6 +878,7 @@ export default function UpdatesPage() {
           ...(arquivos.length > 1 ? [`📎 ${arquivos.length} arquivos lidos:`, ...porArquivo] : []),
           ...(duplicados > 0 ? [`• ${duplicados} linha(s) repetidas do mesmo pedido: valeu a NF mais antiga.`] : []),
           ...(semData > 0 ? [`⚠️ ${semData} linha(s) sem data de NF válida na coluna ${colunaDataFaturados}: ficaram de fora.`] : []),
+          ...(avisoIgnorados ? [avisoIgnorados] : []),
           "Agora suba as vendas de cada canal (Passo 2); pode escolher várias planilhas de uma vez."].join("\n"));
         return;
       }
@@ -883,7 +890,7 @@ export default function UpdatesPage() {
         }
       }
 
-      alert(`✅ Faturados salvos na tabela 'faturados' (${mesAlvoDash})!\nTotal: ${registros.length} pedidos identificados.`);
+      alert(`✅ Faturados salvos na tabela 'faturados' (${mesAlvoDash})!\nTotal: ${registros.length} pedidos identificados.${avisoIgnorados ? `\n${avisoIgnorados}` : ""}`);
     } catch (err: any) {
       alert("Erro ao importar Faturados: " + err.message);
     } finally {
@@ -1416,7 +1423,8 @@ export default function UpdatesPage() {
 
   // Clubes (sem Nota Fiscal): o mês de cada planilha não dá para deduzir sozinho, então a tela mostra a lista para o usuário conferir antes de gravar
   const [filaClube, setFilaClube] = useState<{ id: string; file: File; mm: string; aa: string; detectado: boolean }[]>([]);
-  useEffect(() => { setFilaClube([]); }, [canalAlvoDash]);   // a fila é de um canal só
+  const [filaIgnorados, setFilaIgnorados] = useState<string[]>([]);
+  useEffect(() => { setFilaClube([]); setFilaIgnorados([]); }, [canalAlvoDash]);   // a fila é de um canal só
   const mesesRepetidosFila = (() => {
     const cont = new Map<string, number>();
     filaClube.filter((f) => f.mm).forEach((f) => cont.set(`${f.aa}-${f.mm}`, (cont.get(`${f.aa}-${f.mm}`) || 0) + 1));
@@ -1433,18 +1441,19 @@ export default function UpdatesPage() {
       const ordem = filaClube.slice().sort((x, y) => `${x.aa}-${x.mm}`.localeCompare(`${y.aa}-${y.mm}`));
       for (const item of ordem) {
         const rotulo = `${MESES_NOMES[item.mm]} de ${item.aa}`;
-        setProgressoMeses(`Importando ${item.file.name} (${rotulo})…`);
+        const nomeArq = caminhoDoArquivo(item.file);
+        setProgressoMeses(`Importando ${nomeArq} (${rotulo})…`);
         try {
           const json = await lerArquivoComoLinhas(item.file);
           const r = await importarVendasMes(item.file, json, { mesAlvoDash: rotulo, mesUpload: item.mm, anoUpload: item.aa });
           if (!r.semFaturados) precisaRecarregar = true;
-          linhas.push(r.importados > 0 ? `• ${rotulo} ← ${item.file.name}: ${r.importados} itens${r.cancelados ? ` (${r.cancelados} cancelados)` : ""}` : `⚠️ ${rotulo} ← ${item.file.name}: nada importado.\n${r.texto}`);
+          linhas.push(r.importados > 0 ? `• ${rotulo} ← ${nomeArq}: ${r.importados} itens${r.cancelados ? ` (${r.cancelados} cancelados)` : ""}` : `⚠️ ${rotulo} ← ${nomeArq}: nada importado.\n${r.texto}`);
         } catch (err: any) {
-          linhas.push(`⚠️ ${rotulo} ← ${item.file.name}: erro (${err?.message || err}). Os outros meses seguiram normalmente.`);
+          linhas.push(`⚠️ ${rotulo} ← ${nomeArq}: erro (${err?.message || err}). Os outros meses seguiram normalmente.`);
         }
       }
-      alert([`Planilhas de ${canalAlvoDash} processadas (${ordem.length}):`, ...linhas].join("\n"));
-      setFilaClube([]);
+      alert([`Planilhas de ${canalAlvoDash} processadas (${ordem.length}):`, ...linhas, ...(filaIgnorados.length ? [textoIgnorados(filaIgnorados)] : [])].join("\n"));
+      setFilaClube([]); setFilaIgnorados([]);
       if (precisaRecarregar) carregarVendasPendentes();
     } finally {
       setProgressoMeses("");
@@ -1454,16 +1463,22 @@ export default function UpdatesPage() {
 
   const handleSubirVendasCanal = async (e: ChangeEvent<HTMLInputElement>) => {
     const entrada = e.target;
-    const arquivos = Array.from(entrada.files || []);
-    if (arquivos.length === 0) return;
+    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
+    const avisoIgnorados = textoIgnorados(ignorados);
     const limpar = () => { try { entrada.value = ""; } catch { /* ignora */ } };
+    if (arquivos.length === 0) {
+      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
+      limpar();
+      return;
+    }
 
-    // Vários arquivos de uma loja física: monta a lista com o mês detectado pelo nome para o usuário conferir
+    // Vários arquivos de uma loja física: monta a lista com o mês detectado pelo nome (ou pelas pastas) para o usuário conferir
     if (arquivos.length > 1 && ehCanalClube(canalAlvoDash)) {
       setFilaClube(arquivos.map((file, i) => {
-        const d = mesNoNomeDoArquivo(file.name, anoUpload);
-        return { id: `${i}-${file.name}`, file, mm: d?.mm || "", aa: d?.aa || anoUpload, detectado: !!d };
+        const d = mesNoNomeDoArquivo(file.name, anoUpload) || mesNoNomeDoArquivo(caminhoDoArquivo(file), anoUpload);
+        return { id: `${i}-${caminhoDoArquivo(file)}`, file, mm: d?.mm || "", aa: d?.aa || anoUpload, detectado: !!d };
       }));
+      setFilaIgnorados(ignorados);
       limpar();
       return;
     }
@@ -1477,14 +1492,14 @@ export default function UpdatesPage() {
           const file = arquivos[i];
           try {
             const json = await lerArquivoComoLinhas(file);
-            setProgressoMeses(arquivos.length > 1 ? `Arquivo ${i + 1} de ${arquivos.length}: ${file.name}` : "");
+            setProgressoMeses(arquivos.length > 1 ? `Arquivo ${i + 1} de ${arquivos.length}: ${caminhoDoArquivo(file)}` : "");
             const texto = await importarVendasVariosMeses(file, json);
-            partes.push(arquivos.length > 1 ? `━━ ${file.name} ━━\n${texto}` : texto);
+            partes.push(arquivos.length > 1 ? `━━ ${caminhoDoArquivo(file)} ━━\n${texto}` : texto);
           } catch (err: any) {
-            partes.push(`━━ ${file.name} ━━\n⚠️ Erro: ${err?.message || err}. Os outros arquivos seguiram normalmente.`);
+            partes.push(`━━ ${caminhoDoArquivo(file)} ━━\n⚠️ Erro: ${err?.message || err}. Os outros arquivos seguiram normalmente.`);
           }
         }
-        alert(arquivos.length > 1 ? [`Vendas de ${canalAlvoDash}: ${arquivos.length} planilhas processadas, cada pedido no mês da sua NF-e.`, ...partes].join("\n\n") : partes[0]);
+        alert(arquivos.length > 1 ? [`Vendas de ${canalAlvoDash}: ${arquivos.length} planilhas processadas, cada pedido no mês da sua NF-e.`, ...partes, ...(avisoIgnorados ? [avisoIgnorados] : [])].join("\n\n") : partes[0]);
         carregarVendasPendentes();
       } else {
         const json = await lerArquivoComoLinhas(arquivos[0]);   // qualquer formato: xlsx, xls, csv, txt...
@@ -1503,8 +1518,13 @@ export default function UpdatesPage() {
 
   const handleSubirTarifasSite = async (e: ChangeEvent<HTMLInputElement>) => {
     const entrada = e.target;
-    const arquivos = Array.from(entrada.files || []);
-    if (arquivos.length === 0) return;
+    const { planilhas: arquivos, ignorados } = selecionarPlanilhas(Array.from(entrada.files || []));
+    const avisoIgnorados = textoIgnorados(ignorados);
+    if (arquivos.length === 0) {
+      if (ignorados.length > 0) alert(`Nenhuma planilha encontrada na seleção.\n${avisoIgnorados}\nFormatos aceitos: xlsx, xls, ods, csv, tsv e txt.`);
+      try { entrada.value = ""; } catch { /* ignora */ }
+      return;
+    }
     setLoading(true);
     try {
       // A base de tarifas é regravada inteira a cada envio: com vários arquivos, todos são lidos antes e gravados juntos
@@ -1525,7 +1545,7 @@ export default function UpdatesPage() {
         const porTitulo = hId >= 0 && hTarifa >= 0;
         const idxId = porTitulo ? hId : letraParaIndice(colunaIdSite);
         const idxTarifa = porTitulo ? hTarifa : letraParaIndice(colunaTarifaSite);
-        if (idxId < 0 || idxTarifa < 0) throw new Error(`${arquivos.length > 1 ? `em ${file.name}: ` : ""}não achei as colunas do pedido e da tarifa. Preencha 'Col ID Pedido' e 'Col Valor Tarifa' com as letras das colunas.`);
+        if (idxId < 0 || idxTarifa < 0) throw new Error(`${arquivos.length > 1 ? `em ${caminhoDoArquivo(file)}: ` : ""}não achei as colunas do pedido e da tarifa. Preencha 'Col ID Pedido' e 'Col Valor Tarifa' com as letras das colunas.`);
         if (!textoColunas) textoColunas = porTitulo ? `pelo título da planilha (${String(cab[idxId]).trim()} / ${String(cab[idxTarifa]).trim()})` : `${colunaIdSite} / ${colunaTarifaSite}`;
 
         // Um pedido pode ter mais de uma transação aprovada (ex.: tentou cartão e pagou no Pix): as tarifas somam.
@@ -1549,7 +1569,7 @@ export default function UpdatesPage() {
           porPedido.set(id, Number(((porPedido.get(id) || 0) + v).toFixed(2)));
           arquivosPorPedido.set(id, (arquivosPorPedido.get(id) || 0) + 1);
         });
-        porArquivo.push(`• ${file.name}: ${doArquivo.size} pedido${doArquivo.size === 1 ? "" : "s"} com tarifa`);
+        porArquivo.push(`• ${caminhoDoArquivo(file)}: ${doArquivo.size} pedido${doArquivo.size === 1 ? "" : "s"} com tarifa`);
       }
       const registros = Array.from(porPedido.entries()).map(([id_pedido, valor_tarifa]) => ({ id_pedido, valor_tarifa }));
       const emMaisDeUm = Array.from(arquivosPorPedido.values()).filter((n) => n > 1).length;
@@ -1566,7 +1586,7 @@ export default function UpdatesPage() {
       }
 
       const somaTarifas = registros.reduce((s, r) => s + r.valor_tarifa, 0);
-      alert(`✅ Tarifas do Site salvas em 'tarifas_site'!\n• Pedidos com tarifa: ${registros.length} (soma R$ ${somaTarifas.toFixed(2).replace(".", ",")})\n• Colunas lidas: ${textoColunas}${arquivos.length > 1 ? `\n• ${arquivos.length} arquivos juntados numa base só:\n${porArquivo.join("\n")}` : ""}${emMaisDeUm ? `\n• Pedidos que aparecem em mais de um arquivo (tarifas somadas): ${emMaisDeUm}` : ""}${tarifasCanceladas ? `\n• Transações canceladas/recusadas ignoradas: ${tarifasCanceladas}` : ""}${tarifasZeradas ? `\n• Pedidos com tarifa zero: ${tarifasZeradas}` : ""}`);
+      alert(`✅ Tarifas do Site salvas em 'tarifas_site'!\n• Pedidos com tarifa: ${registros.length} (soma R$ ${somaTarifas.toFixed(2).replace(".", ",")})\n• Colunas lidas: ${textoColunas}${arquivos.length > 1 ? `\n• ${arquivos.length} arquivos juntados numa base só:\n${porArquivo.join("\n")}` : ""}${emMaisDeUm ? `\n• Pedidos que aparecem em mais de um arquivo (tarifas somadas): ${emMaisDeUm}` : ""}${avisoIgnorados ? `\n${avisoIgnorados}` : ""}${tarifasCanceladas ? `\n• Transações canceladas/recusadas ignoradas: ${tarifasCanceladas}` : ""}${tarifasZeradas ? `\n• Pedidos com tarifa zero: ${tarifasZeradas}` : ""}`);
     } catch (err: any) {
       alert("Erro ao importar Tarifas do Site: " + err.message);
     } finally {
@@ -2344,7 +2364,11 @@ export default function UpdatesPage() {
                     <span>Subir Faturados (Excel/CSV)</span>
                     <input type="file" multiple data-upload-faturados onChange={handleSubirFaturados} className="hidden" />
                   </label>
-                  <p className="text-[10px] text-slate-500" data-dica-multi-faturados>Pode escolher vários arquivos de uma vez: com mais de um, cada pedido entra no mês da data da NF-e.</p>
+                  <label className="block w-full text-center border border-dashed border-emerald-700 text-slate-200 hover:bg-slate-800/60 transition font-bold text-[11px] py-2 rounded-lg cursor-pointer" data-botao-pasta="faturados">
+                    <span>📁 Escolher uma pasta inteira</span>
+                    <input type="file" multiple data-pasta-faturados onChange={handleSubirFaturados} className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} />
+                  </label>
+                  <p className="text-[10px] text-slate-500" data-dica-multi-faturados>Pode escolher vários arquivos ou uma pasta inteira: com mais de um arquivo, cada pedido entra no mês da data da NF-e.</p>
                 </div>
               </div>
             </div>
@@ -2408,17 +2432,21 @@ export default function UpdatesPage() {
                     <span>{variosMeses ? "Importar e Cruzar Vendas (vários meses)" : "Importar e Cruzar Vendas"}</span>
                     <input type="file" multiple data-upload-vendas onChange={handleSubirVendasCanal} className="hidden" />
                   </label>
+                  <label className="block w-full text-center border border-dashed border-purple-700 text-slate-200 hover:bg-slate-800/60 transition font-bold text-[11px] py-2 rounded-lg cursor-pointer" data-botao-pasta="vendas">
+                    <span>📁 Escolher uma pasta inteira</span>
+                    <input type="file" multiple data-pasta-vendas onChange={handleSubirVendasCanal} className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} />
+                  </label>
                   <p className="text-[10px] text-slate-500" data-dica-multi-vendas>
                     {ehCanalClube(canalAlvoDash)
-                      ? "Pode escolher várias planilhas (uma por mês): você confere o mês de cada uma antes de gravar."
-                      : "Pode escolher várias planilhas de uma vez: cada pedido entra no mês da sua NF-e, então os faturados dos meses precisam estar salvos."}
+                      ? "Pode escolher várias planilhas (uma por mês) ou uma pasta inteira: você confere o mês de cada uma antes de gravar."
+                      : "Pode escolher várias planilhas ou uma pasta inteira: cada pedido entra no mês da sua NF-e, então os faturados dos meses precisam estar salvos."}
                   </p>
                   {filaClube.length > 0 && (
                     <div className="rounded-lg border border-purple-500/40 bg-slate-900 p-3 space-y-2" data-fila-clube>
                       <p className="text-[10px] font-bold text-purple-300">Confira o mês de cada planilha de {canalAlvoDash}</p>
                       {filaClube.map((item) => (
-                        <div key={item.id} className="grid grid-cols-[1fr_auto_auto] gap-2 items-center" data-fila-item={item.file.name}>
-                          <span className="truncate text-[11px] text-slate-200" title={item.file.name}>{item.file.name}</span>
+                        <div key={item.id} className="grid grid-cols-[1fr_auto_auto] gap-2 items-center" data-fila-item={caminhoDoArquivo(item.file)}>
+                          <span className="truncate text-[11px] text-slate-200" title={caminhoDoArquivo(item.file)}>{caminhoDoArquivo(item.file)}</span>
                           <select data-fila-mes value={item.mm} onChange={(e) => setFilaClube((f) => f.map((x) => x.id === item.id ? { ...x, mm: e.target.value } : x))}
                             className={`bg-slate-950 border rounded-lg p-1.5 text-[11px] font-bold text-white outline-none cursor-pointer ${item.mm ? "border-slate-700" : "border-amber-500"}`}>
                             {!item.mm && <option value="">Escolha o mês</option>}
@@ -2430,11 +2458,12 @@ export default function UpdatesPage() {
                           </select>
                         </div>
                       ))}
+                      {filaIgnorados.length > 0 && <p className="text-[10px] text-slate-400" data-fila-ignorados>{filaIgnorados.length} arquivo(s) da pasta ignorado(s) por não serem planilhas (ex.: {filaIgnorados.slice(0, 2).join(", ")}).</p>}
                       {filaClube.some((f) => !f.mm) && <p className="text-[10px] text-amber-400" data-fila-sem-mes>Não deu para saber o mês pelo nome de alguma planilha: escolha acima.</p>}
                       {mesesRepetidosFila.length > 0 && <p className="text-[10px] text-rose-400" data-fila-repetido>Duas planilhas estão no mesmo mês ({mesesRepetidosFila.join(", ")}): a segunda apagaria a primeira. Ajuste o mês.</p>}
                       <div className="flex gap-2">
                         <button type="button" data-fila-importar disabled={!filaCompleta || loading} onClick={importarFilaClube} className="flex-1 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs py-2 rounded-lg cursor-pointer">Importar {filaClube.length} planilhas</button>
-                        <button type="button" data-fila-cancelar disabled={loading} onClick={() => setFilaClube([])} className="px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-lg cursor-pointer">Cancelar</button>
+                        <button type="button" data-fila-cancelar disabled={loading} onClick={() => { setFilaClube([]); setFilaIgnorados([]); }} className="px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-lg cursor-pointer">Cancelar</button>
                       </div>
                     </div>
                   )}
@@ -2460,7 +2489,11 @@ export default function UpdatesPage() {
                     <span>Subir Tarifas do Site</span>
                     <input type="file" multiple data-upload-tarifas onChange={handleSubirTarifasSite} className="hidden" />
                   </label>
-                  <p className="text-[10px] text-slate-500" data-dica-multi-tarifas>Com várias planilhas (uma por mês, por exemplo), escolha todas de uma vez: a base é regravada a cada envio e as tarifas são juntadas.</p>
+                  <label className="block w-full text-center border border-dashed border-indigo-700 text-slate-200 hover:bg-slate-800/60 transition font-bold text-[11px] py-2 rounded-lg cursor-pointer" data-botao-pasta="tarifas">
+                    <span>📁 Escolher uma pasta inteira</span>
+                    <input type="file" multiple data-pasta-tarifas onChange={handleSubirTarifasSite} className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} />
+                  </label>
+                  <p className="text-[10px] text-slate-500" data-dica-multi-tarifas>Com várias planilhas (uma por mês, por exemplo), escolha todas de uma vez ou a pasta inteira: a base é regravada a cada envio e as tarifas são juntadas.</p>
                 </div>
               </div>
             </div>
