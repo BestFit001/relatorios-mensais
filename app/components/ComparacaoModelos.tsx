@@ -61,11 +61,16 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
   const mudar = (chave: string, f: (e: Estado) => Estado) => setEstado((s) => ({ ...s, [chave]: f(s[chave]) }));
   const modeloDe = (id: string) => modelos.find((m) => String(m.id) === id) || null;
 
-  /** troca o modelo comparado e recalcula o título sugerido (a menos que o usuário já tenha editado) */
-  const escolherModelo = (p: PaiParaComparar, id: string, extra: Partial<Estado> = {}) =>
+  /** Escolher um modelo na lista é "linkar" o produto a ele: passa a valer "É esse modelo" (título, categoria, medidas e peso do modelo). Para não usar, é só trocar para "Não é esse modelo". */
+  const escolherModelo = (p: PaiParaComparar, id: string) =>
     mudar(p.chave, (e) => {
       const m = modeloDe(id);
-      return { ...e, modeloId: id, titulo: e.tituloEditado || !m ? e.titulo : compararProdutoModelo(p.nome, m.titulo, p.marca, linhas).titulo, ...extra };
+      if (!m) return { ...e, modeloId: id };
+      return {
+        ...e, modeloId: id, decisao: "sim",
+        usarIA: false, // com modelo bastam as trocas automáticas; a IA só entra se a pessoa marcar
+        titulo: e.tituloEditado ? e.titulo : compararProdutoModelo(p.nome, m.titulo, p.marca, linhas).titulo,
+      };
     });
 
   const decidir = (p: PaiParaComparar, decisao: "sim" | "nao") =>
@@ -161,6 +166,8 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
                         Categoria (copiada do modelo, sem alteração): <span className="text-purple-200">{modelo.categoria || "sem categoria"}</span> · {medidas(modelo)}
                       </p>
                     )}
+                    {modelo && e.decisao === "sim" && <p data-comp-medidas-saida className="text-xs text-emerald-300 mt-1">Vai para o Tiny: categoria, medidas e peso do modelo ({medidas(modelo)}), sem alteração.</p>}
+                    {modelo && e.decisao !== "sim" && <p data-comp-medidas-aviso className="text-xs text-amber-300 mt-1">⚠️ “Não é esse modelo”: as medidas e o peso deste modelo NÃO serão usados. Para usar, troque para “É esse modelo”.</p>}
                     {modelo && nivel === "mesma-linha" && <p data-comp-nivel className="text-xs text-emerald-300 mt-1">Mesmo tipo de produto e mesma linha.</p>}
                     {modelo && nivel === "mesmo-tipo" && <p data-comp-nivel className="text-xs text-amber-300 mt-1">Mesmo tipo de produto, mas outra linha: confira se a categoria e as medidas servem.</p>}
                     {modelo && !nivel && <p data-comp-nivel className="text-xs text-amber-300 mt-1">Este modelo é de outro tipo de produto: confira a categoria e as medidas.</p>}
