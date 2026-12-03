@@ -23,8 +23,8 @@ export function Selo({ l }: { l: LinhaKpi }) {
   return <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-950/40 text-rose-300 border border-rose-800/40">Abaixo da faixa</span>;
 }
 
-export function PainelAnalista({ email, r, v, periodo, chaves, config, rotulo, temSkus, margens, visao }: {
-  email: string; r: ResultadoKpi; v?: VariavelDoMes; periodo: { canais: import("../../lib/kpi").DadosCanalMes[] }; chaves: string[]; config: KpiConfig; rotulo: string; temSkus: boolean; margens: Record<string, number>; visao: string;
+export function PainelAnalista({ email, r, v, notaBase, periodo, chaves, config, rotulo, temSkus, margens, visao }: {
+  email: string; r: ResultadoKpi; v?: VariavelDoMes; /** texto entre parênteses sobre a origem do variável do mês (sobrepõe o do salário ÷ 12) */ notaBase?: string; periodo: { canais: import("../../lib/kpi").DadosCanalMes[] }; chaves: string[]; config: KpiConfig; rotulo: string; temSkus: boolean; margens: Record<string, number>; visao: string;
 }) {
   const meus = periodo.canais.filter((c) => chaves.includes(c.chave));
   const p = r.maximo > 0 ? (r.total / r.maximo) * 100 : 0;
@@ -38,7 +38,7 @@ export function PainelAnalista({ email, r, v, periodo, chaves, config, rotulo, t
           <p className="mt-5 text-xs text-slate-400">Variável a receber · {rotulo}</p>
           <p className="text-3xl font-black text-white" data-total-receber>{brl(r.total)}</p>
           <div className="h-2 rounded bg-slate-800 mt-3"><div className="h-2 rounded bg-indigo-500" style={{ width: `${Math.min(100, Math.max(1, p))}%` }} /></div>
-          <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(r.maximo)} (variável do mês{v?.bruto ? `: salário ${brl(v.bruto)} ÷ 12` : ""}{v && v.fracaoDoMes < 1 ? `, proporcional a ${Math.round(v.fracaoDoMes * 100)}% do mês` : ""})</p>
+          <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(r.maximo)} ({notaBase ?? <>variável do mês{v?.bruto ? `: salário ${brl(v.bruto)} ÷ 12` : ""}</>}{v && v.fracaoDoMes < 1 ? `, proporcional a ${Math.round(v.fracaoDoMes * 100)}% do mês` : ""})</p>
         </div>
         <div className={`${cartao} p-5`}>
           <p className="text-sm font-semibold text-slate-200">Redutor por cancelamento</p>

@@ -6,7 +6,7 @@ import { chaveCanal, rotuloMes } from "../../lib/ranking";
 import { foraDoKpi, somarMeses, type DadosMes, type KpiConfig, type SkuExcluido, type VariavelDoMes } from "../../lib/kpi";
 import { dadosDoMes } from "../../lib/kpiCalculo";
 import {
-  CAMPO_KPI_ANTIGO, MARGEM_PLANILHA_ANTIGA, aplicarMargensAntigo, baseAntigo, calcularKpiAntigo, lerConfigAntigo, mesesAntigo, type KpiAntigoCfg,
+  CAMPO_KPI_ANTIGO, MARGEM_PLANILHA_ANTIGA, aplicarMargensAntigo, baseAntigo, calcularKpiAntigo, lerConfigAntigo, mesesAntigo, variavelAnoAntigo, type KpiAntigoCfg,
 } from "../../lib/kpiAntigo";
 import { ACUM, PainelAcumulado, PainelAnalista, brl, campo, cartao } from "./ui";
 
@@ -40,7 +40,7 @@ export default function KpiAntigo({ db, config, skus, margens, email, gravar, re
       <div className={`${cartao} p-5 flex flex-wrap items-center gap-4`}>
         <div className="max-w-2xl">
           <p className="text-lg font-bold text-white">KPI antigo · {rotuloMes(cfg.inicio)} a {rotuloMes(cfg.fim)}</p>
-          <p className="text-sm text-slate-400 mt-1">Seu variável de quando era analista, no mesmo estilo do KPI dos analistas: canais {cfg.canais.map((c) => c.replace(/(^|\s)\S/g, (x) => x.toUpperCase())).join(", ")}; variável de {brl(cfg.baseMensal)} por mês, com a meta de margem de cada canal em cada mês.</p>
+          <p className="text-sm text-slate-400 mt-1">Seu variável de quando era analista, no mesmo estilo do KPI dos analistas: canais {cfg.canais.map((c) => c.replace(/(^|\s)\S/g, (x) => x.toUpperCase())).join(", ")}; variável de até {cfg.salarios} salário(s) no ano ({brl(variavelAnoAntigo(cfg))}), repartido em 12 meses ({brl(baseAntigo(cfg, meses[0] || cfg.inicio))} por mês), com a meta de margem de cada canal em cada mês.</p>
         </div>
         <div className="ml-auto flex gap-2" role="tablist" aria-label="KPI antigo">
           {([["painel", "Painel"], ["config", "Configuração"]] as const).map(([id, nome]) => (
@@ -70,7 +70,7 @@ export default function KpiAntigo({ db, config, skus, margens, email, gravar, re
             <PainelAcumulado email={email} rotulo={rotulo} abrirMes={(m) => setVisao(m)}
               ac={{ linhas: res.meses.map((m) => ({ mes: m.mes, v: { valido: true, base: m.base, bruto: null, fracaoDoMes: 1 } as VariavelDoMes, r: m.r })), total: res.total, maximo: res.maximo }} />
           ) : mesSel && dadosSel ? (
-            <PainelAnalista email={email} r={mesSel.r} periodo={somarMeses([aplicarMargensAntigo(dadosSel, cfg)])} chaves={cfg.canais} config={config} rotulo={rotulo} temSkus={skus.length > 0} margens={margens} visao="" />
+            <PainelAnalista email={email} r={mesSel.r} periodo={somarMeses([aplicarMargensAntigo(dadosSel, cfg)])} notaBase={`variável do mês: salário ${brl(cfg.salario)} × ${cfg.salarios} ÷ 12`} chaves={cfg.canais} config={config} rotulo={rotulo} temSkus={skus.length > 0} margens={margens} visao="" />
           ) : null}
         </>
       )}
@@ -87,19 +87,19 @@ function ConfigAntigo({ db, config, cfg, meses, gravar, recarregar }: { db: Reco
   }, [db.config_regras_canais, config, cfg.canais]);
   const [inicio, setInicio] = useState(cfg.inicio); const [fim, setFim] = useState(cfg.fim);
   const [canais, setCanais] = useState<string[]>(cfg.canais);
-  const [base, setBase] = useState(txt(cfg.baseMensal));
+  const [salario, setSalario] = useState(txt(cfg.salario)); const [salarios, setSalarios] = useState(txt(cfg.salarios));
   const [basePor, setBasePor] = useState<Record<string, string>>({});
   const [marg, setMarg] = useState<Record<string, string>>({});   // "mes|canal" -> texto
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null); const [salvando, setSalvando] = useState(false);
   useEffect(() => {
-    setInicio(cfg.inicio); setFim(cfg.fim); setCanais(cfg.canais); setBase(txt(cfg.baseMensal));
+    setInicio(cfg.inicio); setFim(cfg.fim); setCanais(cfg.canais); setSalario(txt(cfg.salario)); setSalarios(txt(cfg.salarios));
     const b: Record<string, string> = {}; Object.entries(cfg.basePorMes).forEach(([m, v]) => { b[m] = txt(v); }); setBasePor(b);
     const m: Record<string, string> = {}; Object.entries(cfg.margemCanal).forEach(([mes, o]) => Object.entries(o).forEach(([k, v]) => { m[mes + "|" + k] = txt(v); })); setMarg(m);
   }, [cfg]);
 
   const mesesEd = useMemo(() => { try { return inicio && fim && fim >= inicio ? mesesAntigoLista(inicio, fim) : meses; } catch { return meses; } }, [inicio, fim, meses]);
   const nome = (k: string) => lista.find((c) => c.chave === k)?.nome || k;
-  const invalido = !(num(base) >= 0) || fim < inicio || canais.length === 0
+  const invalido = !(num(salario) >= 0) || !(num(salarios) >= 0) || fim < inicio || canais.length === 0
     || Object.values(basePor).some((t) => t.trim() && !(num(t) >= 0))
     || Object.values(marg).some((t) => { if (!t.trim()) return false; const n = num(t); return !(n >= 0 && n <= 100); });
 
@@ -108,7 +108,7 @@ function ConfigAntigo({ db, config, cfg, meses, gravar, recarregar }: { db: Reco
     const basePorMes: Record<string, number> = {}; Object.entries(basePor).forEach(([m, t]) => { if (t.trim()) basePorMes[m] = num(t); });
     const margemCanal: Record<string, Record<string, number>> = {};
     Object.entries(marg).forEach(([ch, t]) => { if (!t.trim()) return; const [mes, k] = ch.split("|"); if (canais.includes(k)) (margemCanal[mes] ||= {})[k] = num(t); });
-    const nova: KpiAntigoCfg = { inicio, fim, canais, baseMensal: num(base), basePorMes, margemCanal };
+    const nova: KpiAntigoCfg = { inicio, fim, canais, salario: num(salario), salarios: num(salarios), basePorMes, margemCanal };
     setSalvando(true); setAviso(null);
     const e = await gravar(CAMPO_KPI_ANTIGO, JSON.stringify(nova));
     setAviso(e ? { ok: false, texto: "Não consegui salvar: " + e } : { ok: true, texto: "KPI antigo salvo e recalculado." });
@@ -121,8 +121,9 @@ function ConfigAntigo({ db, config, cfg, meses, gravar, recarregar }: { db: Reco
       <div className="flex flex-wrap gap-4 items-end">
         <label className="text-xs font-semibold text-slate-400 block">Primeiro mês<input type="month" value={inicio} onChange={(e) => setInicio(e.target.value)} data-antigo-inicio className={campo + " block mt-1"} /></label>
         <label className="text-xs font-semibold text-slate-400 block">Último mês<input type="month" value={fim} onChange={(e) => setFim(e.target.value)} data-antigo-fim className={campo + " block mt-1"} /></label>
-        <label className="text-xs font-semibold text-slate-400 block">Variável máximo por mês (R$)<input value={base} onChange={(e) => setBase(e.target.value)} inputMode="decimal" data-antigo-base className={campo + " block mt-1 w-40 text-right"} /></label>
-        <p className="text-xs text-slate-500 max-w-sm pb-2">Na planilha antiga o valor é 3.500 × 2 = 7.000 em todos os meses. Se algum mês teve outro valor, preencha abaixo.</p>
+        <label className="text-xs font-semibold text-slate-400 block">Salário bruto mensal (R$)<input value={salario} onChange={(e) => setSalario(e.target.value)} inputMode="decimal" data-antigo-salario className={campo + " block mt-1 w-40 text-right"} /></label>
+        <label className="text-xs font-semibold text-slate-400 block">Variável máximo (nº de salários)<input value={salarios} onChange={(e) => setSalarios(e.target.value)} inputMode="decimal" data-antigo-salarios className={campo + " block mt-1 w-32 text-right"} /></label>
+        <p className="text-xs text-slate-500 max-w-sm pb-2" data-antigo-resumo-base>Variável do ano: <b className="text-slate-300">{brl(variavelAnoAntigo({ salario: num(salario) || 0, salarios: num(salarios) || 0 }))}</b>, ou {brl(baseAntigo({ ...cfg, salario: num(salario) || 0, salarios: num(salarios) || 0, basePorMes: {} }, meses[0] || cfg.inicio))} por mês (÷ 12). Na planilha antiga: 3.500 × 2 = 7.000. O KPI novo é de 1 salário. Se algum mês tiver outro valor, preencha na última coluna.</p>
       </div>
 
       <div>
@@ -151,7 +152,7 @@ function ConfigAntigo({ db, config, cfg, meses, gravar, recarregar }: { db: Reco
                   {canais.map((k) => (
                     <td key={k} className="py-1.5 px-2"><input value={marg[m + "|" + k] ?? ""} onChange={(e) => setMarg((v) => ({ ...v, [m + "|" + k]: e.target.value }))} inputMode="decimal" data-antigo-margem={m + "|" + k} placeholder={MARGEM_PLANILHA_ANTIGA[m]?.[k] !== undefined ? txt(MARGEM_PLANILHA_ANTIGA[m][k]) : "do mês"} className={campo + " w-full text-right"} /></td>
                   ))}
-                  <td className="py-1.5 pl-2"><input value={basePor[m] ?? ""} onChange={(e) => setBasePor((v) => ({ ...v, [m]: e.target.value }))} inputMode="decimal" data-antigo-base-mes={m} placeholder={txt(baseAntigo({ ...cfg, baseMensal: num(base) >= 0 ? num(base) : cfg.baseMensal, basePorMes: {} }, m))} className={campo + " w-full text-right"} /></td>
+                  <td className="py-1.5 pl-2"><input value={basePor[m] ?? ""} onChange={(e) => setBasePor((v) => ({ ...v, [m]: e.target.value }))} inputMode="decimal" data-antigo-base-mes={m} placeholder={txt(baseAntigo({ ...cfg, salario: num(salario) || 0, salarios: num(salarios) || 0, basePorMes: {} }, m))} className={campo + " w-full text-right"} /></td>
                 </tr>
               ))}
             </tbody>
