@@ -1,5 +1,5 @@
 "use client";
-// Cadastro completo de um produto da aba Produtos: tudo o que a planilha do Tiny trouxe (dados, SEO, medidas, descrição) e as variações.
+// Cadastro completo de um produto do catálogo (Padronização IA): tudo o que a planilha do Tiny trouxe (dados, SEO, medidas, descrição) e as variações.
 import { useState } from "react";
 import type { CadastroTiny } from "../../lib/produtosImagens";
 

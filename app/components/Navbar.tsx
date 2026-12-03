@@ -216,6 +216,8 @@ export default function Navbar() {
   }, [pathname]);
 
   const temPermissao = (rota: string) => {
+    // Novos Cadastros é a tela única de produtos: quem só tinha Padronização IA ou Gerador de imagens também enxerga o menu
+    if (rota === "/produtos") return ["/produtos", "/padronizacao", "/gerador-imagens"].some((r) => paginasPermitidas.includes(r));
     return paginasPermitidas.includes(rota);
   };
 

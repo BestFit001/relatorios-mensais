@@ -1,8 +1,8 @@
 "use client";
-// Gerador de imagens do anúncio: sobe as fotos do produto (até 10), escolhe a marca e o modelo (aba Produtos, importada por planilha) e o app monta as imagens do padrão
+// Gerador de imagens do anúncio: sobe as fotos do produto (até 10), escolhe a marca e o modelo (catálogo da Padronização IA) e o app monta as imagens do padrão
 // cadastrado para a marca (tabela padroes_imagens: 5 no início, até 12). Medidas e benefícios vêm do modelo escolhido. As posições "cena de IA" ficam travadas até existir um serviço de geração de imagem configurado no servidor.
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import JSZip from "jszip";
 import Navbar from "../components/Navbar";
@@ -11,14 +11,12 @@ import {
   type CaixaFrac, type Foto, type FundoModo, type LayoutImagem, type LogoPosicao, type MedidasProduto, type PadraoImagem,
 } from "../../lib/imagensAnuncio";
 import { extrairQuadros, quadrosIniciais, type Quadro } from "../../lib/videoQuadros";
-import * as XLSX from "xlsx";
 import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
 import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
-import { chaveProduto, emLotes, linhasUnicas, linhaDoProduto, modelosDaPlanilha, MARCA_PADRAO, type ModeloPadrao } from "../../lib/produtosImagens";
+import { MARCA_PADRAO, TABELA_CATALOGO } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
-import CadastroCompleto from "./CadastroCompleto";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
@@ -28,7 +26,6 @@ interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: num
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
 interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null }
-interface PreviaProdutos { arquivo: string; modelos: (ModeloPadrao & { marcada: boolean })[]; ignoradas: number }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
 interface AjusteMedidas { foto?: number; corpo?: CaixaFrac; edicao?: EdicaoMedidas; enquadre?: AjusteEnquadre }
@@ -118,22 +115,11 @@ function fotoParaRecorte(f: Foto): { base64: string; mime: string } {
   return { base64: b64, mime: "image/jpeg" };
 }
 
-export default function GeradorImagensPage() {
-  const [aba, setAba] = useState<"gerar" | "produtos" | "padrao" | "subir">("gerar");
+/** Gerador de imagens. `embutido`: sub-aba de Novos Cadastros (sem menu nem moldura). `modo="subir"` mostra o envio ao Tiny por API (usa as fotos e imagens deste gerador). */
+export default function GeradorImagensPage({ embutido = false, modo = "imagens", recarregar = 0 }: { embutido?: boolean; modo?: "imagens" | "subir"; recarregar?: number }) {
+  const [abaInterna, setAba] = useState<"gerar" | "padrao">("gerar");
+  const aba: "gerar" | "padrao" | "subir" = modo === "subir" ? "subir" : abaInterna;
   const [produtos, setProdutos] = useState<ProdutoLista[]>([]);
-  const [previa, setPrevia] = useState<PreviaProdutos | null>(null);
-  const [importando, setImportando] = useState(false);
-  const [msgImport, setMsgImport] = useState("");
-  const [buscaProduto, setBuscaProduto] = useState("");
-  const [apagarId, setApagarId] = useState("");
-  const [abertoId, setAbertoId] = useState("");   // produto com o cadastro completo aberto na lista
-  const [cadastroAberto, setCadastroAberto] = useState<any>(null);
-  async function alternarCadastro(id: string) {
-    if (abertoId === id) { setAbertoId(""); setCadastroAberto(null); return; }
-    setAbertoId(id); setCadastroAberto(null);
-    const { data } = await supabase.from("produtos_imagens").select("cadastro_tiny").eq("id", id).limit(1);
-    setCadastroAberto(data?.[0]?.cadastro_tiny ?? false);
-  }
   const [msg, setMsg] = useState("");
   const [ocupado, setOcupado] = useState("");
   const [marcas, setMarcas] = useState<string[]>([]);
@@ -168,7 +154,7 @@ export default function GeradorImagensPage() {
   const [fotosCena, setFotosCena] = useState<Record<number, number[]>>({});   // Cena (IA): quais fotos (1..N) vão como referência, por imagem; vazio = automático
 
   async function carregarMarcas(manter?: string) {
-    const [a, b] = await Promise.all([supabase.from("produtos_imagens").select("marca"), supabase.from("padroes_imagens").select("marca")]);
+    const [a, b] = await Promise.all([supabase.from(TABELA_CATALOGO).select("marca"), supabase.from("padroes_imagens").select("marca")]);
     const todas = new Map<string, string>();
     for (const l of [...(a.data || []), ...(b.data || [])]) { const m = String((l as any).marca || "").trim(); if (m && !todas.has(m.toLowerCase())) todas.set(m.toLowerCase(), m); }
     const lista = [...todas.values()].sort((x, y) => x.localeCompare(y, "pt-BR"));
@@ -190,7 +176,8 @@ export default function GeradorImagensPage() {
     const q = new URLSearchParams(window.location.search);
     if (q.get("canva")) {
       setMsg(q.get("canva") === "ok" ? "Canva conectado. Agora a posição “Cena (IA)” pode gerar imagens." : "Não consegui conectar o Canva: " + (q.get("motivo") || "tente de novo."));
-      window.history.replaceState(null, "", window.location.pathname);
+      q.delete("canva"); q.delete("motivo");
+      window.history.replaceState(null, "", window.location.pathname + (q.toString() ? "?" + q.toString() : ""));
     }
   }, []);
   async function escolherVideo(e: React.ChangeEvent<HTMLInputElement>) {
@@ -242,18 +229,20 @@ export default function GeradorImagensPage() {
   }
   useEffect(() => { setResultados([]); carregarPadroes(marca); carregarModelos(marca); }, [marca]);
 
-  // ───────── produto (aba Produtos, importado por planilha): medidas e benefícios ─────────
+  // ───────── produto (catálogo da Padronização IA): medidas e benefícios ─────────
   async function carregarProdutos() {
-    const { data, error } = await supabase.from("produtos_imagens").select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios,preco,ncm,qtd_variacoes").order("marca").order("titulo");
-    if (error) { setMsgImport("Não consegui ler a lista de produtos: " + error.message); return; }
+    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios,preco,ncm,qtd_variacoes").order("marca").order("titulo");
+    if (error) { setMsg("Não consegui ler a lista de produtos: " + error.message); return; }
     setProdutos((data || []) as ProdutoLista[]);
   }
   useEffect(() => { carregarProdutos(); }, []);
-  async function carregarModelos(m: string) {
-    setModeloId(""); setDadosModelo(DADOS_VAZIOS);
+  // a tela única avisa quando o catálogo mudou em outra sub-aba (cadastro novo, importação na Padronização)
+  useEffect(() => { if (recarregar) { carregarProdutos(); carregarMarcas(marca); if (marca) carregarModelos(marca, true); } }, [recarregar]);
+  async function carregarModelos(m: string, manter = false) {
+    if (!manter) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
     if (!m) { setModelos([]); return; }
-    const { data, error } = await supabase.from("produtos_imagens").select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,texto_logo").ilike("marca", m).order("titulo");
-    if (error) { setMsg("Não consegui ler os produtos da aba Produtos: " + error.message); setModelos([]); return; }
+    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,texto_logo").ilike("marca", m).order("titulo");
+    if (error) { setMsg("Não consegui ler os produtos do catálogo: " + error.message); setModelos([]); return; }
     setModelos((data || []) as ModeloLinha[]);
   }
   const modeloAtual = useMemo(() => modelos.find((x) => x.id === modeloId) || null, [modelos, modeloId]);
@@ -272,51 +261,6 @@ export default function GeradorImagensPage() {
       setMedidas((a) => ({ ...a, capacidade: String(m.capacidade || "") }));
     } else setDadosModelo({ linha1: t.linha1, linha2: t.linha2, beneficios: [] });
   }
-  // ───────── aba Produtos: importar planilha do Tiny ─────────
-  async function lerPlanilhaProdutos(e: React.ChangeEvent<HTMLInputElement>) {
-    const arquivo = e.target.files?.[0]; e.target.value = "";
-    if (!arquivo) return;
-    setMsgImport("");
-    try {
-      const wb = XLSX.read(await arquivo.arrayBuffer(), { type: "array" });
-      const linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }) as any[];
-      const { modelos: lidos, ignoradas } = modelosDaPlanilha(linhas);
-      if (!lidos.length) { setPrevia(null); setMsgImport("Não encontrei produtos nessa planilha. Use a planilha de produtos exportada do Tiny (com as colunas Código (SKU), Descrição, Marca, Categoria, Altura/Largura/Comprimento embalagem, Descrição complementar…)."); return; }
-      setPrevia({ arquivo: arquivo.name, modelos: lidos.map((m) => ({ ...m, marcada: true })), ignoradas });
-    } catch (err: any) { setPrevia(null); setMsgImport("Não consegui ler a planilha: " + (err?.message || err)); }
-  }
-  async function importarProdutos() {
-    if (!previa) return;
-    const escolhidos = linhasUnicas(previa.modelos.filter((m) => m.marcada));
-    if (!escolhidos.length) return;
-    setImportando(true); setMsgImport("");
-    const jaTem = new Set(produtos.map((p) => p.chave));
-    const erros: string[] = [];
-    let gravados = 0;
-    for (const lote of emLotes(escolhidos, 200)) {
-      // as linhas não levam id, linha1/linha2/capacidade/beneficios: a reimportação atualiza os dados da planilha e mantém os benefícios salvos
-      const { error } = await supabase.from("produtos_imagens").upsert(lote, { onConflict: "chave" });
-      if (error) erros.push(error.message); else gravados += lote.length;
-    }
-    const atualizados = escolhidos.filter((l) => jaTem.has(l.chave)).length;
-    setImportando(false); setPrevia(null);
-    setMsgImport(erros.length ? `Importei ${gravados} de ${escolhidos.length}. Erro: ${erros[0]}` : `✅ Importação concluída: ${escolhidos.length - atualizados} novo(s) e ${atualizados} atualizado(s). Já dá para escolher esses produtos na aba Gerar imagens.`);
-    await Promise.all([carregarProdutos(), carregarMarcas()]);
-    if (marca) carregarModelos(marca);
-  }
-  async function apagarProduto(id: string) {
-    if (apagarId !== id) { setApagarId(id); return; } // primeiro clique pede a confirmação
-    setApagarId("");
-    const { error } = await supabase.from("produtos_imagens").delete().eq("id", id);
-    if (error) { setMsgImport("Não consegui apagar: " + error.message); return; }
-    if (modeloId === id) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
-    setMsgImport("Produto apagado da lista do gerador."); await carregarProdutos(); if (marca) carregarModelos(marca);
-  }
-  const produtosFiltrados = useMemo(() => {
-    const q = buscaProduto.trim().toLowerCase();
-    return q ? produtos.filter((p) => `${p.titulo} ${p.marca} ${p.sku || ""}`.toLowerCase().includes(q)) : produtos;
-  }, [produtos, buscaProduto]);
-
   async function sugerirBeneficios() {
     if (!modeloAtual) return;
     setOcupado("Lendo o modelo e sugerindo os benefícios…"); setMsg("");
@@ -332,7 +276,7 @@ export default function GeradorImagensPage() {
     if (!modeloAtual) return;
     setOcupado("Salvando no modelo…"); setMsg("");
     const dados = { linha1: dadosModelo.linha1.trim(), linha2: dadosModelo.linha2.trim(), capacidade: String(medidas.capacidade || "").trim(), medidas_extras: extrasValidos(medidas.extras), texto_logo: textoLogo.trim().slice(0, 120), beneficios: dadosModelo.beneficios.filter((b) => b.titulo.trim()), updated_at: new Date().toISOString() };
-    const { error } = await supabase.from("produtos_imagens").update(dados).eq("id", modeloAtual.id);
+    const { error } = await supabase.from(TABELA_CATALOGO).update(dados).eq("id", modeloAtual.id);
     if (!error) setModelos((l) => l.map((x) => (x.id === modeloAtual.id ? { ...x, ...dados } : x)));
     setOcupado("");
     setMsg(error ? "Não consegui salvar no modelo: " + error.message : "Título, capacidade, medidas extras, texto da logo e benefícios salvos no modelo. Da próxima vez é só escolher o modelo.");
@@ -629,21 +573,21 @@ export default function GeradorImagensPage() {
   const ativosQtd = useMemo(() => padroes.filter((p) => p.ativo).length, [padroes]);
 
   return (
-    <div className="min-h-screen bg-[#0d0f18] text-white p-6">
-      <Navbar />
-      <div className="max-w-7xl mx-auto space-y-6 mt-6">
-        <div className="bg-[#131625] p-6 rounded-xl border border-gray-800">
-          <h1 className="text-2xl font-bold">Gerador de imagens do anúncio</h1>
+    <div className={embutido ? "text-white" : "min-h-screen bg-[#0d0f18] text-white p-6"}>
+      {!embutido && <Navbar />}
+      <div className={embutido ? "max-w-7xl mx-auto space-y-6" : "max-w-7xl mx-auto space-y-6 mt-6"}>
+        {modo === "imagens" && <div className="bg-[#131625] p-6 rounded-xl border border-gray-800">
+          {embutido ? <h2 className="text-xl font-bold">Gerador de imagens do anúncio</h2> : <h1 className="text-2xl font-bold">Gerador de imagens do anúncio</h1>}
           <p className="text-gray-400 text-sm mt-1">
             Suba até {MAX_FOTOS} fotos do produto e o app monta as imagens do anúncio no padrão cadastrado para a marca. As fotos não são salvas: ficam só no seu navegador.
           </p>
           <div className="flex gap-2 mt-4">
-            {(["gerar", "produtos", "padrao", "subir"] as const).map((a) => (
+            {(["gerar", "padrao"] as const).map((a) => (
               <button key={a} type="button" data-gi-aba={a} onClick={() => setAba(a)}
-                className={`${botao} ${aba === a ? "bg-purple-700 text-white" : "bg-gray-800 text-gray-300 hover:bg-gray-700"}`}>{a === "gerar" ? "Gerar imagens" : a === "produtos" ? "Produtos (planilha)" : a === "subir" ? "Subir produto (teste)" : "Padrão da marca"}</button>
+                className={`${botao} ${aba === a ? "bg-purple-700 text-white" : "bg-gray-800 text-gray-300 hover:bg-gray-700"}`}>{a === "gerar" ? "Gerar imagens" : "Padrão da marca"}</button>
             ))}
           </div>
-        </div>
+        </div>}
 
         {msg && <div data-gi-msg className="bg-amber-950/40 border border-amber-800/60 text-amber-200 text-sm rounded-xl p-4">{msg}</div>}
         {ocupado && <div data-gi-ocupado className="bg-purple-950/40 border border-purple-800/60 text-purple-200 text-sm rounded-xl p-4">{ocupado}</div>}
@@ -742,9 +686,9 @@ export default function GeradorImagensPage() {
               </div>
               <div className="grid md:grid-cols-3 gap-3">
                 <div className="md:col-span-2">
-                  <label className="text-xs text-gray-400 block mb-1">Modelo (cadastrado na aba Produtos): traz as medidas e os benefícios</label>
+                  <label className="text-xs text-gray-400 block mb-1">Modelo (do catálogo da Padronização IA): traz as medidas e os benefícios</label>
                   <select data-gi-modelo value={modeloId} onChange={(e) => escolherModelo(e.target.value)} disabled={!marca} className={campo}>
-                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o modelo…" : "Essa marca não tem produtos: importe a planilha na aba Produtos"}</option>
+                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o modelo…" : "Essa marca não tem produtos: gere a planilha em Novos Cadastros ou importe na Padronização IA"}</option>
                     {modelos.map((m) => <option key={m.id} value={m.id}>{m.titulo}{m.sku ? ` (SKU ${m.sku})` : ""}</option>)}
                   </select>
                 </div>
@@ -953,103 +897,6 @@ export default function GeradorImagensPage() {
               </div>
             )}
           </>
-        )}
-
-        {aba === "produtos" && (
-          <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-4" data-gi-produtos>
-            <div>
-              <h2 className="text-lg font-semibold text-purple-400">Produtos do gerador (planilha)</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                Suba a planilha de produtos exportada do Tiny (.xls, .xlsx ou .csv), a mesma que a Padronização IA lê. Cada produto pai (ou simples) vira um produto desta lista, com título,
-                marca, categoria, medidas, peso e descrições. A lista é só do gerador e não mexe na Padronização IA: é daqui que você escolhe o modelo na aba Gerar imagens.
-                Se o produto (mesmo título e marca) já existir, os dados da planilha são atualizados e os benefícios que você salvou continuam.
-              </p>
-            </div>
-            <input data-gi-planilha type="file" accept=".xls,.xlsx,.csv" onChange={lerPlanilhaProdutos} disabled={importando}
-              className="block text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-purple-600 file:text-white file:font-semibold file:cursor-pointer" />
-            {msgImport && <p data-gi-msg-import className="text-xs text-gray-300 bg-[#1b1f38] border border-gray-700 rounded-lg p-3">{msgImport}</p>}
-
-            {previa && (
-              <div data-gi-previa className="space-y-3">
-                <p className="text-xs text-gray-300">
-                  <strong>{previa.arquivo}</strong>: {previa.modelos.length} produto(s) encontrado(s)
-                  {previa.ignoradas > 0 ? ` (${previa.ignoradas} linha(s) de variação ignorada(s): vale o produto pai)` : ""}.
-                </p>
-                <div className="overflow-x-auto border border-gray-800 rounded-lg max-h-96 overflow-y-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#1b1f38] text-gray-400 uppercase sticky top-0"><tr>
-                      <th className="p-3 w-8"></th><th className="p-3">Título</th><th className="p-3">Marca</th><th className="p-3">Categoria</th><th className="p-3">Medidas (A×L×C) / Peso</th><th className="p-3">Situação</th>
-                    </tr></thead>
-                    <tbody className="divide-y divide-gray-800">
-                      {previa.modelos.map((m, i) => {
-                        const ja = produtos.some((p) => p.chave === chaveProduto(m.titulo, m.marca));
-                        return (
-                          <tr key={i} data-gi-previa-linha>
-                            <td className="p-3"><input type="checkbox" checked={m.marcada} onChange={(e) => setPrevia({ ...previa, modelos: previa.modelos.map((x, j) => (j === i ? { ...x, marcada: e.target.checked } : x)) })} className="accent-purple-600 cursor-pointer" /></td>
-                            <td className="p-3 text-white">{m.titulo}</td>
-                            <td className="p-3 text-gray-300">{m.marca || MARCA_PADRAO}</td>
-                            <td className="p-3 text-gray-300">{m.categoria || "—"}</td>
-                            <td className="p-3 text-gray-300 font-mono">{m.altura || 0}x{m.largura || 0}x{m.comprimento || 0} cm {m.peso ? `| ${m.peso} kg` : ""}</td>
-                            <td className="p-3">{ja ? <span className="text-amber-300">atualiza o existente</span> : <span className="text-green-400">novo</span>}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setPrevia(null)} className={`${botao} bg-gray-700 hover:bg-gray-600 text-white`}>Descartar</button>
-                  <button type="button" data-gi-importar disabled={importando || previa.modelos.every((m) => !m.marcada)} onClick={importarProdutos} className={`${botao} bg-purple-600 hover:bg-purple-700 text-white`}>
-                    {importando ? "Importando…" : `Importar ${previa.modelos.filter((m) => m.marcada).length} produto(s)`}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-800">
-              <h3 className="text-sm font-semibold text-gray-200" data-gi-produtos-qtd>Produtos cadastrados: {produtos.length}</h3>
-              <input data-gi-busca-produto value={buscaProduto} onChange={(e) => setBuscaProduto(e.target.value)} placeholder="Buscar por título, marca ou SKU" className={`${campo} max-w-xs`} />
-            </div>
-            {produtos.length === 0 ? (
-              <p className="text-xs text-gray-500">Nenhum produto ainda. Suba a planilha acima.</p>
-            ) : (
-              <div className="overflow-x-auto border border-gray-800 rounded-lg max-h-[28rem] overflow-y-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#1b1f38] text-gray-400 uppercase sticky top-0"><tr>
-                    <th className="p-3">Marca</th><th className="p-3">Título</th><th className="p-3">SKU pai</th><th className="p-3">Variações</th><th className="p-3">Preço</th><th className="p-3">NCM</th><th className="p-3">Medidas (A×L×C)</th><th className="p-3">Benefícios</th><th className="p-3"></th>
-                  </tr></thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {produtosFiltrados.map((p) => {
-                      const nb = normalizarBeneficios(p.beneficios).length;
-                      return (
-                        <Fragment key={p.id}>
-                        <tr data-gi-produto={p.id}>
-                          <td className="p-3 text-gray-300">{p.marca}</td>
-                          <td className="p-3 text-white">{p.titulo}</td>
-                          <td className="p-3 text-gray-400 font-mono">{p.sku || "—"}</td>
-                          <td className="p-3 text-gray-300">{p.qtd_variacoes ?? "—"}</td>
-                          <td className="p-3 text-gray-300">{p.preco ? Number(p.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "—"}</td>
-                          <td className="p-3 text-gray-400 font-mono">{p.ncm || "—"}</td>
-                          <td className="p-3 text-gray-300 font-mono">{p.altura || 0}x{p.largura || 0}x{p.comprimento || 0} cm</td>
-                          <td className="p-3">{nb ? <span className="text-green-400">{nb} salvo(s)</span> : <span className="text-gray-500">ainda não</span>}</td>
-                          <td className="p-3 text-right whitespace-nowrap">
-                            <button type="button" data-gi-ver-cadastro={p.id} onClick={() => alternarCadastro(p.id)} className="text-purple-300 hover:text-purple-200 cursor-pointer mr-3">{abertoId === p.id ? "Fechar" : "Ver cadastro"}</button>
-                            <button type="button" data-gi-apagar-produto={p.id} onClick={() => apagarProduto(p.id)} className="text-red-300 hover:text-red-200 cursor-pointer">{apagarId === p.id ? "Confirmar: apagar" : "Apagar"}</button>
-                          </td>
-                        </tr>
-                        {abertoId === p.id && (
-                          <tr data-gi-cadastro-linha><td colSpan={10} className="p-4 bg-[#0d0f18]">
-                            {cadastroAberto === null ? <p className="text-xs text-gray-400">Carregando…</p> : <CadastroCompleto cadastro={cadastroAberto || null} />}
-                          </td></tr>
-                        )}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
         )}
 
         {aba === "subir" && <SubirProduto supabase={supabase} produtos={produtos} resultados={resultados} fotos={fotos} />}

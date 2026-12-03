@@ -1,5 +1,5 @@
 "use client";
-// Aba de teste "Subir produto": pega um produto da aba Produtos (planilha), junta as fotos do gerador e cria o produto no Tiny pela API.
+// Sub-aba "Subir ao Tiny (API)": pega um produto do catálogo (Padronização IA), junta as fotos do gerador e cria o produto no Tiny pela API.
 // As fotos geradas/enviadas ficam só no navegador; ao subir, vão para o armazenamento público do app e o Tiny baixa de lá.
 import { useEffect, useMemo, useState } from "react";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, formDoProduto, montarProdutoTiny, validarFormTiny, type FormTiny } from "../../lib/tinyProduto";
@@ -49,7 +49,7 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   async function escolherProduto(id: string) {
     setProdutoId(id); setMsg(null); setPrevia(""); setConfirmo(false);
     if (!id) { setForm(FORM_TINY_VAZIO); return; }
-    const { data, error } = await supabase.from("produtos_imagens").select("*").eq("id", id).limit(1);
+    const { data, error } = await supabase.from("padroes_anuncios").select("*").eq("id", id).limit(1);
     if (error || !data?.[0]) { setMsg({ ok: false, texto: "Não consegui ler o produto: " + (error?.message || "não encontrado") }); return; }
     setForm(formDoProduto(data[0]));
   }
@@ -114,7 +114,7 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
       <div>
         <h2 className="text-lg font-semibold text-purple-400">Subir produto ao Tiny <span className="text-xs font-normal text-amber-300 ml-2">teste</span></h2>
         <p className="text-xs text-gray-400 mt-1 max-w-3xl">
-          Escolha um produto da aba Produtos (planilha), informe o SKU novo, confira os dados e marque as fotos. As fotos geradas na aba Gerar imagens aparecem aqui já marcadas.
+          Escolha um produto do catálogo, informe o SKU novo, confira os dados e marque as fotos. As fotos geradas na aba Gerar imagens aparecem aqui já marcadas (sub-aba Imagens).
           O produto é criado no Tiny como simples e ativo; se o SKU já existir, nada é criado.
         </p>
         <p data-st-status className={`text-xs mt-2 ${configurado === false ? "text-red-300" : "text-gray-500"}`}>

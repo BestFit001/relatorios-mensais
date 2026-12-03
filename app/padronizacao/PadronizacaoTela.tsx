@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
 import { createClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
 import Navbar from "../components/Navbar";
 import { modelosDaPlanilha, norm, type ModeloPadrao } from "../../lib/padroesAnuncios";
+import { COLUNAS_CATALOGO, chaveProduto, gravarNoCatalogo, linhasUnicas } from "../../lib/produtosImagens";
+import CadastroCompleto from "../gerador-imagens/CadastroCompleto";
 import { limparDescricao, temMarkdown } from "../../lib/textoDescricao";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -15,7 +17,8 @@ const chaveModelo = (titulo: any, marca: any) => `${norm(titulo)}|${norm(marca)}
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v));
 const medidas = (p: { altura?: any; largura?: any; comprimento?: any }) => `${p.altura || 0}x${p.largura || 0}x${p.comprimento || 0} cm`;
 
-export default function PadronizacaoPage() {
+/** Tela da Padronização IA. `embutido`: usada como sub-aba de Novos Cadastros (sem menu nem moldura própria). */
+export default function PadronizacaoPage({ embutido = false, recarregar = 0, onCatalogoAtualizado }: { embutido?: boolean; recarregar?: number; onCatalogoAtualizado?: () => void }) {
   const [padroes, setPadroes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -44,13 +47,13 @@ export default function PadronizacaoPage() {
 
   useEffect(() => {
     carregarPadroes();
-  }, []);
+  }, [recarregar]);
 
   async function carregarPadroes() {
     setLoading(true);
     const { data, error } = await supabase
       .from("padroes_anuncios")
-      .select("*")
+      .select(COLUNAS_CATALOGO)
       .order("created_at", { ascending: false });
 
     if (!error && data) {
@@ -100,6 +103,8 @@ export default function PadronizacaoPage() {
       peso: num(peso),
       descricao_seo: descricaoSeo,
       descricao_complementar: limparDescricao(descricaoComplementar),   // sempre texto puro, sem **, ###, ---
+      chave: chaveProduto(titulo, marca),
+      updated_at: new Date().toISOString(),
     };
 
     setSalvando(true);
@@ -112,7 +117,7 @@ export default function PadronizacaoPage() {
       alert("Erro ao salvar: " + error.message);
     } else {
       limparFormulario();
-      carregarPadroes();
+      carregarPadroes(); onCatalogoAtualizado?.();
     }
   }
 
@@ -123,7 +128,7 @@ export default function PadronizacaoPage() {
       alert("Erro ao excluir: " + error.message);
     } else {
       if (editandoId === id) limparFormulario();
-      carregarPadroes();
+      carregarPadroes(); onCatalogoAtualizado?.();
     }
   }
 
@@ -155,35 +160,10 @@ export default function PadronizacaoPage() {
     const escolhidos = previa.modelos.filter((m) => m.marcada);
     if (escolhidos.length === 0) return;
     setImportando(true);
-    let novos = 0, atualizados = 0;
-    const erros: string[] = [];
-    const existentes = new Map<string, any>();
-    padroes.forEach((p) => { existentes.set(chaveModelo(p.titulo, p.marca), p); });
-
-    for (const m of escolhidos) {
-      const marcaFinal = m.marca || "BEST FIT";
-      const dados = {
-        titulo: m.titulo,
-        marca: marcaFinal,
-        sku: m.sku || null,
-        slug: m.slug,
-        palavras_chave_seo: m.palavras_chave_seo,
-        categoria: m.categoria,
-        altura: m.altura,
-        largura: m.largura,
-        comprimento: m.comprimento,
-        peso: m.peso,
-        descricao_seo: m.descricao_seo,
-        descricao_complementar: limparDescricao(m.descricao_complementar),
-      };
-      const ja = existentes.get(chaveModelo(m.titulo, marcaFinal));
-      const { error } = ja
-        ? await supabase.from("padroes_anuncios").update(dados).eq("id", ja.id)
-        : await supabase.from("padroes_anuncios").insert([dados]);
-      if (error) erros.push(`${m.titulo}: ${error.message}`);
-      else if (ja) atualizados++;
-      else novos++;
-    }
+    // um só catálogo: o mesmo produto (título+marca ou SKU) é atualizado; benefícios e textos do gerador de imagens continuam
+    const r = await gravarNoCatalogo(supabase, linhasUnicas(escolhidos));
+    const { novos, atualizados } = r;
+    const erros: string[] = r.erro ? [r.erro] : [];
     setImportando(false);
     setPrevia(null);
     setMsgImport(
@@ -191,7 +171,7 @@ export default function PadronizacaoPage() {
       (erros.length ? ` Erros: ${erros.join(" | ")}` : "") +
       " Revise na lista abaixo e use ✏️ Editar para ajustar o que precisar."
     );
-    carregarPadroes();
+    carregarPadroes(); onCatalogoAtualizado?.();
   }
 
   // modelos antigos que ficaram com **, ###, --- etc. na descrição
@@ -208,17 +188,25 @@ export default function PadronizacaoPage() {
     }
     setLimpando(false);
     if (erros.length) alert("Alguns modelos não foram limpos: " + erros.join(" | "));
-    carregarPadroes();
+    carregarPadroes(); onCatalogoAtualizado?.();
   }
 
+  const [abertoId, setAbertoId] = useState("");   // produto com o cadastro completo do Tiny aberto na lista
+  const [cadastroAberto, setCadastroAberto] = useState<any>(null);   // lido só ao abrir (é grande: pai + todas as variações)
+  async function alternarCadastro(id: string) {
+    if (abertoId === id) { setAbertoId(""); setCadastroAberto(null); return; }
+    setAbertoId(id); setCadastroAberto(null);
+    const { data } = await supabase.from("padroes_anuncios").select("cadastro_tiny").eq("id", id).limit(1);
+    setCadastroAberto(data?.[0]?.cadastro_tiny ?? false);
+  }
   const campo = "w-full bg-[#1b1f38] text-sm text-white px-4 py-2 rounded-lg border border-gray-700 focus:border-purple-500 outline-none";
 
   return (
-    <div className="min-h-screen bg-[#0d0f18] text-white p-6">
+    <div className={embutido ? "text-white" : "min-h-screen bg-[#0d0f18] text-white p-6"}>
 
-      <Navbar />
+      {!embutido && <Navbar />}
 
-      <div className="max-w-7xl mx-auto space-y-6 mt-6">
+      <div className={embutido ? "max-w-7xl mx-auto space-y-6" : "max-w-7xl mx-auto space-y-6 mt-6"}>
         {/* Cabeçalho */}
         <div className="flex justify-between items-center bg-[#131625] p-6 rounded-xl border border-gray-800">
           <div>
@@ -410,8 +398,9 @@ export default function PadronizacaoPage() {
                   <tr><td colSpan={5} className="p-6 text-center text-gray-400">Nenhum padrão cadastrado.</td></tr>
                 ) : (
                   padroes.map((p) => (
-                    <tr key={p.id} data-padrao={p.id} className={`hover:bg-[#1b1f38]/50 transition ${editandoId === p.id ? "bg-amber-950/20" : ""}`}>
-                      <td className="p-4 font-medium text-white">{p.titulo}{p.sku ? <span className="block text-[11px] font-mono text-gray-500">SKU {p.sku}</span> : null}</td>
+                    <Fragment key={p.id}>
+                    <tr data-padrao={p.id} className={`hover:bg-[#1b1f38]/50 transition ${editandoId === p.id ? "bg-amber-950/20" : ""}`}>
+                      <td className="p-4 font-medium text-white">{p.titulo}{p.sku ? <span className="block text-[11px] font-mono text-gray-500">SKU {p.sku}{p.qtd_variacoes ? ` · ${p.qtd_variacoes} variação(ões)` : ""}{p.ncm ? ` · NCM ${p.ncm}` : ""}</span> : null}</td>
                       <td className="p-4 text-gray-300">{p.marca}</td>
                       <td className="p-4 text-gray-300 text-xs">
                         {p.categoria && <div className="font-semibold text-purple-300">{p.categoria}</div>}
@@ -425,6 +414,9 @@ export default function PadronizacaoPage() {
                         {temMarkdown(p.descricao_complementar) && <span title="A descrição tem símbolos de Markdown (**, ###). Use o botão Limpar símbolos." className="text-amber-300"> ⚠</span>}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
+                        <button type="button" data-ver-cadastro={p.id} onClick={() => alternarCadastro(p.id)} className="bg-purple-900/60 hover:bg-purple-800 text-purple-100 px-3 py-1 rounded text-xs transition cursor-pointer mr-2">
+                          {abertoId === p.id ? "Fechar" : "📋 Cadastro"}
+                        </button>
                         <button onClick={() => editarPadrao(p)} data-editar className="bg-indigo-900/60 hover:bg-indigo-800 text-indigo-100 px-3 py-1 rounded text-xs transition cursor-pointer mr-2">
                           ✏️ Editar
                         </button>
@@ -433,6 +425,10 @@ export default function PadronizacaoPage() {
                         </button>
                       </td>
                     </tr>
+                    {abertoId === p.id && (
+                      <tr data-cadastro-aberto={p.id}><td colSpan={5} className="p-4 bg-[#0d0f18]">{cadastroAberto === null ? <p className="text-xs text-gray-400">Carregando…</p> : <CadastroCompleto cadastro={cadastroAberto || null} />}</td></tr>
+                    )}
+                    </Fragment>
                   ))
                 )}
               </tbody>

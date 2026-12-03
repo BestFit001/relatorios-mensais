@@ -280,7 +280,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Produtos pendentes não encontrados." }, { status: 404 });
     }
 
-    const { data: padroesOficiais } = await supabase.from("padroes_anuncios").select("*");
+    const { data: padroesOficiais } = await supabase.from("padroes_anuncios").select("id,titulo,marca,slug,palavras_chave_seo,descricao_seo,descricao_complementar,created_at,categoria,altura,largura,comprimento,peso,sku");
 
     // IA configurada no Vercel (variável ANTHROPIC_API_KEY, só no servidor); sem ela tudo sai pelas regras automáticas
     const provedores = provedoresConfigurados();

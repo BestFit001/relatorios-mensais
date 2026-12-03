@@ -25,6 +25,15 @@ const nextConfig: NextConfig = {
     ],
   },
 
+  // Padronização IA e Gerador de imagens viraram sub-abas de Novos Cadastros (tela única /produtos); os endereços antigos continuam funcionando.
+  // O que vem na URL (por exemplo ?canva=ok, do retorno do Canva) é repassado.
+  async redirects() {
+    return [
+      { source: "/padronizacao", destination: "/produtos?aba=padronizacao", permanent: false },
+      { source: "/gerador-imagens", destination: "/produtos?aba=imagens", permanent: false },
+    ];
+  },
+
   experimental: {
     cpus: 1,
     // Desativa paralelismo excessivo na compilação do servidor

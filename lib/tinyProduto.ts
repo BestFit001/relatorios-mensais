@@ -1,5 +1,5 @@
-// "Subir produto" do gerador de imagens: monta o cadastro de produto para a API do Tiny (versão 2, produto.incluir) a partir de um produto da
-// aba Produtos (planilha) + dados preenchidos na tela + URLs das fotos. Só funções puras: a chamada à API fica em app/api/tiny/produto.
+// "Subir produto" do gerador de imagens: monta o cadastro de produto para a API do Tiny (versão 2, produto.incluir) a partir de um produto do
+// catálogo (Padronização IA) + dados preenchidos na tela + URLs das fotos. Só funções puras: a chamada à API fica em app/api/tiny/produto.
 // O mapeamento dos campos segue a API 2 do Tiny e deve ser conferido na primeira chamada real (o retorno do Tiny aponta o campo com problema).
 
 export interface FormTiny {
@@ -24,7 +24,7 @@ export function numeroTiny(v: any, casas = 2): string {
   return Number.isFinite(n) ? n.toFixed(casas) : "";
 }
 
-/** Formulário preenchido com o que já existe no produto da aba Produtos (o resto fica para a pessoa completar). */
+/** Formulário preenchido com o que já existe no produto do catálogo (o resto fica para a pessoa completar). */
 export function formDoProduto(p: any): FormTiny {
   const n = (v: any, casas = 2) => (v === null || v === undefined || v === "" ? "" : Number(v).toFixed(casas).replace(/\.?0+$/, ""));
   return {

@@ -67,7 +67,7 @@ export default function CorrecaoAnunciosPage() {
     if (!planilha) return;
     setOcupado("Carregando os modelos da Padronização…"); setMsg("");
     try {
-      const { data: modelos, error } = await supabase.from("padroes_anuncios").select("*").order("titulo");
+      const { data: modelos, error } = await supabase.from("padroes_anuncios").select("id,titulo,marca,slug,palavras_chave_seo,descricao_seo,descricao_complementar,created_at,categoria,altura,largura,comprimento,peso,sku").order("titulo");
       if (error) throw error;
       if (!modelos || modelos.length === 0) { setMsg("A aba Padronização IA ainda não tem nenhum modelo cadastrado. Cadastre ou importe os modelos primeiro."); setOcupado(""); return; }
       const { data: dims } = await supabase.from("dimensoes_peso").select("*").in("sku_pai", planilha.grupos.map((g) => g.chave));
