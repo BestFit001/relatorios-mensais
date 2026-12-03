@@ -4,6 +4,8 @@ import Link from "next/link";
 import { supabase } from "../../lib/supabase";
 import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
+import * as XLSX from "xlsx";
+import { chaveMeta, lerMetasDaPlanilha, montarModelo, type LeituraMetas } from "../../lib/metasPlanilha";
 
 const MESES_OPCOES = [
   { valor: "janeiro", nome: "Janeiro" },
@@ -44,6 +46,61 @@ export default function RegrasPage() {
   const metaMesFormatado = `${mesSelecionado} de ${anoSelecionado}`;
 
   const [metaValor, setMetaValor] = useState<number | string>(0);
+
+  // Metas de vários meses de uma vez, por planilha (uma linha por canal, uma coluna por mês)
+  const [anoPlanilha, setAnoPlanilha] = useState("2026");
+  const [leituraMetas, setLeituraMetas] = useState<(LeituraMetas & { arquivo: string }) | null>(null);
+  const [processandoMetas, setProcessandoMetas] = useState(false);
+  const [msgMetas, setMsgMetas] = useState("");
+
+  /** Metas já gravadas, chaveadas por canal + mês (para o modelo vir preenchido e para a prévia mostrar o que muda). */
+  const lerMetasGravadas = async () => {
+    const { data, error } = await supabase.from('tb_metas').select('canal, mes_referencia, meta_valor');
+    if (error) throw new Error("Não consegui ler as metas gravadas: " + error.message);
+    return new Map<string, number>((data || []).map((g: any) => [chaveMeta(g.canal, g.mes_referencia), Number(g.meta_valor) || 0]));
+  };
+  const baixarModeloMetas = async () => {
+    setMsgMetas(""); setProcessandoMetas(true);
+    try {
+      const matriz = montarModelo(canais, Number(anoPlanilha), await lerMetasGravadas());
+      const ws = XLSX.utils.aoa_to_sheet(matriz);
+      ws['!cols'] = [{ wch: 22 }, ...Array(matriz[0].length - 1).fill({ wch: 14 })];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Metas ${anoPlanilha}`);
+      XLSX.writeFile(wb, `Metas_por_canal_${anoPlanilha}.xlsx`);
+    } catch (e: any) { setMsgMetas("❌ " + (e?.message || e)); }
+    setProcessandoMetas(false);
+  };
+  const lerArquivoMetas = async (e: any) => {
+    const arquivo: File | undefined = e.target.files?.[0]; e.target.value = "";
+    if (!arquivo) return;
+    setMsgMetas(""); setLeituraMetas(null); setProcessandoMetas(true);
+    try {
+      const wb = XLSX.read(await arquivo.arrayBuffer(), { type: "array" });
+      const matriz = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+      setLeituraMetas({ ...lerMetasDaPlanilha(matriz, canais, Number(anoPlanilha), await lerMetasGravadas()), arquivo: arquivo.name });
+    } catch (err: any) { setMsgMetas("❌ Não consegui ler a planilha: " + (err?.message || err)); }
+    setProcessandoMetas(false);
+  };
+  const gravarMetasDaPlanilha = async () => {
+    if (!leituraMetas) return;
+    const mudar = leituraMetas.linhas.filter((l) => l.acao !== "igual"); if (!mudar.length) return;
+    setProcessandoMetas(true); setMsgMetas("");
+    try {
+      // meta nova leva o responsável padrão; meta que já existe mantém o responsável que tem (a coluna nem é enviada)
+      const novas = mudar.filter((l) => l.acao === "nova").map((l) => ({ canal: l.canal, mes_referencia: l.mes_referencia, meta_valor: l.valor, responsavel: 'Equipe Best Fit' }));
+      const antigas = mudar.filter((l) => l.acao === "atualiza").map((l) => ({ canal: l.canal, mes_referencia: l.mes_referencia, meta_valor: l.valor }));
+      for (const lote of [novas, antigas]) {
+        for (let i = 0; i < lote.length; i += 200) {
+          const { error } = await supabase.from('tb_metas').upsert(lote.slice(i, i + 200), { onConflict: 'canal, mes_referencia' });
+          if (error) throw new Error(error.message);
+        }
+      }
+      setMsgMetas(`✅ ${novas.length} meta(s) nova(s) e ${antigas.length} atualizada(s) gravadas.`);
+      setLeituraMetas(null);
+      carregarRegrasCanalEspecifico(canalSelecionado, metaMesFormatado);
+    } catch (err: any) { setMsgMetas("❌ Não gravei: " + (err?.message || err) + ". Nada foi confirmado; tente de novo."); }
+    setProcessandoMetas(false);
+  };
   const [responsavelCanal, setResponsavelCanal] = useState('Equipe Best Fit');
   const [logoUrl, setLogoUrl] = useState('');
   const [formulaApuracao, setFormulaApuracao] = useState('PDV - (PDV * 12%)');
@@ -411,6 +468,63 @@ export default function RegrasPage() {
                   {salvandoImposto ? "Salvando..." : "Salvar Imposto"}
                 </button>
               </div>
+            </div>
+
+            {/* METAS DE VÁRIOS MESES POR PLANILHA */}
+            <div data-metas-planilha className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-white">Metas por planilha (vários meses de uma vez)</h2>
+                <p className="text-xs text-slate-400 mt-1">Baixe o modelo (uma linha por canal, uma coluna por mês, de Janeiro a Setembro), preencha com os valores de faturamento e suba aqui. Antes de gravar, você vê o que vai mudar. Célula em branco não altera nada.</p>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs text-slate-400">Ano
+                  <select data-metas-ano value={anoPlanilha} onChange={e => { setAnoPlanilha(e.target.value); setLeituraMetas(null); }} className="block mt-1 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-indigo-300 font-bold outline-none cursor-pointer">
+                    {ANOS_OPCOES.map(a => <option key={a} value={a} className="bg-slate-900 text-white">{a}</option>)}
+                  </select>
+                </label>
+                <button type="button" data-metas-modelo onClick={baixarModeloMetas} disabled={processandoMetas} className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer border border-slate-700 disabled:opacity-50">⬇️ Baixar modelo</button>
+                <label className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer">
+                  ⬆️ Subir planilha preenchida
+                  <input data-metas-arquivo type="file" accept=".xlsx,.xls,.csv" onChange={lerArquivoMetas} className="hidden" />
+                </label>
+                {processandoMetas && <span className="text-xs text-slate-400">Processando…</span>}
+              </div>
+              {msgMetas && <p data-metas-msg className={`text-xs ${msgMetas.startsWith("✅") ? "text-emerald-400" : "text-red-400"}`}>{msgMetas}</p>}
+
+              {leituraMetas && (
+                <div data-metas-previa className="space-y-3 border-t border-slate-800 pt-4">
+                  {leituraMetas.erro ? <p className="text-xs text-red-400">{leituraMetas.erro}</p> : (() => {
+                    const n = (a: string) => leituraMetas.linhas.filter((l) => l.acao === a).length;
+                    const ha = n("nova") + n("atualiza") > 0;
+                    return (
+                      <>
+                        <p className="text-xs text-slate-300">Arquivo <b>{leituraMetas.arquivo}</b>: <b className="text-emerald-400">{n("nova")} nova(s)</b>, <b className="text-amber-300">{n("atualiza")} para atualizar</b>, {n("igual")} igual(is) (não mudam).</p>
+                        {leituraMetas.canaisDesconhecidos.length > 0 && <p data-metas-aviso-canais className="text-xs text-amber-300">Canais da planilha que não existem aqui e foram ignorados: {leituraMetas.canaisDesconhecidos.join(", ")}. Confira o nome ou adicione o canal acima.</p>}
+                        {leituraMetas.invalidas.length > 0 && <p data-metas-aviso-invalidas className="text-xs text-amber-300">Valores que não entendi (ignorados): {leituraMetas.invalidas.map((i) => `${i.canal} / ${i.coluna} = “${i.valor}”`).join("; ")}.</p>}
+                        {leituraMetas.colunasIgnoradas.length > 0 && <p className="text-xs text-slate-500">Colunas que não são mês (ignoradas): {leituraMetas.colunasIgnoradas.join(", ")}.</p>}
+                        <div className="max-h-72 overflow-auto rounded-xl border border-slate-800">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-950 text-slate-400 sticky top-0"><tr><th className="text-left p-2">Canal</th><th className="text-left p-2">Mês</th><th className="text-right p-2">Meta atual</th><th className="text-right p-2">Meta nova</th><th className="text-left p-2">O que acontece</th></tr></thead>
+                            <tbody>
+                              {leituraMetas.linhas.map((l) => (
+                                <tr key={l.canal + l.mes_referencia} data-metas-linha={l.acao} className="border-t border-slate-800 text-slate-200">
+                                  <td className="p-2">{l.canal}</td><td className="p-2">{l.mes_referencia}</td>
+                                  <td className="p-2 text-right text-slate-400">{l.atual === null ? "—" : l.atual.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
+                                  <td className="p-2 text-right font-bold">{l.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
+                                  <td className={`p-2 ${l.acao === "nova" ? "text-emerald-400" : l.acao === "atualiza" ? "text-amber-300" : "text-slate-500"}`}>{l.acao === "nova" ? "Nova" : l.acao === "atualiza" ? "Atualiza" : "Igual, não muda"}</td>
+                                </tr>))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="flex gap-3">
+                          <button type="button" data-metas-gravar onClick={gravarMetasDaPlanilha} disabled={!ha || processandoMetas} className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Gravar {n("nova") + n("atualiza")} meta(s)</button>
+                          <button type="button" onClick={() => setLeituraMetas(null)} className="bg-slate-800 hover:bg-slate-700 text-white text-xs px-4 py-2.5 rounded-xl cursor-pointer">Cancelar</button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
 
             {/* SELETOR DE CANAIS E ADICIONAR NOVO CANAL */}
