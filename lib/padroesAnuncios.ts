@@ -49,6 +49,8 @@ export interface ModeloPadrao {
   descricao_complementar: string;
   /** SKU de onde o modelo saiu (só informativo) */
   sku: string;
+  /** Dados de cadastro da planilha do Tiny (usados pelo "Subir produto" do gerador de imagens) */
+  preco?: number | null; preco_custo?: number | null; ncm?: string; origem?: string; gtin?: string; cest?: string; unidade?: string;
 }
 
 type Linha = Record<string, any>;
@@ -75,6 +77,9 @@ export function modelosDaPlanilha(linhas: Linha[]): { modelos: ModeloPadrao[]; i
       peso: numero(c("peso bruto (kg)", "peso liquido (kg)", "peso")),
       seo: String(c("descricao seo")).trim(),
       compl: htmlParaTexto(c("descricao complementar")),
+      preco: numero(c("preco")), custo: numero(c("preco de custo")),
+      ncm: String(c("classificacao fiscal", "ncm")).replace(/\D/g, ""), origem: String(c("origem")).trim().slice(0, 1),
+      gtin: String(c("gtin/ean", "gtin", "ean")).trim(), cest: String(c("cest")).trim(), unidade: String(c("unidade")).trim(),
     };
   }).filter((l) => l.sku || l.desc);
 
@@ -87,6 +92,7 @@ export function modelosDaPlanilha(linhas: Linha[]): { modelos: ModeloPadrao[]; i
     titulo, marca: l.marca, slug: l.slug, palavras_chave_seo: l.kw, categoria: l.categoria,
     altura: l.alt, largura: l.larg, comprimento: l.comp, peso: l.peso,
     descricao_seo: l.seo, descricao_complementar: l.compl, sku: l.sku,
+    preco: l.preco, preco_custo: l.custo, ncm: l.ncm, origem: l.origem, gtin: l.gtin, cest: l.cest, unidade: l.unidade,
   });
 
   for (const l of lidas) {

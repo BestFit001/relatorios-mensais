@@ -15,6 +15,7 @@ export interface LinhaProduto {
   chave: string; titulo: string; marca: string; sku: string | null; categoria: string;
   altura: number | null; largura: number | null; comprimento: number | null; peso: number | null;
   descricao_seo: string; descricao_complementar: string; updated_at: string;
+  preco: number | null; preco_custo: number | null; ncm: string | null; origem: string | null; gtin: string | null; cest: string | null; unidade: string | null;
 }
 
 /**
@@ -27,6 +28,7 @@ export function linhaDoProduto(m: ModeloPadrao, agora = new Date()): LinhaProdut
     chave: chaveProduto(m.titulo, marca), titulo: m.titulo.trim(), marca, sku: m.sku?.trim() || null, categoria: m.categoria || "",
     altura: m.altura, largura: m.largura, comprimento: m.comprimento, peso: m.peso,
     descricao_seo: m.descricao_seo || "", descricao_complementar: limparDescricao(m.descricao_complementar), updated_at: agora.toISOString(),
+    preco: m.preco ?? null, preco_custo: m.preco_custo ?? null, ncm: m.ncm || null, origem: m.origem || null, gtin: m.gtin || null, cest: m.cest || null, unidade: m.unidade || null,
   };
 }
 

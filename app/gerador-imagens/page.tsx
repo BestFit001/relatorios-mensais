@@ -17,6 +17,7 @@ import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadr
 import { chaveProduto, emLotes, linhasUnicas, linhaDoProduto, modelosDaPlanilha, MARCA_PADRAO, type ModeloPadrao } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
+import SubirProduto from "./SubirProduto";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
@@ -117,7 +118,7 @@ function fotoParaRecorte(f: Foto): { base64: string; mime: string } {
 }
 
 export default function GeradorImagensPage() {
-  const [aba, setAba] = useState<"gerar" | "produtos" | "padrao">("gerar");
+  const [aba, setAba] = useState<"gerar" | "produtos" | "padrao" | "subir">("gerar");
   const [produtos, setProdutos] = useState<ProdutoLista[]>([]);
   const [previa, setPrevia] = useState<PreviaProdutos | null>(null);
   const [importando, setImportando] = useState(false);
@@ -628,9 +629,9 @@ export default function GeradorImagensPage() {
             Suba até {MAX_FOTOS} fotos do produto e o app monta as imagens do anúncio no padrão cadastrado para a marca. As fotos não são salvas: ficam só no seu navegador.
           </p>
           <div className="flex gap-2 mt-4">
-            {(["gerar", "produtos", "padrao"] as const).map((a) => (
+            {(["gerar", "produtos", "padrao", "subir"] as const).map((a) => (
               <button key={a} type="button" data-gi-aba={a} onClick={() => setAba(a)}
-                className={`${botao} ${aba === a ? "bg-purple-700 text-white" : "bg-gray-800 text-gray-300 hover:bg-gray-700"}`}>{a === "gerar" ? "Gerar imagens" : a === "produtos" ? "Produtos (planilha)" : "Padrão da marca"}</button>
+                className={`${botao} ${aba === a ? "bg-purple-700 text-white" : "bg-gray-800 text-gray-300 hover:bg-gray-700"}`}>{a === "gerar" ? "Gerar imagens" : a === "produtos" ? "Produtos (planilha)" : a === "subir" ? "Subir produto (teste)" : "Padrão da marca"}</button>
             ))}
           </div>
         </div>
@@ -1030,6 +1031,8 @@ export default function GeradorImagensPage() {
             )}
           </div>
         )}
+
+        {aba === "subir" && <SubirProduto supabase={supabase} produtos={produtos} resultados={resultados} fotos={fotos} />}
 
         {aba === "padrao" && (
           <div className="space-y-4" data-gi-padrao>
