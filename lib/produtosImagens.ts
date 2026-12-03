@@ -40,3 +40,41 @@ export function linhasUnicas(modelos: ModeloPadrao[], agora = new Date()): Linha
 }
 
 export const emLotes = <T,>(lista: T[], n: number): T[][] => { const r: T[][] = []; for (let i = 0; i < lista.length; i += n) r.push(lista.slice(i, i + n)); return r; };
+
+/**
+ * Leva os produtos recém-cadastrados (as linhas da planilha do Tiny gerada em Novos Cadastros) para a lista do gerador de imagens, sem subir planilha.
+ * Um produto por pai: se o mesmo produto já estava lá (mesmo título e marca, ou mesmo SKU do pai com o título mudado), os dados são substituídos;
+ * os benefícios e as linhas de texto que a pessoa já salvou no gerador continuam.
+ */
+export async function salvarCadastrosNoGerador(supabase: any, linhasTiny: any[]): Promise<{ novos: number; atualizados: number; erro?: string }> {
+  const linhas = linhasUnicas(modelosDaPlanilha(linhasTiny).modelos);
+  if (!linhas.length) return { novos: 0, atualizados: 0 };
+  const existentes: { id: string; chave: string; sku: string | null }[] = [];
+  const busca = async (coluna: "chave" | "sku", valores: string[]) => {
+    for (const lote of emLotes(Array.from(new Set(valores.filter(Boolean))), 20)) {
+      const { data, error } = await supabase.from("produtos_imagens").select("id,chave,sku").in(coluna, lote);
+      if (error) throw new Error(error.message);
+      (data || []).forEach((r: any) => { if (!existentes.some((x) => x.id === r.id)) existentes.push(r); });
+    }
+  };
+  try {
+    await busca("chave", linhas.map((l) => l.chave));
+    await busca("sku", linhas.map((l) => l.sku || ""));
+    const paraGravar: LinhaProduto[] = []; const paraTrocar: { id: string; linha: LinhaProduto }[] = [];
+    let atualizados = 0;
+    for (const l of linhas) {
+      if (existentes.some((x) => x.chave === l.chave)) { paraGravar.push(l); atualizados++; continue; }
+      const mesmoSku = l.sku ? existentes.find((x) => x.sku && x.sku === l.sku) : undefined;
+      if (mesmoSku) { paraTrocar.push({ id: mesmoSku.id, linha: l }); atualizados++; } else paraGravar.push(l);
+    }
+    for (const lote of emLotes(paraGravar, 200)) {
+      const { error } = await supabase.from("produtos_imagens").upsert(lote, { onConflict: "chave" });
+      if (error) throw new Error(error.message);
+    }
+    for (const t of paraTrocar) {
+      const { error } = await supabase.from("produtos_imagens").update(t.linha).eq("id", t.id);
+      if (error) throw new Error(error.message);
+    }
+    return { novos: linhas.length - atualizados, atualizados };
+  } catch (e: any) { return { novos: 0, atualizados: 0, erro: String(e?.message || e) }; }
+}

@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
 import CadastrosTiny from "../components/CadastrosTiny";
 import { descobrirLinhas } from "../../lib/estampa";
+import { salvarCadastrosNoGerador } from "../../lib/produtosImagens";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
 import Paginacao from "../components/Paginacao";
 import * as XLSX from "xlsx";
@@ -355,6 +356,8 @@ export default function ProdutosPage() {
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Produtos Tiny");
       XLSX.writeFile(workbook, `produtos_tiny_${Date.now()}.xlsx`);
+      // os mesmos produtos entram sozinhos na lista do gerador de imagens (aba Produtos); se já estavam lá, são substituídos
+      const noGerador = await salvarCadastrosNoGerador(supabase, linhas);
 
       const d = resumo.descricoes;
       const linhasDescricao = [
@@ -366,7 +369,9 @@ export default function ProdutosPage() {
       ].filter(Boolean).join("\n");
       const iaTexto = Object.entries(resumo.iaUsada).map(([nome, n]) => `${nome}: ${n}`).join(" · ");
       alert(
-        `✅ Planilha gerada com ${resumo.produtos} produto(s).\n\nDescrições:\n${linhasDescricao}` +
+        `✅ Planilha gerada com ${resumo.produtos} produto(s).\n\n` +
+        (noGerador.erro ? `⚠️ Não consegui levar os produtos para o gerador de imagens: ${noGerador.erro}\n\n` : (noGerador.novos + noGerador.atualizados) ? `🖼️ Gerador de imagens: ${noGerador.novos} produto(s) novo(s) e ${noGerador.atualizados} substituído(s) na aba Produtos.\n\n` : "") +
+        `Descrições:\n${linhasDescricao}` +
         (iaTexto ? `\n\n🤖 IA usada nas descrições (produtos pai) — ${iaTexto}` : "\n\n🤖 Nenhuma IA foi usada (zero tokens gastos).") +
                 (resumo.paisSemIA.length ? `\n\n⚠️ A IA foi pedida mas não respondeu; a descrição saiu pelas regras automáticas: ${resumo.paisSemIA.join(", ")}` : "") +
         (resumo.motivosIA.length ? `\n\nMotivo: ${resumo.motivosIA.join(" | ")}` : "") +
