@@ -54,12 +54,13 @@ export default function KpiPage() {
   const carregar = useCallback(async (silencioso = false) => {
     if (!silencioso) setCarregando(true); else setAtualizando(true);
     try {
-      const [tabelas, ads, map] = await Promise.all([
+      const [tabelas, ads, map, adsPlanilha] = await Promise.all([
         Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t, "*")] as const)),
         buscarTudo("ads_campanhas_lancamentos", "*").catch(() => []),
         supabase.from("home_responsaveis_canais").select("*"),
+        buscarTudo("kpi_ads_planilha", "*").catch(() => []),   // Ads da planilha: só KPI antigo e gestor leem
       ]);
-      const r: Record<string, any[]> = {}; tabelas.forEach(([t, l]) => { r[t] = l; }); r.ads_campanhas_lancamentos = ads;
+      const r: Record<string, any[]> = {}; tabelas.forEach(([t, l]) => { r[t] = l; }); r.ads_campanhas_lancamentos = ads; r.kpi_ads_planilha = adsPlanilha;
       setDb(r);
       setMapeamentos(((map.data as any[]) || []).map((m) => ({ email: String(m.email || "").trim().toLowerCase(), canal: String(m.canal || "") })));
       setAtualizadoEm(new Date()); ultimaBusca.current = Date.now(); setErro("");
@@ -82,7 +83,7 @@ export default function KpiPage() {
     document.addEventListener("visibilitychange", aoVoltar);
     let debounce: any = null;
     const canal = supabase.channel("kpi-tempo-real");
-    ["vendas_canais", "faturados", "devolucoes", "cancelados", "ads_campanhas_lancamentos", "tb_metas", "config_regras_tiny"].forEach((tabela) =>
+    ["vendas_canais", "faturados", "devolucoes", "cancelados", "ads_campanhas_lancamentos", "kpi_ads_planilha", "tb_metas", "config_regras_tiny"].forEach((tabela) =>
       canal.on("postgres_changes" as any, { event: "*", schema: "public", table: tabela }, () => { clearTimeout(debounce); debounce = setTimeout(() => carregar(true), 4000); }));
     try { canal.subscribe(); } catch { /* sem tempo real: fica a atualização por tempo */ }
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", aoVoltar); clearTimeout(debounce); try { supabase.removeChannel(canal); } catch { /* ignora */ } };

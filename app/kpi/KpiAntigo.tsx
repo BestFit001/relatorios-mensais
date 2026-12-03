@@ -5,6 +5,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { chaveCanal, rotuloMes } from "../../lib/ranking";
 import { foraDoKpi, somarMeses, type DadosMes, type KpiConfig, type SkuExcluido, type VariavelDoMes } from "../../lib/kpi";
 import { dadosDoMes } from "../../lib/kpiCalculo";
+import { aplicarAdsPlanilha, corteAdsDe } from "../../lib/kpiAdsPlanilha";
+import AdsPlanilha from "./AdsPlanilha";
 import {
   CAMPO_KPI_ANTIGO, MARGEM_PLANILHA_ANTIGA, aplicarMargensAntigo, baseAntigo, calcularKpiAntigo, lerConfigAntigo, mesesAntigo, variavelAnoAntigo, type KpiAntigoCfg,
 } from "../../lib/kpiAntigo";
@@ -23,12 +25,14 @@ export default function KpiAntigo({ db, config, skus, margens, email, gravar, re
   const [visao, setVisao] = useState("");
   useEffect(() => { if (!visao || (visao !== ACUM && !meses.includes(visao))) setVisao(meses[0] || ACUM); }, [meses, visao]);
 
+  const corteAds = useMemo(() => corteAdsDe(db.config_regras_tiny as any), [db.config_regras_tiny]);
   const [dados, setDados] = useState<DadosMes[] | null>(null);
   useEffect(() => {
     if (!db.vendas_canais) return;
-    const t = setTimeout(() => { try { setDados(meses.map((m) => dadosDoMes(db, m, config, skus, margens))); } catch (e) { console.error(e); } }, 30);
+    // antes do corte o Ads vem da planilha importada; do corte em diante, do app
+    const t = setTimeout(() => { try { setDados(meses.map((m) => aplicarAdsPlanilha(dadosDoMes(db, m, config, skus, margens), db.kpi_ads_planilha || [], corteAds))); } catch (e) { console.error(e); } }, 30);
     return () => clearTimeout(t);
-  }, [db, meses, config, skus, margens]);
+  }, [db, meses, config, skus, margens, corteAds]);
 
   const res = useMemo(() => (dados ? calcularKpiAntigo(dados, cfg, config) : null), [dados, cfg, config]);
   const mesSel = res?.meses.find((m) => m.mes === visao);
@@ -50,6 +54,7 @@ export default function KpiAntigo({ db, config, skus, margens, email, gravar, re
         </div>
       </div>
 
+      {tela === "config" && <AdsPlanilha db={db} email={email} gravar={gravar} recarregar={recarregar} />}
       {tela === "config" && <ConfigAntigo db={db} config={config} cfg={cfg} meses={meses} gravar={gravar} recarregar={recarregar} />}
 
       {tela === "painel" && (
@@ -63,7 +68,7 @@ export default function KpiAntigo({ db, config, skus, margens, email, gravar, re
               <button type="button" role="tab" aria-selected={visao === ACUM} data-antigo-mes={ACUM} onClick={() => setVisao(ACUM)}
                 className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border ${visao === ACUM ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-950 border-slate-700 text-slate-300 hover:text-white"}`}>Acumulado</button>
             </div>
-            <span className="text-xs text-slate-500 ml-auto">Atualiza junto com a aba dos analistas.</span>
+            <span className="text-xs text-slate-500 ml-auto" data-ads-fonte>{visao && visao !== ACUM ? (visao >= corteAds ? "Ads: app (aba Ads dos canais)" : "Ads: planilha importada") : `Ads: planilha até ${rotuloMes(corteAds)}, depois o app`} · atualiza junto com a aba dos analistas.</span>
           </div>
 
           {!res || !dados ? <p className="text-sm text-slate-400 p-10 text-center">Calculando o KPI antigo…</p> : visao === ACUM ? (

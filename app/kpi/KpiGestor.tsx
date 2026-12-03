@@ -5,6 +5,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { rotuloMes } from "../../lib/ranking";
 import { foraDoKpi, type DadosMes, type KpiConfig, type SkuExcluido } from "../../lib/kpi";
 import { dadosDoMes, margemDoMes } from "../../lib/kpiCalculo";
+import { aplicarAdsPlanilha, corteAdsDe } from "../../lib/kpiAdsPlanilha";
+import AdsPlanilha from "./AdsPlanilha";
 import {
   CAMPO_KPI_GESTOR, FAIXAS_SLA, calcularKpiGestorPeriodo, lerConfigGestor, mesesGestor, variavelGestorDoMes,
   type KpiGestorCfg, type ResultadoGestor, type VariavelGestor,
@@ -33,12 +35,14 @@ export default function KpiGestor({ db, config, skus, margens, email, gravar, re
     setVisao(alvo || ACUM);
   }, [meses, visao, hoje, mesInicio]);
 
+  const corteAds = useMemo(() => corteAdsDe(db.config_regras_tiny as any), [db.config_regras_tiny]);
   const [dados, setDados] = useState<DadosMes[] | null>(null);
   useEffect(() => {
     if (!db.vendas_canais) return;
-    const t = setTimeout(() => { try { setDados(meses.filter((m) => m >= mesInicio).map((m) => dadosDoMes(db, m, config, skus, margens))); } catch (e) { console.error(e); } }, 30);
+    // antes do corte o Ads vem da planilha importada; do corte em diante, do app
+    const t = setTimeout(() => { try { setDados(meses.filter((m) => m >= mesInicio).map((m) => aplicarAdsPlanilha(dadosDoMes(db, m, config, skus, margens), db.kpi_ads_planilha || [], corteAds))); } catch (e) { console.error(e); } }, 30);
     return () => clearTimeout(t);
-  }, [db, meses, mesInicio, config, skus, margens]);
+  }, [db, meses, mesInicio, config, skus, margens, corteAds]);
 
   const res = useMemo(() => (dados ? calcularKpiGestorPeriodo(dados, cfg, config, (m) => margemDoMes(margens, m, config.margemPadrao).valor, hoje) : null), [dados, cfg, config, margens, hoje]);
   const dadosSel = dados?.find((d) => d.mes === visao);
@@ -64,6 +68,7 @@ export default function KpiGestor({ db, config, skus, margens, email, gravar, re
 
       {semSalario && <p className="text-sm text-amber-300" data-gestor-sem-salario>Informe o seu salário bruto em Configuração para calcular os valores em reais. Os indicadores já aparecem.</p>}
 
+      {tela === "config" && <AdsPlanilha db={db} email={email} gravar={gravar} recarregar={recarregar} />}
       {tela === "config" && <ConfigGestor cfg={cfg} meses={meses} gravar={gravar} recarregar={recarregar} />}
 
       {tela === "painel" && (
@@ -77,7 +82,7 @@ export default function KpiGestor({ db, config, skus, margens, email, gravar, re
               <button type="button" role="tab" aria-selected={visao === ACUM} data-gestor-mes={ACUM} onClick={() => setVisao(ACUM)}
                 className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border ${visao === ACUM ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-950 border-slate-700 text-slate-300 hover:text-white"}`}>Acumulado</button>
             </div>
-            <span className="text-xs text-slate-500 ml-auto">Atualiza junto com a aba dos analistas.</span>
+            <span className="text-xs text-slate-500 ml-auto" data-ads-fonte>{visao && visao !== ACUM ? (visao >= corteAds ? "Ads: app (aba Ads dos canais)" : "Ads: planilha importada") : `Ads: planilha até ${rotuloMes(corteAds)}, depois o app`} · atualiza junto com a aba dos analistas.</span>
           </div>
 
           {!res || !dados ? <p className="text-sm text-slate-400 p-10 text-center">Calculando o KPI gestor…</p> : visao === ACUM ? (
