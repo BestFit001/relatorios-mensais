@@ -10,6 +10,7 @@ import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
 import AvisoConstrucao from "./components/AvisoConstrucao";
 import ChatInterno from "./components/ChatInterno";
 import EscolherAvatar from "./components/EscolherAvatar";
+import PainelTarefas from "./components/PainelTarefas";
 import SessaoSync from "./components/SessaoSync";
 
 export const metadata: Metadata = {
@@ -37,6 +38,7 @@ export default function RootLayout({
         <AlertaTarefasGlobal />
         <AvisoConstrucao />
         <ChatInterno />
+        <PainelTarefas />
         <EscolherAvatar />
         <SessaoSync />
       </body>

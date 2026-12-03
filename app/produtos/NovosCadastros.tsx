@@ -14,6 +14,7 @@ import { salvarCadastrosNoGerador } from "../../lib/produtosImagens";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
 import Paginacao from "../components/Paginacao";
 import * as XLSX from "xlsx";
+import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "../../lib/tarefasEmAndamento";
 
 const KPI_BARRA = { amber: "bg-amber-500", indigo: "bg-indigo-500", purple: "bg-purple-500", emerald: "bg-emerald-500" } as const;
 
@@ -294,6 +295,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
   const gerarPlanilhaTiny = async (escolhas: Record<string, EscolhaTela>) => {
     const linhasDoLote = comparacao?.linhas || [];
     setComparacao(null);
+    let tarefa = 0;   // andamento no painel do canto da tela
     try {
       setLoading(true);
       // agrupa por produto pai e manda em lotes pequenos (3 pais por vez): a IA gera uma descrição por pai e um lote grande pode estourar o tempo do servidor
@@ -313,6 +315,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       }
       if (atual.length) lotes.push(atual);
 
+      tarefa = iniciarTarefa("Gerando a planilha do Tiny", "Preparando o primeiro lote… a IA escreve as descrições, por isso pode levar alguns minutos", lotes.length);
       const linhas: any[] = [];
       const resumo = {
         produtos: 0, medidasReais: 0, medidasProprias: 0, medidasDoPadrao: 0, genericas: 0, skusGenericos: [] as string[],
@@ -323,6 +326,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         avisosIA: [] as string[],
       };
       for (let i = 0; i < lotes.length; i++) {
+        atualizarTarefa(tarefa, { detalhe: `Lote ${i + 1} de ${lotes.length} (${lotes[i].length} SKU) · a IA escreve as descrições, pode demorar`, feito: i });
         const res = await fetch("/api/exportar-tiny", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -358,8 +362,10 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       XLSX.utils.book_append_sheet(workbook, worksheet, "Produtos Tiny");
       XLSX.writeFile(workbook, `produtos_tiny_${Date.now()}.xlsx`);
       // os mesmos produtos entram sozinhos no catálogo (sub-aba Padronização IA, de onde o gerador de imagens e o envio ao Tiny os leem); se já estavam lá, são substituídos
+      atualizarTarefa(tarefa, { detalhe: "Salvando os produtos no catálogo (Padronização IA)…", feito: lotes.length });
       const noGerador = await salvarCadastrosNoGerador(supabase, linhas);
       onCatalogoAtualizado?.();
+      concluirTarefa(tarefa, "Planilha baixada e produtos salvos no catálogo");
 
       const d = resumo.descricoes;
       const linhasDescricao = [
@@ -385,6 +391,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         (resumo.skusGenericos.length ? `\n\nSem medidas (revise no Tiny): ${resumo.skusGenericos.slice(0, 12).join(", ")}${resumo.skusGenericos.length > 12 ? "…" : ""}` : "")
       );
     } catch (err: any) {
+      if (tarefa) falharTarefa(tarefa, "Erro ao exportar: " + err.message);
       alert("Erro ao exportar: " + err.message);
     }
     setLoading(false);
@@ -394,6 +401,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
     const file = e.target.files?.[0];
     if (!file) return;
     setLoading(true);
+    const tarefa = iniciarTarefa("Importando a planilha de pendentes", file.name);
 
     const reader = new FileReader();
     reader.onload = async (evt) => {
@@ -494,8 +502,10 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         }
         alert(`Planilha importada com sucesso!\n- Adicionados: ${novosRegistros.length}\n- Ignorados (Ativo=Sim): ${ignoradosAtivoSim}\n- Ignorados (Duplicados): ${ignoradosDuplicados}`);
       } catch (err: any) {
+        falharTarefa(tarefa, "Erro ao ler planilha: " + err.message);
         alert("Erro ao ler planilha: " + err.message);
       }
+      concluirTarefa(tarefa, "Planilha importada");
       setLoading(false);
     };
     reader.readAsArrayBuffer(file);

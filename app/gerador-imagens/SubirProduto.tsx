@@ -2,6 +2,7 @@
 // Sub-aba "Subir ao Tiny (API)": pega um produto do catálogo (Padronização IA), junta as fotos do gerador e cria o produto no Tiny pela API.
 // As fotos geradas/enviadas ficam só no navegador; ao subir, vão para o armazenamento público do app e o Tiny baixa de lá.
 import { useEffect, useMemo, useState } from "react";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, formDoProduto, montarProdutoTiny, validarFormTiny, type FormTiny } from "../../lib/tinyProduto";
 
 interface Item { chave: string; origem: "gerada" | "original"; nome: string; url: string; blob?: Blob }
@@ -26,6 +27,7 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   const [configurado, setConfigurado] = useState<boolean | null>(null);
   const [confirmo, setConfirmo] = useState(false);
   const [ocupado, setOcupado] = useState("");
+  useTarefaDoEstado(ocupado, "Subir ao Tiny");   // aparece no painel de andamento do canto da tela
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const [previa, setPrevia] = useState("");
 
@@ -67,6 +69,7 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
     const pasta = `tiny-produtos/${form.sku.trim().replace(/[^\w.-]+/g, "_")}/${Date.now()}`;
     for (let i = 0; i < marcadas.length; i++) {
       const m = marcadas[i];
+      setOcupado(`Enviando as fotos… (${i + 1} de ${marcadas.length})`);
       const blob = m.blob || (await (await fetch(m.url)).blob());
       const caminho = `${pasta}/${String(i + 1).padStart(2, "0")}.${extensao(blob.type)}`;
       const { error } = await supabase.storage.from("anexos").upload(caminho, blob, { contentType: blob.type || "image/jpeg", upsert: false });

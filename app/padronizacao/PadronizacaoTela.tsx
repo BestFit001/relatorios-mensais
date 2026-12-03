@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import Navbar from "../components/Navbar";
 import { modelosDaPlanilha, norm, type ModeloPadrao } from "../../lib/padroesAnuncios";
 import { COLUNAS_CATALOGO, chaveProduto, gravarNoCatalogo, linhasUnicas } from "../../lib/produtosImagens";
+import { concluirTarefa, falharTarefa, iniciarTarefa } from "../../lib/tarefasEmAndamento";
 import CadastroCompleto from "../gerador-imagens/CadastroCompleto";
 import { limparDescricao, temMarkdown } from "../../lib/textoDescricao";
 
@@ -138,6 +139,7 @@ export default function PadronizacaoPage({ embutido = false, recarregar = 0, onC
     e.target.value = "";
     if (!arquivo) return;
     setMsgImport("");
+    const tarefa = iniciarTarefa("Lendo a planilha", arquivo.name);
     try {
       const buffer = await arquivo.arrayBuffer();
       const wb = XLSX.read(buffer, { type: "array" });
@@ -149,7 +151,9 @@ export default function PadronizacaoPage({ embutido = false, recarregar = 0, onC
         return;
       }
       setPrevia({ arquivo: arquivo.name, modelos: modelos.map((m) => ({ ...m, marcada: true })), ignoradas });
+      concluirTarefa(tarefa, `${modelos.length} produto(s) encontrados`);
     } catch (err: any) {
+      falharTarefa(tarefa, "Não consegui ler a planilha: " + (err?.message || err));
       setPrevia(null);
       setMsgImport("Não consegui ler a planilha: " + (err?.message || err));
     }
@@ -160,10 +164,12 @@ export default function PadronizacaoPage({ embutido = false, recarregar = 0, onC
     const escolhidos = previa.modelos.filter((m) => m.marcada);
     if (escolhidos.length === 0) return;
     setImportando(true);
+    const tarefa = iniciarTarefa("Importando no catálogo", `${escolhidos.length} produto(s) da planilha ${previa.arquivo}`);
     // um só catálogo: o mesmo produto (título+marca ou SKU) é atualizado; benefícios e textos do gerador de imagens continuam
     const r = await gravarNoCatalogo(supabase, linhasUnicas(escolhidos));
     const { novos, atualizados } = r;
     const erros: string[] = r.erro ? [r.erro] : [];
+    if (r.erro) falharTarefa(tarefa, r.erro); else concluirTarefa(tarefa, `${novos} novo(s), ${atualizados} atualizado(s)`);
     setImportando(false);
     setPrevia(null);
     setMsgImport(

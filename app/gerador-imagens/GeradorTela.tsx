@@ -17,6 +17,7 @@ import { MARCA_PADRAO, TABELA_CATALOGO } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
+import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
@@ -284,6 +285,9 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   function mudarBeneficio(i: number, campo2: keyof BeneficioModelo, v: string) { setDadosModelo((d) => ({ ...d, beneficios: d.beneficios.map((b, k) => (k === i ? { ...b, [campo2]: v } : b)) })); }
 
   // ───────── fotos ─────────
+  // o que a tela está fazendo aparece no painel de andamento (canto da tela): montar imagens, Canva, salvar, enviar logo, ler vídeo
+  useTarefaDoEstado(ocupado, "Gerador de imagens");
+  useTarefaDoEstado(lendoVideo && "Lendo o vídeo e separando os quadros…", "Vídeo do produto");
   async function escolherFotos(e: React.ChangeEvent<HTMLInputElement>) {
     const arquivos = Array.from(e.target.files || []); e.target.value = "";
     if (!arquivos.length) return;
@@ -292,11 +296,16 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     if (livres <= 0) { setMsg(`Já são ${MAX_FOTOS} fotos. Remova alguma para trocar.`); return; }
     const aceitas = arquivos.filter((a) => /^image\/(jpeg|png|webp)$/.test(a.type)).slice(0, livres);
     if (aceitas.length < arquivos.length) setMsg(`Usei ${aceitas.length} de ${arquivos.length} arquivo(s): só entram fotos JPG, PNG ou WebP, até ${MAX_FOTOS} no total.`);
+    const tarefa = iniciarTarefa("Abrindo as fotos", `Foto 1 de ${aceitas.length}`, aceitas.length);
     try {
       const novas: FotoEnviada[] = [];
-      for (const a of aceitas) { const f = await carregarFoto(a); novas.push({ ...f, nome: a.name }); }
+      for (const a of aceitas) {
+        atualizarTarefa(tarefa, { detalhe: `${a.name} (${novas.length + 1} de ${aceitas.length})`, feito: novas.length });
+        const f = await carregarFoto(a); novas.push({ ...f, nome: a.name });
+      }
       setFotos((atual) => [...atual, ...novas]); setResultados([]);
-    } catch (err: any) { setMsg("Não consegui abrir uma das fotos: " + (err?.message || err)); }
+      concluirTarefa(tarefa, `${novas.length} foto(s) prontas`);
+    } catch (err: any) { setMsg("Não consegui abrir uma das fotos: " + (err?.message || err)); falharTarefa(tarefa, "Não consegui abrir uma das fotos: " + (err?.message || err)); }
   }
   function removerFoto(i: number) { setFotos((f) => { URL.revokeObjectURL(f[i].url); return f.filter((_, k) => k !== i); }); setResultados([]); }
 
@@ -500,10 +509,10 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     if (!marca) { setMsg("Escolha a marca."); return; }
     if (!ativos.length) { setMsg("Essa marca ainda não tem padrão de imagens. Cadastre na aba “Padrão da marca”."); return; }
     if (!fotos.length) { setMsg("Suba pelo menos uma foto do produto."); return; }
-    setOcupado("Montando as imagens…");
+    setOcupado(`Montando as imagens… (0 de ${ativos.length} prontas)`);
     const saida: Resultado[] = [];
     try {
-      for (const p of ativos) { saida.push(await gerarPosicao(p)); setOcupado("Montando as imagens…"); }
+      for (const p of ativos) { saida.push(await gerarPosicao(p)); setOcupado(`Montando as imagens… (${saida.length} de ${ativos.length} prontas)`); }
       setResultados(saida);
       if (avisosRecorte.current.size) setMsg([...avisosRecorte.current].join(" "));
     } catch (e: any) { setMsg("Erro ao montar as imagens: " + (e?.message || e)); }
