@@ -51,7 +51,13 @@ export interface ModeloPadrao {
   sku: string;
   /** Dados de cadastro da planilha do Tiny (usados pelo "Subir produto" do gerador de imagens) */
   preco?: number | null; preco_custo?: number | null; ncm?: string; origem?: string; gtin?: string; cest?: string; unidade?: string;
+  /** Cadastro completo como veio na planilha do Tiny: a linha do pai (todas as colunas preenchidas) e as linhas das variações */
+  cadastro?: CadastroTiny | null;
 }
+
+export type LinhaTiny = Record<string, any>;
+export interface CadastroTiny { pai: LinhaTiny; variacoes: LinhaTiny[] }
+const soPreenchidas = (l: Linha): LinhaTiny => { const o: LinhaTiny = {}; Object.keys(l).forEach((k) => { const v = l[k]; if (v !== undefined && v !== null && String(v).trim() !== "") o[k] = v; }); return o; };
 
 type Linha = Record<string, any>;
 
@@ -62,6 +68,7 @@ export function modelosDaPlanilha(linhas: Linha[]): { modelos: ModeloPadrao[]; i
     Object.keys(l).forEach((k) => { m[norm(k)] = l[k]; });
     const c = (...nomes: string[]) => { for (const n of nomes) { const v = m[norm(n)]; if (v !== undefined && String(v).trim() !== "") return v; } return ""; };
     return {
+      raw: l,
       sku: String(c("codigo (sku)", "sku", "codigo")).trim(),
       desc: String(c("descricao", "titulo", "nome", "produto")).replace(/\s+/g, " ").trim(),
       tipo: norm(c("tipo do produto")),
@@ -88,11 +95,19 @@ export function modelosDaPlanilha(linhas: Linha[]): { modelos: ModeloPadrao[]; i
   const paisOrfaosVistos = new Set<string>();
   let ignoradas = 0;
 
+  // linha do pai + variações, com todas as colunas que a planilha trouxe (slug, SEO, NCM, preço, descrição completa...)
+  const cadastroDe = (l: typeof lidas[number]): CadastroTiny => {
+    const codigo = l.tipo === "v" ? l.sku : l.pai || l.sku;
+    const filhas = lidas.filter((x) => x.pai && x.pai === codigo && x.sku !== codigo);
+    const linhaPai = lidas.find((x) => x.sku === codigo && x.tipo === "v") || (l.pai ? null : l);
+    return { pai: soPreenchidas((linhaPai || filhas[0] || l).raw), variacoes: filhas.map((x) => soPreenchidas(x.raw)) };
+  };
   const montar = (l: typeof lidas[number], titulo: string): ModeloPadrao => ({
     titulo, marca: l.marca, slug: l.slug, palavras_chave_seo: l.kw, categoria: l.categoria,
     altura: l.alt, largura: l.larg, comprimento: l.comp, peso: l.peso,
     descricao_seo: l.seo, descricao_complementar: l.compl, sku: l.sku,
     preco: l.preco, preco_custo: l.custo, ncm: l.ncm, origem: l.origem, gtin: l.gtin, cest: l.cest, unidade: l.unidade,
+    cadastro: cadastroDe(l),
   });
 
   for (const l of lidas) {

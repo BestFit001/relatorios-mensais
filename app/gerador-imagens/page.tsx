@@ -2,7 +2,7 @@
 // Gerador de imagens do anúncio: sobe as fotos do produto (até 10), escolhe a marca e o modelo (aba Produtos, importada por planilha) e o app monta as imagens do padrão
 // cadastrado para a marca (tabela padroes_imagens: 5 no início, até 12). Medidas e benefícios vêm do modelo escolhido. As posições "cena de IA" ficam travadas até existir um serviço de geração de imagem configurado no servidor.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import JSZip from "jszip";
 import Navbar from "../components/Navbar";
@@ -18,6 +18,7 @@ import { chaveProduto, emLotes, linhasUnicas, linhaDoProduto, modelosDaPlanilha,
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
+import CadastroCompleto from "./CadastroCompleto";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
@@ -26,7 +27,7 @@ interface FotoEnviada extends Foto { url: string; nome: string }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
-interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any }
+interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null }
 interface PreviaProdutos { arquivo: string; modelos: (ModeloPadrao & { marcada: boolean })[]; ignoradas: number }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
@@ -125,6 +126,14 @@ export default function GeradorImagensPage() {
   const [msgImport, setMsgImport] = useState("");
   const [buscaProduto, setBuscaProduto] = useState("");
   const [apagarId, setApagarId] = useState("");
+  const [abertoId, setAbertoId] = useState("");   // produto com o cadastro completo aberto na lista
+  const [cadastroAberto, setCadastroAberto] = useState<any>(null);
+  async function alternarCadastro(id: string) {
+    if (abertoId === id) { setAbertoId(""); setCadastroAberto(null); return; }
+    setAbertoId(id); setCadastroAberto(null);
+    const { data } = await supabase.from("produtos_imagens").select("cadastro_tiny").eq("id", id).limit(1);
+    setCadastroAberto(data?.[0]?.cadastro_tiny ?? false);
+  }
   const [msg, setMsg] = useState("");
   const [ocupado, setOcupado] = useState("");
   const [marcas, setMarcas] = useState<string[]>([]);
@@ -235,7 +244,7 @@ export default function GeradorImagensPage() {
 
   // ───────── produto (aba Produtos, importado por planilha): medidas e benefícios ─────────
   async function carregarProdutos() {
-    const { data, error } = await supabase.from("produtos_imagens").select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios").order("marca").order("titulo");
+    const { data, error } = await supabase.from("produtos_imagens").select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios,preco,ncm,qtd_variacoes").order("marca").order("titulo");
     if (error) { setMsgImport("Não consegui ler a lista de produtos: " + error.message); return; }
     setProdutos((data || []) as ProdutoLista[]);
   }
@@ -1007,22 +1016,33 @@ export default function GeradorImagensPage() {
               <div className="overflow-x-auto border border-gray-800 rounded-lg max-h-[28rem] overflow-y-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#1b1f38] text-gray-400 uppercase sticky top-0"><tr>
-                    <th className="p-3">Marca</th><th className="p-3">Título</th><th className="p-3">SKU</th><th className="p-3">Medidas (A×L×C)</th><th className="p-3">Benefícios</th><th className="p-3"></th>
+                    <th className="p-3">Marca</th><th className="p-3">Título</th><th className="p-3">SKU pai</th><th className="p-3">Variações</th><th className="p-3">Preço</th><th className="p-3">NCM</th><th className="p-3">Medidas (A×L×C)</th><th className="p-3">Benefícios</th><th className="p-3"></th>
                   </tr></thead>
                   <tbody className="divide-y divide-gray-800">
                     {produtosFiltrados.map((p) => {
                       const nb = normalizarBeneficios(p.beneficios).length;
                       return (
-                        <tr key={p.id} data-gi-produto={p.id}>
+                        <Fragment key={p.id}>
+                        <tr data-gi-produto={p.id}>
                           <td className="p-3 text-gray-300">{p.marca}</td>
                           <td className="p-3 text-white">{p.titulo}</td>
                           <td className="p-3 text-gray-400 font-mono">{p.sku || "—"}</td>
+                          <td className="p-3 text-gray-300">{p.qtd_variacoes ?? "—"}</td>
+                          <td className="p-3 text-gray-300">{p.preco ? Number(p.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "—"}</td>
+                          <td className="p-3 text-gray-400 font-mono">{p.ncm || "—"}</td>
                           <td className="p-3 text-gray-300 font-mono">{p.altura || 0}x{p.largura || 0}x{p.comprimento || 0} cm</td>
                           <td className="p-3">{nb ? <span className="text-green-400">{nb} salvo(s)</span> : <span className="text-gray-500">ainda não</span>}</td>
-                          <td className="p-3 text-right">
+                          <td className="p-3 text-right whitespace-nowrap">
+                            <button type="button" data-gi-ver-cadastro={p.id} onClick={() => alternarCadastro(p.id)} className="text-purple-300 hover:text-purple-200 cursor-pointer mr-3">{abertoId === p.id ? "Fechar" : "Ver cadastro"}</button>
                             <button type="button" data-gi-apagar-produto={p.id} onClick={() => apagarProduto(p.id)} className="text-red-300 hover:text-red-200 cursor-pointer">{apagarId === p.id ? "Confirmar: apagar" : "Apagar"}</button>
                           </td>
                         </tr>
+                        {abertoId === p.id && (
+                          <tr data-gi-cadastro-linha><td colSpan={10} className="p-4 bg-[#0d0f18]">
+                            {cadastroAberto === null ? <p className="text-xs text-gray-400">Carregando…</p> : <CadastroCompleto cadastro={cadastroAberto || null} />}
+                          </td></tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </tbody>

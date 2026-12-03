@@ -1,10 +1,10 @@
 // Produtos do Gerador de imagens: lista própria (tabela produtos_imagens), alimentada por planilha do Tiny/Olist — a mesma planilha da
 // Padronização IA, mas salva à parte. É esta lista que o gerador consulta ao escolher o modelo.
-import { modelosDaPlanilha, norm, type ModeloPadrao } from "./padroesAnuncios";
+import { modelosDaPlanilha, norm, type ModeloPadrao, type CadastroTiny } from "./padroesAnuncios";
 import { limparDescricao } from "./textoDescricao";
 
 export { modelosDaPlanilha };
-export type { ModeloPadrao };
+export type { ModeloPadrao, CadastroTiny };
 
 export const MARCA_PADRAO = "BEST FIT";
 
@@ -16,6 +16,7 @@ export interface LinhaProduto {
   altura: number | null; largura: number | null; comprimento: number | null; peso: number | null;
   descricao_seo: string; descricao_complementar: string; updated_at: string;
   preco: number | null; preco_custo: number | null; ncm: string | null; origem: string | null; gtin: string | null; cest: string | null; unidade: string | null;
+  cadastro_tiny: CadastroTiny | null; qtd_variacoes: number | null;
 }
 
 /**
@@ -29,6 +30,7 @@ export function linhaDoProduto(m: ModeloPadrao, agora = new Date()): LinhaProdut
     altura: m.altura, largura: m.largura, comprimento: m.comprimento, peso: m.peso,
     descricao_seo: m.descricao_seo || "", descricao_complementar: limparDescricao(m.descricao_complementar), updated_at: agora.toISOString(),
     preco: m.preco ?? null, preco_custo: m.preco_custo ?? null, ncm: m.ncm || null, origem: m.origem || null, gtin: m.gtin || null, cest: m.cest || null, unidade: m.unidade || null,
+    cadastro_tiny: m.cadastro ?? null, qtd_variacoes: m.cadastro ? m.cadastro.variacoes.length : null,
   };
 }
 
