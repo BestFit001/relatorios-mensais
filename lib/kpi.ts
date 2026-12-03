@@ -7,6 +7,19 @@
 //  - redutor: a taxa de cancelamento reduz o total (até 3,5% sem redutor; até 4,5% −20%; até 5,5% −50%; acima disso −100%).
 
 export interface FaixaRedutor { ate: number | null; reducao: number }
+/** Configuração de cada analista (a chave é o e-mail). */
+export interface AnalistaCfg {
+  /** legado: variável mensal digitada à mão; só vale enquanto não houver salário bruto */
+  variavelBase?: number; porMes?: Record<string, number>; cargo?: string;
+  /** dia em que a meta passou a valer (AAAA-MM-DD). Antes disso o analista não tem KPI; no mês do início o variável é proporcional aos dias */
+  inicioMeta?: string;
+  /** salário bruto mensal. O variável de cada mês é salário ÷ 12, distribuído pelos pesos dos KPIs */
+  salarioBruto?: number;
+  /** reajuste: salário bruto que vale a partir do mês (AAAA-MM) até o próximo definido */
+  brutoPorMes?: Record<string, number>;
+  /** canais (chaves) que entram no KPI dele; vazio = os vinculados a ele na tela Início */
+  canaisKpi?: string[];
+}
 export interface KpiConfig {
   /** meses (AAAA-MM) que o ciclo cobre */
   periodo: { inicio: string; fim: string };
@@ -22,8 +35,9 @@ export interface KpiConfig {
   canaisForaCancelamento: string[];
   /** true: a receita dos SKUs fora do cálculo continua contando na meta de faturamento (só a margem os ignora) */
   contarReceitaSkusExcluidos: boolean;
-  /** salário/variável-base por analista: `variavelBase` é o padrão; `porMes` (AAAA-MM → valor) vale a partir daquele mês até o próximo definido */
-  analistas: Record<string, { variavelBase?: number; porMes?: Record<string, number>; cargo?: string }>;
+  /** canais que NÃO são e-commerce (ex.: clubes, venda física): ficam fora da receita total e dos KPIs. Chaves normalizadas. */
+  canaisForaDoKpi: string[];
+  analistas: Record<string, AnalistaCfg>;
 }
 
 export const CONFIG_PADRAO: KpiConfig = {
@@ -35,8 +49,18 @@ export const CONFIG_PADRAO: KpiConfig = {
   redutor: [{ ate: 3.5, reducao: 0 }, { ate: 4.5, reducao: 0.2 }, { ate: 5.5, reducao: 0.5 }, { ate: null, reducao: 1 }],
   canaisForaCancelamento: ["magalu"],
   contarReceitaSkusExcluidos: true,
+  canaisForaDoKpi: ["clube hebraica", "clube paineiras"],
   analistas: {},
 };
+
+/** Canal fora do e-commerce (venda física): não conta na receita total nem nos KPIs. */
+export const foraDoKpi = (chave: string, cfg: Pick<KpiConfig, "canaisForaDoKpi">) => cfg.canaisForaDoKpi.includes(chave) || /clube|loja fisica|loja física/.test(chave);
+
+/** Canais que entram no KPI do analista: os escolhidos para ele ou, sem escolha, os vinculados na tela Início; nunca os fora do e-commerce. */
+export function canaisDoAnalista(cfg: KpiConfig, email: string, vinculados: string[]): string[] {
+  const escolhidos = cfg.analistas[email]?.canaisKpi;
+  return (escolhidos && escolhidos.length ? escolhidos : vinculados).filter((k) => !foraDoKpi(k, cfg));
+}
 
 /** Variável-base que a planilha usava para cada pessoa (sugestão enquanto o admin não definir). */
 export function variavelBaseSugerida(nome: string): number {
@@ -54,6 +78,61 @@ export function baseDoMes(cfg: KpiConfig, email: string, nome: string, mes: stri
   const antes = Object.keys(por).filter((m) => m < mes && valido(por[m])).sort().pop();
   if (antes) return por[antes];
   return valido(a?.variavelBase) ? (a!.variavelBase as number) : variavelBaseSugerida(nome);
+}
+
+// ---------------------------------------------------------------- início da meta e salário proporcional
+const ehMes = (v: any) => /^\d{4}-\d{2}$/.test(String(v || ""));
+const ehData = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+export const diasNoMes = (mes: string) => { const [a, m] = mes.split("-").map(Number); return new Date(a, m, 0).getDate(); };
+
+/** Salário bruto que vale no mês: o último reajuste até o mês, senão o salário bruto padrão; null se ainda não foi informado. */
+export function brutoDoMes(cfg: KpiConfig, email: string, mes: string): number | null {
+  const a = cfg.analistas[email]; const ok = (v: any) => typeof v === "number" && isFinite(v) && v >= 0;
+  const por = a?.brutoPorMes || {};
+  const m = Object.keys(por).filter((k) => k <= mes && ok(por[k])).sort().pop();
+  if (m) return por[m];
+  return ok(a?.salarioBruto) ? (a!.salarioBruto as number) : null;
+}
+
+export interface VariavelDoMes {
+  /** false = a meta dele ainda não valia neste mês */
+  valido: boolean;
+  /** quanto ele pode ganhar no mês se bater tudo (já proporcional no mês do início) */
+  base: number;
+  /** salário bruto usado (null = variável digitada à mão, modelo antigo) */
+  bruto: number | null;
+  /** parte do mês em que a meta valeu (1 = mês inteiro) */
+  fracaoDoMes: number;
+  inicio?: string;
+}
+
+/** Variável do mês = salário bruto ÷ 12; no mês em que a meta começou, proporcional aos dias (do dia do início até o fim do mês); antes do início, nada. */
+export function variavelDoMes(cfg: KpiConfig, email: string, nome: string, mes: string): VariavelDoMes {
+  const ini = cfg.analistas[email]?.inicioMeta; const inicio = ehData(ini) ? String(ini) : undefined;
+  if (inicio && mes < inicio.slice(0, 7)) return { valido: false, base: 0, bruto: null, fracaoDoMes: 0, inicio };
+  const bruto = brutoDoMes(cfg, email, mes);
+  const cheio = bruto !== null ? bruto / 12 : baseDoMes(cfg, email, nome, mes);
+  let fracao = 1;
+  if (inicio && inicio.slice(0, 7) === mes) { const dia = Number(inicio.slice(8, 10)); fracao = Math.min(1, Math.max(0, (diasNoMes(mes) - dia + 1) / diasNoMes(mes))); }
+  return { valido: true, base: Math.round(cheio * fracao * 100) / 100, bruto, fracaoDoMes: fracao, inicio };
+}
+
+/** Como o variável do mês se reparte entre os tópicos da meta (pelos pesos). A margem se divide igualmente entre os canais do analista. */
+export function distribuirVariavel(base: number, cfg: KpiConfig, nCanais: number): { id: string; rotulo: string; peso: number; valor: number }[] {
+  const p = cfg.pesos; const t = (x: number) => base * (x / 100);
+  return [
+    { id: "receita", rotulo: "Receita total do e-commerce", peso: p.receitaTotal, valor: t(p.receitaTotal) },
+    { id: "roas", rotulo: "Retorno de Ads (ROAS)", peso: p.roas, valor: t(p.roas) },
+    { id: "margem", rotulo: nCanais > 0 ? `Margem líquida (${nCanais} canal(is), ${Math.round((t(p.margem) / nCanais) * 100) / 100} cada)` : "Margem líquida", peso: p.margem, valor: t(p.margem) },
+    { id: "faturado", rotulo: "Faturamento dos seus canais", peso: p.faturadoCanais, valor: t(p.faturadoCanais) },
+  ];
+}
+
+/** Meses do KPI: do mais antigo entre o início do ciclo e a primeira data de início de meta, até o fim do ciclo. */
+export function mesesDoKpi(cfg: KpiConfig): string[] {
+  const inicios = Object.values(cfg.analistas).map((a) => (ehData(a?.inicioMeta) ? String(a!.inicioMeta).slice(0, 7) : "")).filter(Boolean);
+  const inicio = [cfg.periodo.inicio, ...inicios].sort()[0];
+  return mesesDoCiclo({ inicio, fim: cfg.periodo.fim });
 }
 
 const num = (v: any, padrao: number) => { const n = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : padrao; };
@@ -83,6 +162,7 @@ export function lerConfig(bruto: any): KpiConfig {
     redutor,
     canaisForaCancelamento: Array.isArray(j.canaisForaCancelamento) ? j.canaisForaCancelamento.map(String) : d.canaisForaCancelamento,
     contarReceitaSkusExcluidos: j.contarReceitaSkusExcluidos === undefined ? d.contarReceitaSkusExcluidos : !!j.contarReceitaSkusExcluidos,
+    canaisForaDoKpi: Array.isArray(j.canaisForaDoKpi) ? j.canaisForaDoKpi.map(String) : d.canaisForaDoKpi,
     analistas: j.analistas && typeof j.analistas === "object" ? j.analistas : {},
   };
 }

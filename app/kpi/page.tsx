@@ -14,8 +14,8 @@ import { nomeDeExibicao, useNomes } from "../../lib/nomes";
 import { normalizarSkuVenda } from "../../lib/vendasCanaisLogica";
 import { rotuloMes } from "../../lib/ranking";
 import {
-  baseDoMes, calcularKpiAnalista, mesesDoCiclo, separarSkus, somarMeses,  
-  type DadosMes, type KpiConfig, type LinhaKpi, type ResultadoKpi, type SkuExcluido,
+  calcularKpiAnalista, canaisDoAnalista, distribuirVariavel, foraDoKpi, mesesDoKpi, separarSkus, somarMeses, variavelDoMes,
+  type DadosMes, type KpiConfig, type LinhaKpi, type ResultadoKpi, type SkuExcluido, type VariavelDoMes,
 } from "../../lib/kpi";
 import { CAMPO_CONFIG, CAMPO_SKUS, campoMargemDoMes, dadosDoMes, lerConfiguracoes, margemDoMes } from "../../lib/kpiCalculo";
 
@@ -29,7 +29,9 @@ const mesExtenso = (iso: string) => { const [a, m] = iso.split("-"); return `${M
 const ACUM = "acum";
 
 type Mapeamento = { email: string; canal: string };
-type Aba = "metas" | "salarios" | "skus" | "regras";
+type Aba = "metas" | "margem" | "salarios" | "skus" | "regras";
+type Secao = "analistas" | "antigo" | "gestor";
+const dataBR = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split("-").reverse().join("/") : iso);
 
 const campo = "bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-indigo-500";
 const cartao = "bg-slate-900/90 border border-slate-800 rounded-2xl";
@@ -56,6 +58,7 @@ export default function KpiPage() {
   const [visao, setVisao] = useState<string>("");
   const [analista, setAnalista] = useState<string>("equipe");
   const [tela, setTela] = useState<"painel" | "config">("painel");
+  const [secao, setSecao] = useState<Secao>("analistas");
   const [aba, setAba] = useState<Aba>("metas");
   const ultimaBusca = useRef(0);
 
@@ -100,7 +103,7 @@ export default function KpiPage() {
 
   // ------------------------------------------------------------ configuração e cálculo
   const { config, skus, margens } = useMemo(() => lerConfiguracoes(db.config_regras_tiny || []), [db.config_regras_tiny]);
-  const meses = useMemo(() => mesesDoCiclo(config.periodo), [config.periodo]);
+  const meses = useMemo(() => mesesDoKpi(config), [config]);   // do início da meta mais antiga até o fim do ciclo
   const hoje = mesAtual();
   const mesesAteHoje = useMemo(() => { const l = meses.filter((m) => m <= hoje); return l.length ? l : meses.slice(0, 1); }, [meses, hoje]);
 
@@ -127,15 +130,37 @@ export default function KpiPage() {
     mapeamentos.forEach((m) => { if (m.email) (por.get(m.email) || por.set(m.email, new Set()).get(m.email)!).add(chaveCanal(m.canal)); });
     return Array.from(por.entries()).map(([email, chaves]) => ({ email, chaves: Array.from(chaves) })).sort((a, b) => nomeDeExibicao(a.email).localeCompare(nomeDeExibicao(b.email)));
   }, [mapeamentos]);
-  // salário do analista no mês visto (no acumulado, vale o do último mês do período)
   const mesBase = visao === ACUM || !visao ? mesesAteHoje[mesesAteHoje.length - 1] : visao;
-  const baseDe = (email: string, mes: string = mesBase) => baseDoMes(config, email, nomeDeExibicao(email), mes);
+  // Resultado de cada analista, mês a mês: variável do mês = salário bruto ÷ 12 (proporcional no mês em que a meta começou; antes disso, sem KPI).
+  // Os números (faturamento, margem, Ads, cancelamentos) são lidos do banco a cada atualização, então meses antigos preenchidos depois entram sozinhos.
+  const porMes = useMemo(() => {
+    const out = new Map<string, Map<string, { v: VariavelDoMes; r: ResultadoKpi | null }>>();
+    if (!dadosMeses) return out;
+    analistas.forEach((a) => {
+      const chaves = canaisDoAnalista(config, a.email, a.chaves); const m = new Map<string, { v: VariavelDoMes; r: ResultadoKpi | null }>();
+      dadosMeses.forEach((d) => {
+        const v = variavelDoMes(config, a.email, nomeDeExibicao(a.email), d.mes);
+        m.set(d.mes, { v, r: v.valido ? calcularKpiAnalista(somarMeses([d]), chaves, v.base, config) : null });
+      });
+      out.set(a.email, m);
+    });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dadosMeses, analistas, config]);
+  // O que cada tela mostra: um mês (tabela de indicadores) ou o acumulado (soma dos meses já valendo até hoje)
   const resultados = useMemo(() => {
     const m = new Map<string, ResultadoKpi>();
-    if (periodoVisto) analistas.forEach((a) => m.set(a.email, calcularKpiAnalista(periodoVisto, a.chaves, baseDe(a.email), config)));
+    if (visao !== ACUM) porMes.forEach((meses2, email) => { const x = meses2.get(visao); if (x?.r) m.set(email, x.r); });
     return m;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodoVisto, analistas, config, mesBase]);
+  }, [porMes, visao]);
+  const acumulados = useMemo(() => {
+    const m = new Map<string, { linhas: { mes: string; v: VariavelDoMes; r: ResultadoKpi | null }[]; total: number; maximo: number }>();
+    porMes.forEach((meses2, email) => {
+      const linhas = mesesAteHoje.map((mes) => ({ mes, ...(meses2.get(mes) || { v: { valido: false, base: 0, bruto: null, fracaoDoMes: 0 }, r: null }) }));
+      m.set(email, { linhas, total: linhas.reduce((s, l) => s + (l.r?.total || 0), 0), maximo: linhas.reduce((s, l) => s + (l.r?.maximo || 0), 0) });
+    });
+    return m;
+  }, [porMes, mesesAteHoje]);
 
   const visiveis = usuario.admin ? analistas : analistas.filter((a) => a.email === usuario.email);
   const selecionado = usuario.admin ? (analista === "equipe" ? null : analistas.find((a) => a.email === analista) || null) : visiveis[0] || null;
@@ -163,6 +188,22 @@ export default function KpiPage() {
         </div>
 
         {usuario.admin && (
+          <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3" role="tablist" aria-label="KPIs" data-secoes>
+            {([["analistas", "KPI analistas"], ["antigo", "KPI antigo"], ["gestor", "KPI gestor"]] as const).map(([id, nome]) => (
+              <button key={id} type="button" role="tab" aria-selected={secao === id} data-secao={id} onClick={() => setSecao(id)}
+                className={`px-5 py-2 rounded-xl text-sm font-bold cursor-pointer border ${secao === id ? "bg-violet-600 border-violet-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:text-white"}`}>{nome}</button>
+            ))}
+          </div>
+        )}
+
+        {usuario.admin && secao !== "analistas" && (
+          <div className={`${cartao} p-8 text-center space-y-2`} data-secao-vazia={secao}>
+            <p className="text-lg font-bold text-white">{secao === "antigo" ? "KPI antigo" : "KPI gestor"}</p>
+            <p className="text-sm text-slate-400 max-w-xl mx-auto">Esta sub-aba já está criada e aguarda a explicação de como ela deve funcionar. Assim que você explicar as regras e de onde vêm os números, ela passa a ser montada aqui.</p>
+          </div>
+        )}
+
+        {usuario.admin && secao === "analistas" && (
           <div className="flex gap-2" role="tablist" aria-label="Seção" data-telas>
             {([["painel", "Painel"], ["config", "Configuração"]] as const).map(([id, nome]) => (
               <button key={id} type="button" role="tab" aria-selected={tela === id} data-tela={id} onClick={() => setTela(id)}
@@ -172,7 +213,7 @@ export default function KpiPage() {
         )}
 
         {/* barra de período e atualização */}
-        {(tela === "painel" || !usuario.admin) && <div className={`${cartao} p-4 flex flex-wrap items-center gap-3`} data-barra-periodo>
+        {(!usuario.admin || secao === "analistas") && (tela === "painel" || !usuario.admin) && <div className={`${cartao} p-4 flex flex-wrap items-center gap-3`} data-barra-periodo>
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Período">
             {meses.map((m) => (
               <button key={m} type="button" role="tab" aria-selected={visao === m} data-mes-kpi={m} onClick={() => setVisao(m)}
@@ -193,10 +234,10 @@ export default function KpiPage() {
         </div>}
 
         {erro && <p className="text-sm text-rose-400">Não consegui carregar tudo: {erro}</p>}
-        {carregando || !periodoVisto ? <p className="text-sm text-slate-400 p-10 text-center">Calculando os KPIs…</p> : (
+        {usuario.admin && secao !== "analistas" ? null : carregando || !periodoVisto ? <p className="text-sm text-slate-400 p-10 text-center">Calculando os KPIs…</p> : (
           <>
             {usuario.admin && tela === "config" && <PainelConfig aba={aba} setAba={setAba} db={db} config={config} skus={skus} margens={margens} meses={meses} mesInicial={mesBase}
-              analistas={analistas} baseDe={baseDe} gravar={gravar} recarregar={() => carregar(true)} />}
+              analistas={analistas} gravar={gravar} recarregar={() => carregar(true)} />}
 
             {usuario.admin && tela === "painel" && (
               <div className="flex flex-wrap gap-2" data-seletor-analista>
@@ -214,23 +255,39 @@ export default function KpiPage() {
             {tela === "painel" && usuario.admin && !selecionado && analistas.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" data-resumo-equipe>
                 {analistas.map((a) => {
-                  const r = resultados.get(a.email); if (!r) return null;
-                  const p = r.maximo > 0 ? (r.total / r.maximo) * 100 : 0;
+                  const ac = visao === ACUM ? acumulados.get(a.email) : null;
+                  const r = visao === ACUM ? null : resultados.get(a.email);
+                  const v = visao === ACUM ? null : porMes.get(a.email)?.get(visao)?.v;
+                  const nCanais = canaisDoAnalista(config, a.email, a.chaves).length;
+                  if (!ac && !r) return (
+                    <button key={a.email} type="button" onClick={() => setAnalista(a.email)} data-cartao-analista={a.email} className={`${cartao} p-5 text-left cursor-pointer hover:border-indigo-500/60`}>
+                      <div className="flex items-center gap-3"><Avatar email={a.email} tamanho={40} /><p className="text-base font-bold text-white truncate">{nomeDeExibicao(a.email)}</p></div>
+                      <p className="mt-4 text-sm text-slate-400" data-meta-nao-valia>A meta {v?.inicio ? `começou em ${dataBR(v.inicio)}` : "ainda não está configurada"}: {rotuloVisao} não conta.</p>
+                    </button>
+                  );
+                  const total = ac ? ac.total : r!.total, maximo = ac ? ac.maximo : r!.maximo;
+                  const p = maximo > 0 ? (total / maximo) * 100 : 0;
                   return (
                     <button key={a.email} type="button" onClick={() => setAnalista(a.email)} data-cartao-analista={a.email} className={`${cartao} p-5 text-left cursor-pointer hover:border-indigo-500/60`}>
-                      <div className="flex items-center gap-3"><Avatar email={a.email} tamanho={40} /><div className="min-w-0"><p className="text-base font-bold text-white truncate">{nomeDeExibicao(a.email)}</p><p className="text-xs text-slate-400">{a.chaves.length} canal(is) · salário {brl(baseDe(a.email))}</p></div></div>
+                      <div className="flex items-center gap-3"><Avatar email={a.email} tamanho={40} /><div className="min-w-0"><p className="text-base font-bold text-white truncate">{nomeDeExibicao(a.email)}</p><p className="text-xs text-slate-400">{nCanais} canal(is){r ? ` · variável do mês ${brl(r.base)}` : ""}</p></div></div>
                       <p className="mt-4 text-xs text-slate-400">A receber · {rotuloVisao}</p>
-                      <p className="text-2xl font-black text-white" data-a-receber>{brl(r.total)}</p>
+                      <p className="text-2xl font-black text-white" data-a-receber>{brl(total)}</p>
                       <div className="h-1.5 rounded bg-slate-800 mt-2"><div className="h-1.5 rounded bg-indigo-500" style={{ width: `${Math.min(100, Math.max(1, p))}%` }} /></div>
-                      <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(r.maximo)}{r.cancelamento.reducao > 0 ? ` · ${r.cancelamento.faixa.toLowerCase()}` : ""}</p>
+                      <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(maximo)}{r && r.cancelamento.reducao > 0 ? ` · ${r.cancelamento.faixa.toLowerCase()}` : ""}</p>
                     </button>
                   );
                 })}
               </div>
             )}
 
-            {tela === "painel" && selecionado && resultados.get(selecionado.email) && periodoVisto && (
-              <PainelAnalista email={selecionado.email} r={resultados.get(selecionado.email)!} periodo={periodoVisto} chaves={selecionado.chaves} config={config} rotulo={rotuloVisao} temSkus={skus.length > 0} margens={margens} visao={visao} />
+            {tela === "painel" && selecionado && visao === ACUM && acumulados.get(selecionado.email) && (
+              <PainelAcumulado email={selecionado.email} ac={acumulados.get(selecionado.email)!} rotulo={rotuloVisao} abrirMes={(m) => setVisao(m)} />
+            )}
+            {tela === "painel" && selecionado && visao !== ACUM && !resultados.get(selecionado.email) && (
+              <div className={`${cartao} p-6`} data-meta-nao-valia><p className="text-sm text-slate-300"><b>{nomeDeExibicao(selecionado.email)}</b>: a meta {porMes.get(selecionado.email)?.get(visao)?.v.inicio ? `começou em ${dataBR(porMes.get(selecionado.email)!.get(visao)!.v.inicio!)}` : "ainda não está configurada"}, então {rotuloVisao} não conta.</p></div>
+            )}
+            {tela === "painel" && selecionado && visao !== ACUM && resultados.get(selecionado.email) && periodoVisto && (
+              <PainelAnalista email={selecionado.email} r={resultados.get(selecionado.email)!} v={porMes.get(selecionado.email)?.get(visao)?.v} periodo={periodoVisto} chaves={canaisDoAnalista(config, selecionado.email, selecionado.chaves)} config={config} rotulo={rotuloVisao} temSkus={skus.length > 0} margens={margens} visao={visao} />
             )}
           </>
         )}
@@ -240,8 +297,8 @@ export default function KpiPage() {
 }
 
 // ================================================================ painel de um analista
-function PainelAnalista({ email, r, periodo, chaves, config, rotulo, temSkus, margens, visao }: {
-  email: string; r: ResultadoKpi; periodo: ReturnType<typeof somarMeses>; chaves: string[]; config: KpiConfig; rotulo: string; temSkus: boolean; margens: Record<string, number>; visao: string;
+function PainelAnalista({ email, r, v, periodo, chaves, config, rotulo, temSkus, margens, visao }: {
+  email: string; r: ResultadoKpi; v?: VariavelDoMes; periodo: ReturnType<typeof somarMeses>; chaves: string[]; config: KpiConfig; rotulo: string; temSkus: boolean; margens: Record<string, number>; visao: string;
 }) {
   const meus = periodo.canais.filter((c) => chaves.includes(c.chave));
   const p = r.maximo > 0 ? (r.total / r.maximo) * 100 : 0;
@@ -255,7 +312,7 @@ function PainelAnalista({ email, r, periodo, chaves, config, rotulo, temSkus, ma
           <p className="mt-5 text-xs text-slate-400">Variável a receber · {rotulo}</p>
           <p className="text-3xl font-black text-white" data-total-receber>{brl(r.total)}</p>
           <div className="h-2 rounded bg-slate-800 mt-3"><div className="h-2 rounded bg-indigo-500" style={{ width: `${Math.min(100, Math.max(1, p))}%` }} /></div>
-          <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(r.maximo)} (salário {brl(r.base)})</p>
+          <p className="mt-2 text-xs text-slate-400">{pct1(p)} do máximo de {brl(r.maximo)} (variável do mês{v?.bruto ? `: salário ${brl(v.bruto)} ÷ 12` : ""}{v && v.fracaoDoMes < 1 ? `, proporcional a ${Math.round(v.fracaoDoMes * 100)}% do mês` : ""})</p>
         </div>
         <div className={`${cartao} p-5`}>
           <p className="text-sm font-semibold text-slate-200">Redutor por cancelamento</p>
@@ -350,13 +407,13 @@ function PainelAnalista({ email, r, periodo, chaves, config, rotulo, temSkus, ma
 }
 
 // ================================================================ metas e regras (só admin)
-function PainelConfig({ aba, setAba, db, config, skus, margens, meses, mesInicial, analistas, baseDe, gravar, recarregar }: {
+function PainelConfig({ aba, setAba, db, config, skus, margens, meses, mesInicial, analistas, gravar, recarregar }: {
   aba: Aba; setAba: (a: Aba) => void; db: Record<string, any[]>; config: KpiConfig; skus: SkuExcluido[]; margens: Record<string, number>; meses: string[]; mesInicial: string;
-  analistas: { email: string; chaves: string[] }[]; baseDe: (email: string, mes?: string) => number; gravar: (campo: string, valor: string | null) => Promise<string | null>; recarregar: () => void;
+  analistas: { email: string; chaves: string[] }[]; gravar: (campo: string, valor: string | null) => Promise<string | null>; recarregar: () => void;
 }) {
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [salvando, setSalvando] = useState(false);
-  const abas: { id: Aba; nome: string }[] = [{ id: "metas", nome: "Metas do mês" }, { id: "salarios", nome: "Salários" }, { id: "skus", nome: "SKUs fora do cálculo" }, { id: "regras", nome: "Regras e pesos" }];
+  const abas: { id: Aba; nome: string }[] = [{ id: "metas", nome: "Metas do mês" }, { id: "margem", nome: "Margem de cada mês" }, { id: "salarios", nome: "Início da meta e salário" }, { id: "skus", nome: "SKUs fora do cálculo" }, { id: "regras", nome: "Regras e pesos" }];
   const salvar = async (fn: () => Promise<string | null>, ok: string) => {
     setSalvando(true); setAviso(null);
     const e = await fn();
@@ -376,7 +433,8 @@ function PainelConfig({ aba, setAba, db, config, skus, margens, meses, mesInicia
       {aba === "metas" && <AbaMetas db={db} config={config} margens={margens} meses={meses} mesInicial={mesInicial} gravar={gravar} salvar={salvar} salvando={salvando} />}
       {aba === "skus" && <AbaSkus db={db} skus={skus} meses={meses} mesInicial={mesInicial} gravar={gravar} salvar={salvar} salvando={salvando} />}
       {aba === "regras" && <AbaRegras config={config} salvarConfig={salvarConfig} salvando={salvando} />}
-      {aba === "salarios" && <AbaSalarios config={config} analistas={analistas} meses={meses} baseDe={baseDe} salvarConfig={salvarConfig} salvando={salvando} />}
+      {aba === "margem" && <AbaMargem config={config} margens={margens} meses={meses} gravar={gravar} salvar={salvar} salvando={salvando} />}
+      {aba === "salarios" && <AbaSalarios db={db} config={config} analistas={analistas} meses={meses} salvarConfig={salvarConfig} salvando={salvando} />}
     </div>
   );
 }
@@ -423,7 +481,7 @@ function AbaMetas({ db, config, margens, meses, mesInicial, gravar, salvar, salv
     return null;
   }, `Metas de ${rotuloMes(mes)} salvas. Valem também no Início, no Dashboard e no Ranking.`);
 
-  const total = canais.reduce((s, c) => { const n = numero(valores[chaveCanal(c)] ?? ""); return s + (isNaN(n) ? 0 : n); }, 0);
+  const total = canais.reduce((s, c) => { if (foraDoKpi(chaveCanal(c), config)) return s; const n = numero(valores[chaveCanal(c)] ?? ""); return s + (isNaN(n) ? 0 : n); }, 0);
   return (
     <div className="space-y-5" data-aba-metas>
       <div className="flex flex-wrap items-end gap-4">
@@ -445,7 +503,7 @@ function AbaMetas({ db, config, margens, meses, mesInicial, gravar, salvar, salv
                 <td className="py-2 px-2"><input value={valores[chaveCanal(c)] ?? ""} onChange={(e) => setValores((v) => ({ ...v, [chaveCanal(c)]: e.target.value }))} inputMode="decimal" data-meta-receita={chaveCanal(c)} placeholder="sem meta" className={campo + " w-full text-right"} /></td>
               </tr>
             ))}
-            <tr><td className="py-3 pr-3 font-semibold text-slate-300">Total da empresa</td><td className="py-3 px-2 text-right font-bold text-white" data-meta-total>{brl(total)}</td></tr>
+            <tr><td className="py-3 pr-3 font-semibold text-slate-300">Total do e-commerce <span className="font-normal text-xs text-slate-500">(sem clubes e vendas físicas)</span></td><td className="py-3 px-2 text-right font-bold text-white" data-meta-total>{brl(total)}</td></tr>
           </tbody>
         </table>
       </div>
@@ -568,52 +626,166 @@ function AbaRegras({ config, salvarConfig, salvando }: { config: KpiConfig; salv
   );
 }
 
-function AbaSalarios({ config, analistas, meses, baseDe, salvarConfig, salvando }: { config: KpiConfig; analistas: { email: string; chaves: string[] }[]; meses: string[]; baseDe: (e: string, mes?: string) => number; salvarConfig: (c: KpiConfig, ok: string) => Promise<void>; salvando: boolean }) {
-  const [padrao, setPadrao] = useState<Record<string, string>>({});
-  const [porMes, setPorMes] = useState<Record<string, string>>({});
-  const txt = (n: number) => String(n).replace(".", ",");
-  const num = (s: string) => { const n = parseFloat(String(s).replace(/\./g, "").replace(",", ".")); return isFinite(n) && n >= 0 ? n : NaN; };
+
+
+/** Meta de margem líquida de todos os meses de uma vez (a meta variou mês a mês). */
+function AbaMargem({ config, margens, meses, gravar, salvar, salvando }: { config: KpiConfig; margens: Record<string, number>; meses: string[]; gravar: (c: string, v: string | null) => Promise<string | null>; salvar: Salvar; salvando: boolean }) {
+  const [valores, setValores] = useState<Record<string, string>>({});
   useEffect(() => {
-    const p: Record<string, string> = {}; const m: Record<string, string> = {};
-    analistas.forEach((a) => {
-      const c = config.analistas[a.email];
-      p[a.email] = txt(c?.variavelBase ?? baseDoMes({ ...config, analistas: {} }, a.email, nomeDeExibicao(a.email), meses[0] || ""));
-      Object.entries(c?.porMes || {}).forEach(([mes, v]) => { m[a.email + "|" + mes] = txt(v); });
-    });
-    setPadrao(p); setPorMes(m);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analistas, config.analistas]);
-  const salvar = () => {
-    const novo = { ...config.analistas };
-    analistas.forEach((a) => {
-      const pad = num(padrao[a.email] ?? "");
-      const meses2: Record<string, number> = {};
-      meses.forEach((mes) => { const t = porMes[a.email + "|" + mes]; if (t !== undefined && t.trim() !== "") { const n = num(t); if (!isNaN(n)) meses2[mes] = n; } });
-      novo[a.email] = { ...novo[a.email], ...(isNaN(pad) ? {} : { variavelBase: pad }), porMes: meses2 };
-    });
-    salvarConfig({ ...config, analistas: novo }, "Salários salvos. O painel já usa os novos valores.");
-  };
+    const v: Record<string, string> = {};
+    meses.forEach((m) => { const d = margemDoMes(margens, m, config.margemPadrao); v[m] = d.definida ? String(d.valor).replace(".", ",") : ""; });
+    setValores(v);
+  }, [margens, meses, config.margemPadrao]);
+  const ler = (s: string) => parseFloat(String(s).replace(",", "."));
+  const invalido = meses.some((m) => { const t = (valores[m] ?? "").trim(); if (t === "") return false; const n = ler(t); return !isFinite(n) || n < 0 || n > 100; });
+  const salvarTodas = () => salvar(async () => {
+    for (const m of meses) {
+      const t = (valores[m] ?? "").trim(); if (t === "") continue;
+      const novo = ler(t); const atual = margemDoMes(margens, m, config.margemPadrao);
+      if (atual.definida && Math.abs(atual.valor - novo) < 0.0001) continue;
+      const e = await gravar(campoMargemDoMes(m), String(novo));
+      if (e) return `${rotuloMes(m)}: ${e}`;
+    }
+    return null;
+  }, "Metas de margem salvas. Cada mês passa a ser calculado com a meta dele.");
   return (
-    <div className="space-y-5" data-aba-salarios>
-      <p className="text-sm text-slate-300 max-w-3xl">O salário (variável-base) é o valor máximo que o analista recebe quando bate tudo, e só você define. Preencha o valor padrão de cada um; se mudar em algum mês, preencha aquele mês e ele vale dali em diante, até você definir outro. Campo em branco usa o valor anterior (mostrado em cinza). Os canais de cada analista vêm da tela Início.</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[720px]">
-          <thead><tr className="text-left text-xs text-slate-400 border-b border-slate-800"><th className="py-2 pr-3 font-semibold">Analista</th><th className="py-2 px-2 font-semibold w-36">Padrão (R$)</th>{meses.map((m) => <th key={m} className="py-2 px-2 font-semibold w-36">{rotuloMes(m)}</th>)}</tr></thead>
-          <tbody>
-            {analistas.map((a) => (
-              <tr key={a.email} className="border-b border-slate-800/60">
-                <td className="py-2 pr-3"><span className="flex items-center gap-2"><Avatar email={a.email} tamanho={24} />{nomeDeExibicao(a.email)}</span></td>
-                <td className="py-2 px-2"><input value={padrao[a.email] ?? ""} onChange={(e) => setPadrao((v) => ({ ...v, [a.email]: e.target.value }))} inputMode="decimal" data-base-analista={a.email} className={campo + " w-full text-right"} /></td>
+    <div className="space-y-4" data-aba-margem>
+      <p className="text-sm text-slate-300 max-w-3xl">Defina a meta de <b>% de lucro líquido</b> de cada mês: ela não foi 15% o tempo todo. Mês deixado em branco herda a meta do último mês definido (ou o padrão de {pct1(config.margemPadrao)}). A lista começa no mês em que a meta mais antiga passou a valer: para incluir meses anteriores, informe antes a data de início em “Início da meta e salário”.</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        {meses.map((m) => {
+          const d = margemDoMes(margens, m, config.margemPadrao);
+          return (
+            <label key={m} className="text-xs font-semibold text-slate-400 block">{rotuloMes(m)}
+              <input value={valores[m] ?? ""} onChange={(e) => setValores((v) => ({ ...v, [m]: e.target.value }))} inputMode="decimal" data-margem-mes={m} placeholder={`${String(d.valor).replace(".", ",")} (herdada)`} className={campo + " block mt-1 w-full text-right"} />
+            </label>
+          );
+        })}
+      </div>
+      {invalido && <p className="text-xs text-rose-300">Use números entre 0 e 100.</p>}
+      <button type="button" disabled={salvando || invalido} onClick={salvarTodas} data-salvar-margens className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold cursor-pointer disabled:opacity-60">{salvando ? "Salvando…" : "Salvar metas de margem"}</button>
+    </div>
+  );
+}
+
+/** Quando a meta de cada analista começou a valer, salário bruto e canais do KPI. O variável do mês é o bruto ÷ 12, repartido pelos pesos. */
+function AbaSalarios({ db, config, analistas, meses, salvarConfig, salvando }: { db: Record<string, any[]>; config: KpiConfig; analistas: { email: string; chaves: string[] }[]; meses: string[]; salvarConfig: (c: KpiConfig, ok: string) => Promise<void>; salvando: boolean }) {
+  type Ed = { inicio: string; bruto: string; reajustes: Record<string, string>; canais: string[] };
+  const canais = useMemo(() => {
+    const vistos = new Set<string>(); const lista: { chave: string; nome: string }[] = [];
+    (db.config_regras_canais || []).forEach((c: any) => { const n = String(c.canal || "").trim(); const k = chaveCanal(n); if (n && !vistos.has(k) && !foraDoKpi(k, config)) { vistos.add(k); lista.push({ chave: k, nome: n }); } });
+    return lista;
+  }, [db.config_regras_canais, config]);
+  const [ed, setEd] = useState<Record<string, Ed>>({});
+  const fmtNum = (n?: number) => (typeof n === "number" ? String(n).replace(".", ",") : "");
+  useEffect(() => {
+    const o: Record<string, Ed> = {};
+    analistas.forEach((a) => {
+      const c = config.analistas[a.email] || {};
+      const r: Record<string, string> = {}; Object.entries(c.brutoPorMes || {}).forEach(([m, v]) => { r[m] = fmtNum(v); });
+      o[a.email] = { inicio: c.inicioMeta || "", bruto: fmtNum(c.salarioBruto), reajustes: r, canais: c.canaisKpi || [] };
+    });
+    setEd(o);
+  }, [analistas, config]);
+  const ler = (s: string) => parseFloat(String(s).replace(/\./g, "").replace(",", "."));
+  const upd = (email: string, p: Partial<Ed>) => setEd((o) => ({ ...o, [email]: { ...o[email], ...p } }));
+  const invalido = analistas.some((a) => { const e = ed[a.email]; if (!e) return false; if (e.inicio && !/^\d{4}-\d{2}-\d{2}$/.test(e.inicio)) return true; if (e.bruto.trim() && !(ler(e.bruto) >= 0)) return true; return Object.values(e.reajustes).some((t) => t.trim() && !(ler(t) >= 0)); });
+
+  const salvar = () => {
+    const nova: KpiConfig = { ...config, analistas: { ...config.analistas } };
+    analistas.forEach((a) => {
+      const e = ed[a.email]; if (!e) return;
+      const antigo = nova.analistas[a.email] || {};
+      const brutoPorMes: Record<string, number> = {}; Object.entries(e.reajustes).forEach(([m, t]) => { if (t.trim() && ler(t) >= 0) brutoPorMes[m] = ler(t); });
+      nova.analistas[a.email] = { ...antigo, inicioMeta: e.inicio || undefined, salarioBruto: e.bruto.trim() ? ler(e.bruto) : undefined, brutoPorMes: Object.keys(brutoPorMes).length ? brutoPorMes : undefined, canaisKpi: e.canais.length ? e.canais : undefined };
+    });
+    return salvarConfig(nova, "Início da meta e salários salvos. O variável de cada mês já foi recalculado.");
+  };
+
+  return (
+    <div className="space-y-6" data-aba-salarios>
+      <p className="text-sm text-slate-300 max-w-3xl">Informe o dia em que a meta de cada analista começou a valer e o <b>salário bruto</b>. O variável de cada mês é o <b>bruto ÷ 12</b>, distribuído entre os tópicos da meta pelos pesos. No mês do início, o valor é proporcional aos dias que a meta valeu; antes do início, não há KPI. O acumulado é a soma dos meses.</p>
+      {analistas.map((a) => {
+        const e = ed[a.email]; if (!e) return null;
+        const bruto = e.bruto.trim() ? ler(e.bruto) : NaN;
+        const cheio = isFinite(bruto) ? bruto / 12 : 0;
+        const efetivos = canaisDoAnalista({ ...config, analistas: { ...config.analistas, [a.email]: { ...config.analistas[a.email], canaisKpi: e.canais } } }, a.email, a.chaves);
+        const dist = distribuirVariavel(cheio, config, efetivos.length);
+        return (
+          <div key={a.email} className="border border-slate-800 rounded-xl p-4 space-y-4" data-salario-analista={a.email}>
+            <div className="flex items-center gap-3"><Avatar email={a.email} tamanho={32} /><p className="font-bold text-white">{nomeDeExibicao(a.email)}</p></div>
+            <div className="flex flex-wrap gap-4">
+              <label className="text-xs font-semibold text-slate-400 block">A meta começou em
+                <input type="date" value={e.inicio} onChange={(ev) => upd(a.email, { inicio: ev.target.value })} data-inicio-meta className={campo + " block mt-1"} />
+              </label>
+              <label className="text-xs font-semibold text-slate-400 block">Salário bruto mensal (R$)
+                <input value={e.bruto} onChange={(ev) => upd(a.email, { bruto: ev.target.value })} inputMode="decimal" data-salario-bruto placeholder="ex.: 14.000,00" className={campo + " block mt-1 w-44 text-right"} />
+              </label>
+              <div className="text-xs text-slate-400 pb-2 self-end">Variável por mês (bruto ÷ 12): <b className="text-white" data-variavel-cheio>{isFinite(bruto) ? brl(cheio) : "—"}</b></div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-400 mb-2">Canais do KPI (só e-commerce). Nenhum marcado = os vinculados a ele na tela Início.</p>
+              <div className="flex flex-wrap gap-2">
+                {canais.map((c) => { const on = e.canais.includes(c.chave); return (
+                  <button key={c.chave} type="button" data-kpi-canal={c.chave} aria-pressed={on} onClick={() => upd(a.email, { canais: on ? e.canais.filter((x) => x !== c.chave) : [...e.canais, c.chave] })}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer border ${on ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-950 border-slate-700 text-slate-300 hover:text-white"}`}>{c.nome}</button>
+                ); })}
+              </div>
+              <p className="text-xs text-slate-500 mt-2">Valendo agora: {efetivos.length ? efetivos.join(", ") : "nenhum canal"}.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[420px]" data-distribuicao>
+                <thead><tr className="text-left text-xs text-slate-400 border-b border-slate-800"><th className="py-1.5 pr-3 font-semibold">Tópico da meta</th><th className="py-1.5 px-2 font-semibold text-right">Peso</th><th className="py-1.5 pl-2 font-semibold text-right">Por mês</th></tr></thead>
+                <tbody>{dist.map((d) => <tr key={d.id} className="border-b border-slate-800/60"><td className="py-1.5 pr-3 text-slate-200">{d.rotulo}</td><td className="py-1.5 px-2 text-right text-slate-300">{d.peso}%</td><td className="py-1.5 pl-2 text-right font-semibold text-white">{brl(d.valor)}</td></tr>)}</tbody>
+              </table>
+            </div>
+            <details>
+              <summary className="text-xs font-semibold text-slate-400 cursor-pointer">Reajuste de salário (opcional): novo bruto a partir de um mês</summary>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 mt-3">
                 {meses.map((m) => (
-                  <td key={m} className="py-2 px-2"><input value={porMes[a.email + "|" + m] ?? ""} onChange={(e) => setPorMes((v) => ({ ...v, [a.email + "|" + m]: e.target.value }))} inputMode="decimal" data-salario-mes={a.email + "|" + m} placeholder={txt(baseDe(a.email, m))} className={campo + " w-full text-right"} /></td>
+                  <label key={m} className="text-xs text-slate-400 block">{rotuloMes(m)}
+                    <input value={e.reajustes[m] ?? ""} onChange={(ev) => upd(a.email, { reajustes: { ...e.reajustes, [m]: ev.target.value } })} inputMode="decimal" data-reajuste={m} placeholder="igual" className={campo + " block mt-1 w-full text-right"} />
+                  </label>
                 ))}
+              </div>
+            </details>
+          </div>
+        );
+      })}
+      <button type="button" disabled={salvando || invalido} onClick={salvar} data-salvar-salarios className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold cursor-pointer disabled:opacity-60">{salvando ? "Salvando…" : "Salvar início e salários"}</button>
+    </div>
+  );
+}
+
+/** Acumulado: soma dos meses em que a meta já valia, com a conta de cada mês. */
+function PainelAcumulado({ email, ac, rotulo, abrirMes }: { email: string; ac: { linhas: { mes: string; v: VariavelDoMes; r: ResultadoKpi | null }[]; total: number; maximo: number }; rotulo: string; abrirMes: (m: string) => void }) {
+  const p = ac.maximo > 0 ? (ac.total / ac.maximo) * 100 : 0;
+  return (
+    <div className={`${cartao} p-5 space-y-4`} data-painel-acumulado={email}>
+      <div className="flex items-center gap-3"><Avatar email={email} tamanho={40} /><div><p className="text-lg font-bold text-white">{nomeDeExibicao(email)}</p><p className="text-xs text-slate-400">{rotulo}</p></div></div>
+      <div>
+        <p className="text-xs text-slate-400">Total a receber (soma dos meses)</p>
+        <p className="text-3xl font-black text-white" data-acumulado-total>{brl(ac.total)}</p>
+        <p className="text-xs text-slate-400 mt-1">{pct1(p)} do máximo de {brl(ac.maximo)}</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[560px]" data-acumulado-meses>
+          <thead><tr className="text-left text-xs text-slate-400 border-b border-slate-800"><th className="py-2 pr-3 font-semibold">Mês</th><th className="py-2 px-2 font-semibold text-right">Variável do mês</th><th className="py-2 px-2 font-semibold text-right">A receber</th><th className="py-2 pl-2 font-semibold text-right">% do máximo</th></tr></thead>
+          <tbody>
+            {ac.linhas.map((l) => (
+              <tr key={l.mes} className="border-b border-slate-800/60" data-linha-mes={l.mes}>
+                <td className="py-2 pr-3"><button type="button" onClick={() => abrirMes(l.mes)} className="text-indigo-300 hover:text-white cursor-pointer underline-offset-2 hover:underline">{rotuloMes(l.mes)}</button></td>
+                {l.r ? (
+                  <>
+                    <td className="py-2 px-2 text-right text-slate-300">{brl(l.r.base)}{l.v.fracaoDoMes < 1 ? <span className="text-xs text-slate-500"> ({Math.round(l.v.fracaoDoMes * 100)}% do mês)</span> : null}</td>
+                    <td className="py-2 px-2 text-right font-semibold text-white">{brl(l.r.total)}</td>
+                    <td className="py-2 pl-2 text-right text-slate-300">{pct1(l.r.maximo > 0 ? (l.r.total / l.r.maximo) * 100 : 0)}</td>
+                  </>
+                ) : <td colSpan={3} className="py-2 px-2 text-right text-xs text-slate-500">{l.v.inicio ? `meta começou em ${dataBR(l.v.inicio)}` : "sem meta configurada"}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-slate-500">Para o analista ver o painel dele, libere "KPIs e variável" em Painel Admin, no ✏️ do usuário. Ele não vê esta área nem o salário dos outros.</p>
-      <button type="button" disabled={salvando} onClick={salvar} data-salvar-salarios className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold cursor-pointer disabled:opacity-60">Salvar salários</button>
     </div>
   );
 }

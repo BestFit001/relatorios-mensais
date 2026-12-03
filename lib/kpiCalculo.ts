@@ -4,7 +4,7 @@
 import { calcularResumoCanais, isoDoMesRef, parseCurrency, type BancoDash } from "./resumoCanais";
 import { chaveCanal } from "./ranking";
 import { normalizarSkuVenda } from "./vendasCanaisLogica";
-import { lerConfig, lerSkusExcluidos, skuExcluidoNoMes, type DadosCanalMes, type DadosMes, type KpiConfig, type SkuExcluido } from "./kpi";
+import { foraDoKpi, lerConfig, lerSkusExcluidos, skuExcluidoNoMes, type DadosCanalMes, type DadosMes, type KpiConfig, type SkuExcluido } from "./kpi";
 
 export const CAMPO_CONFIG = "kpi_config";
 export const CAMPO_SKUS = "kpi_skus_excluidos";
@@ -80,8 +80,8 @@ export function dadosDoMes(db: BancoDash, mes: string, cfg: KpiConfig, skusLista
     };
   });
 
-  // Meta da empresa = soma das metas de todos os canais do mês (inclusive os que não têm vendas ainda)
-  const metaEmpresa = Array.from(metas.values()).reduce((s, v) => s + v, 0);
-  const faturadoEmpresa = canais.reduce((s, c) => s + c.faturado, 0);
+  // Receita total do KPI = só e-commerce: fora os clubes e outras vendas físicas. Meta = soma das metas dos canais do mês (inclusive os sem vendas ainda).
+  const metaEmpresa = Array.from(metas.entries()).filter(([k]) => !foraDoKpi(k, cfg)).reduce((s, [, v]) => s + v, 0);
+  const faturadoEmpresa = canais.filter((c) => !foraDoKpi(c.chave, cfg)).reduce((s, c) => s + c.faturado, 0);
   return { mes, metaEmpresa, faturadoEmpresa, canais };
 }
