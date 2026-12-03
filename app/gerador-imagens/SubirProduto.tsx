@@ -3,7 +3,9 @@
 // As fotos geradas/enviadas ficam só no navegador; ao subir, vão para o armazenamento público do app e o Tiny baixa de lá.
 import { useEffect, useMemo, useState } from "react";
 import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
-import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, formDoProduto, montarProdutoTiny, validarFormTiny, type FormTiny } from "../../lib/tinyProduto";
+import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, formDoProduto, montarProdutoTiny, validarFormTiny, type FormTiny, type VariacaoTiny } from "../../lib/tinyProduto";
+
+type CampoTexto = Exclude<keyof FormTiny, "variacoes">;
 
 interface Item { chave: string; origem: "gerada" | "original"; nome: string; url: string; blob?: Blob }
 type Props = {
@@ -55,7 +57,10 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
     if (error || !data?.[0]) { setMsg({ ok: false, texto: "Não consegui ler o produto: " + (error?.message || "não encontrado") }); return; }
     setForm(formDoProduto(data[0]));
   }
-  const mudar = (k: keyof FormTiny, v: string) => { setForm((f) => ({ ...f, [k]: v })); setPrevia(""); setConfirmo(false); };
+  const mudar = (k: CampoTexto, v: string) => { setForm((f) => ({ ...f, [k]: v })); setPrevia(""); setConfirmo(false); };
+  const mudarVariacao = (i: number, k: "preco" | "gtin", v: string) => { setForm((f) => ({ ...f, variacoes: f.variacoes.map((x, j) => (j === i ? { ...x, [k]: v } : x)) })); setPrevia(""); setConfirmo(false); };
+  const temVariacoes = form.variacoes.length > 0;
+  const rotuloGrade = (v: VariacaoTiny) => Object.entries(v.grade).map(([k, x]) => `${k}: ${x}`).join(" · ");
   const marcadas = itens.filter((i) => escolhidas.has(i.chave));
   const problemas = validarFormTiny(form, marcadas.map((i) => i.url));
 
@@ -88,7 +93,8 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
       if (status === 422 && !j.existe) { setMsg({ ok: false, texto: j.erro }); }
       else if (!j.configurado && j.configurado !== undefined) setMsg({ ok: false, texto: j.erro || "Token do Tiny não configurado." });
       else if (j.erro && status !== 200) setMsg({ ok: false, texto: j.erro });
-      else setMsg(j.existe ? { ok: false, texto: `O SKU ${form.sku} já existe no Tiny (${j.existente?.nome}). Use outro SKU.` } : { ok: true, texto: `O SKU ${form.sku} está livre no Tiny.` });
+      else if (j.existe) { const l: any[] = j.existentes || [j.existente]; setMsg({ ok: false, texto: `${l.length === 1 ? "O SKU" : "Os SKUs"} ${l.map((x) => x?.sku || form.sku).join(", ")} já ${l.length === 1 ? "existe" : "existem"} no Tiny (${l[0]?.nome}). Nada será criado.` }); }
+      else setMsg({ ok: true, texto: temVariacoes ? `O SKU pai ${form.sku} e as ${form.variacoes.length} variações estão livres no Tiny.` : `O SKU ${form.sku} está livre no Tiny.` });
     } catch (e: any) { setMsg({ ok: false, texto: String(e?.message || e) }); }
     setOcupado("");
   }
@@ -99,13 +105,13 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
       const urls = await subirFotos();
       setOcupado("Criando o produto no Tiny…");
       const { j } = await chamar({ acao: "enviar", confirmar: true, form, imagens: urls });
-      if (j.ok) { setMsg({ ok: true, texto: `Produto ${j.sku} criado no Tiny${j.id ? " (id " + j.id + ")" : ""}, com ${urls.length} foto(s). Confira no cadastro de produtos do Tiny.` }); setConfirmo(false); }
+      if (j.ok) { setMsg({ ok: true, texto: `Produto ${j.sku} criado no Tiny${j.id ? " (id " + j.id + ")" : ""}${j.variacoes ? `, com ${j.variacoes} variação(ões)` : ""} e ${urls.length} foto(s). Confira no cadastro de produtos do Tiny.` }); setConfirmo(false); }
       else setMsg({ ok: false, texto: j.erro || "Não consegui criar o produto." });
     } catch (e: any) { setMsg({ ok: false, texto: String(e?.message || e) }); }
     setOcupado("");
   }
 
-  const campoInput = ({ k, titulo, placeholder }: { k: keyof FormTiny; titulo: string; placeholder?: string }) => (   // função (não componente): um componente criado aqui perderia o foco a cada letra
+  const campoInput = ({ k, titulo, placeholder }: { k: CampoTexto; titulo: string; placeholder?: string }) => (   // função (não componente): um componente criado aqui perderia o foco a cada letra
     <div key={k}>
       <label className={rotulo}>{titulo}</label>
       <input data-st-campo={k} value={form[k]} onChange={(e) => mudar(k, e.target.value)} placeholder={placeholder} className={campo} />
@@ -115,10 +121,10 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   return (
     <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-5" data-gi-subir>
       <div>
-        <h2 className="text-lg font-semibold text-purple-400">Subir produto ao Tiny <span className="text-xs font-normal text-amber-300 ml-2">teste</span></h2>
+        <h2 className="text-lg font-semibold text-purple-400">Subir produto ao Tiny</h2>
         <p className="text-xs text-gray-400 mt-1 max-w-3xl">
-          Escolha um produto do catálogo, informe o SKU novo, confira os dados e marque as fotos. As fotos geradas na aba Gerar imagens aparecem aqui já marcadas (sub-aba Imagens).
-          O produto é criado no Tiny como simples e ativo; se o SKU já existir, nada é criado.
+          Escolha um produto do catálogo: o SKU do pai e as variações (SKU completo, cor, tamanho) entram sozinhos, como na planilha do Tiny. Confira os dados e marque as fotos.
+          As fotos geradas na sub-aba Imagens aparecem aqui já marcadas. O produto é criado ativo; se algum SKU já existir no Tiny, nada é criado.
         </p>
         <p data-st-status className={`text-xs mt-2 ${configurado === false ? "text-red-300" : "text-gray-500"}`}>
           {configurado === null ? "Verificando a conexão com o Tiny…" : configurado ? "Conexão com o Tiny configurada." : "O token do Tiny ainda não está configurado no servidor (variável TINY_API_TOKEN na Vercel). Dá para preencher e ver a prévia, mas não enviar."}
@@ -138,7 +144,9 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
       {produtoId && (
         <>
           <div className="grid md:grid-cols-2 gap-3">
-            {campoInput({ k: "sku", titulo: "Código (SKU) do produto novo *", placeholder: "Ex.: 22700042001" })}
+            {temVariacoes
+              ? <div data-st-sku-pai><label className={rotulo}>SKU do pai (automático)</label><div className={`${campo} font-mono`}>{form.sku}</div></div>
+              : campoInput({ k: "sku", titulo: "Código (SKU) *", placeholder: "Ex.: 22700" })}
             {campoInput({ k: "nome", titulo: "Nome *" })}
             {campoInput({ k: "preco", titulo: "Preço de venda (R$) *", placeholder: "49,90" })}
             {campoInput({ k: "precoPromocional", titulo: "Preço promocional (R$)" })}
@@ -158,6 +166,29 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
             <div className="md:col-span-2"><label className={rotulo}>Descrição complementar</label>
               <textarea data-st-campo="descricaoComplementar" value={form.descricaoComplementar} onChange={(e) => mudar("descricaoComplementar", e.target.value)} rows={4} className={campo} /></div>
           </div>
+
+          {temVariacoes ? (
+            <div data-st-variacoes>
+              <p className={rotulo}>Variações ({form.variacoes.length}): o SKU completo de cada filho vem do cadastro</p>
+              <div className="overflow-x-auto rounded-lg border border-gray-800">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#1b1f38] text-gray-400"><tr><th className="p-2">SKU</th><th className="p-2">Variação</th><th className="p-2">Preço (R$)</th><th className="p-2">GTIN/EAN</th></tr></thead>
+                  <tbody className="divide-y divide-gray-800">
+                    {form.variacoes.map((v, i) => (
+                      <tr key={v.sku + i} data-st-variacao={v.sku}>
+                        <td className="p-2 font-mono text-white whitespace-nowrap">{v.sku}</td>
+                        <td className="p-2 text-gray-300">{rotuloGrade(v)}</td>
+                        <td className="p-2"><input data-st-var-preco={v.sku} value={v.preco} onChange={(e) => mudarVariacao(i, "preco", e.target.value)} placeholder={form.preco} className={`${campo} !py-1 !px-2 w-28`} /></td>
+                        <td className="p-2"><input data-st-var-gtin={v.sku} value={v.gtin} onChange={(e) => mudarVariacao(i, "gtin", e.target.value)} className={`${campo} !py-1 !px-2 w-40`} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <p data-st-sem-variacoes className="text-xs text-amber-300">Este produto não tem as variações guardadas (veio sem o cadastro completo do Tiny). Ele sobe como produto simples com o SKU acima. Para subir pai e variações, gere a planilha do Tiny em Novos Cadastros e escolha o produto de novo.</p>
+          )}
 
           <div>
             <p className={rotulo}>Fotos ({marcadas.length} de até {MAX_FOTOS_TINY})</p>

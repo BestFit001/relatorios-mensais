@@ -601,7 +601,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         {msg && <div data-gi-msg className="bg-amber-950/40 border border-amber-800/60 text-amber-200 text-sm rounded-xl p-4">{msg}</div>}
         {ocupado && <div data-gi-ocupado className="bg-purple-950/40 border border-purple-800/60 text-purple-200 text-sm rounded-xl p-4">{ocupado}</div>}
 
-        <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3">
+        <div hidden={modo === "subir"} className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3">
           <label className="text-xs text-gray-400 block">Marca</label>
           <div className="flex flex-wrap gap-3 items-center">
             <select data-gi-marca value={marca} onChange={(e) => setMarca(e.target.value)} className={campo + " max-w-xs"}>

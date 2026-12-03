@@ -55,6 +55,8 @@ export async function POST(req: Request) {
   if (acao === "status") return json({ configurado: !!token });
 
   const f: FormTiny = { ...FORM_TINY_VAZIO, ...(c?.form || {}) };
+  if (!Array.isArray(f.variacoes)) f.variacoes = [];
+  if (f.variacoes.length > 100) return json({ erro: "Variações demais para um envio só (máximo 100)." }, 400);
   const imagens: string[] = (Array.isArray(c?.imagens) ? c.imagens : []).map(String);
   const prefixo = `${supabaseUrl}/storage/v1/object/public/`;
   if (imagens.some((u) => !u.startsWith(prefixo))) return json({ erro: "As fotos precisam estar no armazenamento do app." }, 400);
@@ -64,15 +66,21 @@ export async function POST(req: Request) {
   if (!token) return json({ erro: "O token do Tiny não está configurado no servidor (variável TINY_API_TOKEN).", configurado: false }, 503);
 
   try {
-    const existente = await acharPorSku(f.sku, token);
-    if (acao === "verificar") return json({ configurado: true, existe: !!existente, existente });
+    // confere o pai e cada variação: se qualquer SKU já existir no Tiny, nada é criado
+    const existentes: { sku: string; id: string; nome: string }[] = [];
+    for (const sku of [f.sku, ...f.variacoes.map((v) => v.sku)]) {
+      const achado = await acharPorSku(sku, token);
+      if (achado) existentes.push({ sku, ...achado });
+    }
+    const existente = existentes[0] || null;
+    if (acao === "verificar") return json({ configurado: true, existe: existentes.length > 0, existente, existentes });
     if (acao !== "enviar") return json({ erro: "Ação desconhecida." }, 400);
     if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
-    if (existente) return json({ erro: `O SKU ${f.sku} já existe no Tiny (${existente.nome}). Nada foi criado.`, existe: true, existente }, 409);
+    if (existentes.length) return json({ erro: `${existentes.length === 1 ? "O SKU" : "Os SKUs"} ${existentes.map((x) => x.sku).join(", ")} já ${existentes.length === 1 ? "existe" : "existem"} no Tiny (${existentes[0].nome}). Nada foi criado.`, existe: true, existente, existentes }, 409);
     const resp = await chamarTiny("produto.incluir.php", { produto: JSON.stringify({ produtos: [{ produto: montarProdutoTiny(f, imagens) }] }) }, token);
     const r = lerRetornoIncluir(resp);
     if (!r.ok) return json({ erro: "O Tiny não criou o produto: " + r.erros.join(" | "), erros: r.erros }, 422);
-    return json({ ok: true, id: r.id, sku: f.sku });
+    return json({ ok: true, id: r.id, sku: f.sku, variacoes: f.variacoes.length });
   } catch (e: any) {
     return json({ erro: String(e?.message || e).replace(token, "***") }, 502);
   }
