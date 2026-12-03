@@ -1,5 +1,5 @@
 // Envia um produto ao Tiny pela API 2 (produto.incluir). O token fica SÓ na variável de ambiente TINY_API_TOKEN do servidor (nunca no código,
-// no banco nem na resposta). Só admin envia; antes de criar, confere se o SKU já existe; as fotos têm de estar no armazenamento público do app.
+// no banco nem na resposta). Quem tem acesso à aba (e os administradores) envia; antes de criar, confere se o SKU já existe; as fotos têm de estar no armazenamento público do app.
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../../lib/perfis";
@@ -15,11 +15,14 @@ const supabase = createClient(supabaseUrl, process.env.NEXT_PUBLIC_SUPABASE_ANON
 
 const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status });
 
-async function ehAdmin(email: any): Promise<boolean> {
+/** Pode subir produto quem tem acesso à sub-aba (permissão "/gerador-imagens", a mesma das Imagens) e os administradores, que veem todas as abas. */
+async function podeSubir(email: any): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return false;
-  const { data } = await supabase.from("usuarios_permissoes").select("email,perfil").ilike("email", e).limit(1);
-  return acessoTotal((data as any[])?.[0]?.perfil);
+  const { data } = await supabase.from("usuarios_permissoes").select("email,perfil,paginas_permitidas").ilike("email", e).limit(1);
+  const u = (data as any[])?.[0];
+  if (!u) return false;
+  return acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && u.paginas_permitidas.includes("/gerador-imagens"));
 }
 
 async function chamarTiny(metodo: string, params: Record<string, string>, token: string) {
@@ -45,7 +48,7 @@ async function acharPorSku(sku: string, token: string): Promise<{ id: string; no
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await ehAdmin(c?.email))) return json({ erro: "Só administradores podem subir produto ao Tiny." }, 403);
+  if (!(await podeSubir(c?.email))) return json({ erro: "Você não tem acesso a subir produto ao Tiny. Peça a liberação da aba Imagens / Subir ao Tiny ao administrador." }, 403);
   const token = process.env.TINY_API_TOKEN || "";
   const acao = String(c?.acao || "");
 
