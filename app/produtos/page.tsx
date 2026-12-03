@@ -8,16 +8,18 @@ import Navbar from "../components/Navbar";
 import NovosCadastros from "./NovosCadastros";
 import Padronizacao from "../padronizacao/PadronizacaoTela";
 import GeradorImagens from "../gerador-imagens/GeradorTela";
+import Finalizados from "./Finalizados";
 import { lerSessao } from "../../lib/sessaoUsuario";
 import { acessoTotal } from "../../lib/perfis";
 
-type Secao = "novos" | "padronizacao" | "imagens" | "subir";
+type Secao = "novos" | "padronizacao" | "imagens" | "subir" | "finalizados";
 // a permissão de cada sub-aba é a das telas antigas, para não mexer no que cada pessoa já tinha liberado
 const SECOES: { id: Secao; rotulo: string; rota: string }[] = [
   { id: "novos", rotulo: "📝 Novos cadastros", rota: "/produtos" },
   { id: "padronizacao", rotulo: "🧬 Padronização IA", rota: "/padronizacao" },
   { id: "imagens", rotulo: "🖼️ Imagens", rota: "/gerador-imagens" },
   { id: "subir", rotulo: "🚀 Subir ao Tiny (API)", rota: "/gerador-imagens" },
+  { id: "finalizados", rotulo: "✅ Finalizados", rota: "/gerador-imagens" },
 ];
 
 export default function ProdutosUnificado() {
@@ -82,7 +84,10 @@ export default function ProdutosUnificado() {
         )}
         {/* Imagens e Subir ao Tiny dividem o mesmo gerador: as fotos e as imagens geradas aparecem no envio sem subir de novo */}
         {pronto && (foi("imagens") || foi("subir")) && (liberadas.includes("imagens") || liberadas.includes("subir")) && (
-          <div hidden={!noGerador} data-painel="gerador"><GeradorImagens embutido modo={secao === "subir" ? "subir" : "imagens"} recarregar={catalogo} /></div>
+          <div hidden={!noGerador} data-painel="gerador"><GeradorImagens embutido modo={secao === "subir" ? "subir" : "imagens"} recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>
+        )}
+        {pronto && liberadas.includes("finalizados") && foi("finalizados") && (
+          <div hidden={secao !== "finalizados"} data-painel="finalizados"><Finalizados recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>
         )}
       </div>
     </div>

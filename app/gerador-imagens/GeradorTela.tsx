@@ -17,16 +17,18 @@ import { MARCA_PADRAO, TABELA_CATALOGO } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
+import { adotarFotos, baixarFoto, excluirFotosDoBanco, listarFotosDoProduto, salvarFotoNoBanco, type FotoBanco } from "../../lib/bancoImagens";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
 
-interface FotoEnviada extends Foto { url: string; nome: string }
+/** dbId/produtoId: a foto já está guardada no banco de imagens (e de qual produto). */
+interface FotoEnviada extends Foto { url: string; nome: string; dbId?: string; dbCaminho?: string; produtoId?: string | null }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
-interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null }
+interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null; enviado_tiny_em?: string | null }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
 interface AjusteMedidas { foto?: number; corpo?: CaixaFrac; edicao?: EdicaoMedidas; enquadre?: AjusteEnquadre }
@@ -117,7 +119,7 @@ function fotoParaRecorte(f: Foto): { base64: string; mime: string } {
 }
 
 /** Gerador de imagens. `embutido`: sub-aba de Novos Cadastros (sem menu nem moldura). `modo="subir"` mostra o envio ao Tiny por API (usa as fotos e imagens deste gerador). */
-export default function GeradorImagensPage({ embutido = false, modo = "imagens", recarregar = 0 }: { embutido?: boolean; modo?: "imagens" | "subir"; recarregar?: number }) {
+export default function GeradorImagensPage({ embutido = false, modo = "imagens", recarregar = 0, onCatalogoAtualizado }: { embutido?: boolean; modo?: "imagens" | "subir"; recarregar?: number; onCatalogoAtualizado?: () => void }) {
   const [abaInterna, setAba] = useState<"gerar" | "padrao">("gerar");
   const aba: "gerar" | "padrao" | "subir" = modo === "subir" ? "subir" : abaInterna;
   const [produtos, setProdutos] = useState<ProdutoLista[]>([]);
@@ -138,6 +140,13 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   const [sku, setSku] = useState("");
   const [medidas, setMedidas] = useState<MedidasProduto>({});
   const [resultados, setResultados] = useState<Resultado[]>([]);
+  // banco de imagens: fotos e imagens geradas ficam guardadas por produto até serem excluídas em Finalizados
+  const [versaoFotos, setVersaoFotos] = useState(0);        // sobe quando o banco muda (a aba Subir relê a lista)
+  const [salvandoFotos, setSalvandoFotos] = useState(0);    // quantas estão sendo guardadas agora
+  const salvoBlobs = useRef(new WeakSet<Blob>());           // imagens geradas já guardadas (ou em guarda)
+  const geradasDb = useRef(new Map<number, FotoBanco>());  // posição -> imagem guardada
+  const modeloIdRef = useRef<string | null>(null);
+  const fotosRef = useRef<FotoEnviada[]>([]);
   const [ajustes, setAjustes] = useState<Record<number, AjusteMedidas>>({});
   const ajustesRef = useRef<Record<number, AjusteMedidas>>({}); // espelho síncrono de `ajustes` (vários movimentos do controle seguidos)
   const seqAjuste = useRef<Record<number, number>>({}); // só o último pedido de cada imagem vale
@@ -232,11 +241,13 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
 
   // ───────── produto (catálogo da Padronização IA): medidas e benefícios ─────────
   async function carregarProdutos() {
-    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios,preco,ncm,qtd_variacoes").order("marca").order("titulo");
+    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,chave,titulo,marca,sku,categoria,altura,largura,comprimento,beneficios,preco,ncm,qtd_variacoes,enviado_tiny_em").order("marca").order("titulo");
     if (error) { setMsg("Não consegui ler a lista de produtos: " + error.message); return; }
     setProdutos((data || []) as ProdutoLista[]);
   }
   useEffect(() => { carregarProdutos(); }, []);
+  useEffect(() => { modeloIdRef.current = modeloId || null; }, [modeloId]);
+  fotosRef.current = fotos;
   // a tela única avisa quando o catálogo mudou em outra sub-aba (cadastro novo, importação na Padronização)
   useEffect(() => { if (recarregar) { carregarProdutos(); carregarMarcas(marca); if (marca) carregarModelos(marca, true); } }, [recarregar]);
   async function carregarModelos(m: string, manter = false) {
@@ -247,8 +258,36 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     setModelos((data || []) as ModeloLinha[]);
   }
   const modeloAtual = useMemo(() => modelos.find((x) => x.id === modeloId) || null, [modelos, modeloId]);
+  /** Liga ao produto as fotos que a pessoa subiu antes de escolhê-lo, tira da tela as de outro produto (continuam guardadas) e traz de volta o que já estava guardado. */
+  async function vincularERestaurar(id: string) {
+    try {
+      const atuais = fotosRef.current;
+      const avulsas = atuais.filter((f) => f.dbId && !f.produtoId);
+      if (avulsas.length) await adotarFotos(supabase, avulsas.map((f) => f.dbId!), id);
+      setFotos((l) => l.flatMap((f) => { if (f.produtoId && f.produtoId !== id) { URL.revokeObjectURL(f.url); return []; } return [f.dbId && !f.produtoId ? { ...f, produtoId: id } : f]; }));
+      const guardadas = await listarFotosDoProduto(supabase, id);
+      if (modeloIdRef.current !== id) return;
+      const jaTem = new Set(atuais.map((f) => f.dbId).filter(Boolean));
+      const novas: FotoEnviada[] = [];
+      for (const g of guardadas.filter((x) => x.origem === "original" && !jaTem.has(x.id)).slice(0, Math.max(0, MAX_FOTOS - (atuais.length - atuais.filter((f) => f.produtoId && f.produtoId !== id).length)))) {
+        const f = await carregarFoto(await baixarFoto(g)); novas.push({ ...f, nome: g.nome, dbId: g.id, dbCaminho: g.caminho, produtoId: id });
+      }
+      const geradas: Resultado[] = [];
+      for (const g of guardadas.filter((x) => x.origem === "gerada" && x.posicao !== null)) {
+        const arq = await baixarFoto(g); const f = await carregarFoto(arq);
+        salvoBlobs.current.add(arq); geradasDb.current.set(g.posicao as number, g);
+        geradas.push({ posicao: g.posicao as number, nome: padroes.find((p) => p.posicao === g.posicao)?.nome || `Imagem ${g.posicao}`, arquivo: g.nome, url: f.url, blob: arq, largura: f.largura, altura: f.altura } as Resultado);
+      }
+      if (modeloIdRef.current !== id) return;
+      if (novas.length) setFotos((l) => [...l, ...novas]);
+      if (geradas.length) setResultados(geradas.sort((a, b) => a.posicao - b.posicao));
+      if (novas.length || geradas.length) setMsg(`Recuperei do banco de imagens ${novas.length} foto(s) e ${geradas.length} imagem(ns) gerada(s) deste produto.`);
+    } catch (e: any) { setMsg("Não consegui ler as fotos guardadas deste produto: " + (e?.message || e)); }
+  }
   async function escolherModelo(id: string) {
     setModeloId(id); setMsg(""); setResultados([]);
+    modeloIdRef.current = id || null; geradasDb.current = new Map();
+    if (id) vincularERestaurar(id);
     const m = modelos.find((x) => x.id === id);
     if (!m) { setDadosModelo(DADOS_VAZIOS); return; }
     const num = (v: any) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -305,9 +344,47 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       }
       setFotos((atual) => [...atual, ...novas]); setResultados([]);
       concluirTarefa(tarefa, `${novas.length} foto(s) prontas`);
+      novas.forEach((f, i) => guardarOriginal(aceitas[i], f.url));
     } catch (err: any) { setMsg("Não consegui abrir uma das fotos: " + (err?.message || err)); falharTarefa(tarefa, "Não consegui abrir uma das fotos: " + (err?.message || err)); }
   }
-  function removerFoto(i: number) { setFotos((f) => { URL.revokeObjectURL(f[i].url); return f.filter((_, k) => k !== i); }); setResultados([]); }
+  /** Guarda a foto original no banco de imagens (em segundo plano: a foto já pode ser usada na tela). */
+  function guardarOriginal(arquivo: File, url: string) {
+    setSalvandoFotos((n) => n + 1);
+    // copia os bytes para a memória antes de enviar: um arquivo do disco que muda ou some no meio do envio derrubaria o upload
+    arquivo.arrayBuffer().then((bytes) => salvarFotoNoBanco(supabase, { produtoId: modeloIdRef.current, origem: "original", nome: arquivo.name, blob: new Blob([bytes], { type: arquivo.type }) }))
+      .then(async (row) => {
+        if (!fotosRef.current.some((x) => x.url === url)) { await excluirFotosDoBanco(supabase, [row]); return; }   // foi removida enquanto guardava
+        setFotos((l) => l.map((x) => (x.url === url ? { ...x, dbId: row.id, dbCaminho: row.caminho, produtoId: row.produto_id } : x))); setVersaoFotos((v) => v + 1);
+      })
+      .catch((err) => setMsg(`Não consegui guardar a foto ${arquivo.name} no banco de imagens (ela segue disponível nesta tela): ${err?.message || err}`))
+      .finally(() => setSalvandoFotos((n) => n - 1));
+  }
+  function removerFoto(i: number) {
+    const f = fotos[i];
+    if (f?.dbId) excluirFotosDoBanco(supabase, [{ id: f.dbId, caminho: f.dbCaminho || "" }]).then(() => setVersaoFotos((v) => v + 1));
+    setFotos((l) => { URL.revokeObjectURL(l[i].url); return l.filter((_, k) => k !== i); }); setResultados([]);
+  }
+  // as imagens geradas (e as editadas depois) são guardadas sozinhas, uma por posição: a nova substitui a anterior
+  useEffect(() => {
+    const pend = resultados.filter((r) => r.blob && r.url && !r.erro && !r.travada && !salvoBlobs.current.has(r.blob));
+    if (!pend.length) return;
+    const t = setTimeout(async () => {
+      pend.forEach((r) => salvoBlobs.current.add(r.blob!));
+      setSalvandoFotos((n) => n + pend.length);
+      const produtoId = modeloIdRef.current;
+      for (const r of pend) {
+        try {
+          const velho = geradasDb.current.get(r.posicao);
+          const row = await salvarFotoNoBanco(supabase, { produtoId, origem: "gerada", nome: r.arquivo || r.nome, posicao: r.posicao, blob: r.blob! });
+          geradasDb.current.set(r.posicao, row);
+          if (velho) await excluirFotosDoBanco(supabase, [velho]);
+        } catch (e: any) { salvoBlobs.current.delete(r.blob!); setMsg(`Não consegui guardar a imagem “${r.nome}” no banco de imagens: ${e?.message || e}`); }
+        finally { setSalvandoFotos((n) => n - 1); }
+      }
+      setVersaoFotos((v) => v + 1);
+    }, 700);
+    return () => clearTimeout(t);
+  }, [resultados]);
 
   async function buscarMedidas() {
     if (modeloAtual) return; // com modelo escolhido, as medidas vêm dele
@@ -627,6 +704,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
           <>
             <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-4" data-gi-fotos>
               <h2 className="text-lg font-semibold text-purple-400">1. Fotos do produto ({fotos.length}/{MAX_FOTOS})</h2>
+              <p className="text-xs text-gray-400 -mt-2" data-gi-aviso-banco>As fotos e as imagens geradas ficam guardadas no banco de imagens, presas ao produto escolhido, até você excluí-las na sub-aba Finalizados.{salvandoFotos > 0 ? ` Guardando ${salvandoFotos}…` : ""}</p>
               <input data-gi-arquivo type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={escolherFotos} disabled={fotos.length >= MAX_FOTOS}
                 className="block text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-purple-700 file:text-white file:font-semibold file:cursor-pointer" />
               {fotos.length > 0 && (
@@ -908,7 +986,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
           </>
         )}
 
-        {aba === "subir" && <SubirProduto supabase={supabase} produtos={produtos} resultados={resultados} fotos={fotos} />}
+        {aba === "subir" && <SubirProduto supabase={supabase} produtos={produtos} versaoFotos={versaoFotos} salvandoFotos={salvandoFotos} onEnviado={onCatalogoAtualizado} />}
 
         {aba === "padrao" && (
           <div className="space-y-4" data-gi-padrao>

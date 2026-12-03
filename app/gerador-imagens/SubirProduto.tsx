@@ -1,17 +1,19 @@
 "use client";
 // Sub-aba "Subir ao Tiny (API)": pega um produto do catálogo (Padronização IA), junta as fotos do gerador e cria o produto no Tiny pela API.
-// As fotos geradas/enviadas ficam só no navegador; ao subir, vão para o armazenamento público do app e o Tiny baixa de lá.
-import { useEffect, useMemo, useState } from "react";
+// As fotos vêm do banco de imagens (guardadas pelo gerador, por produto, no armazenamento público do app); o Tiny baixa de lá pelo link.
+// Depois do envio o produto vai para a sub-aba Finalizados, onde as fotos podem ser excluídas.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
+import { adotarFotos, listarFotosDoProduto, type FotoBanco } from "../../lib/bancoImagens";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, formDoProduto, montarProdutoTiny, validarFormTiny, type FormTiny, type VariacaoTiny } from "../../lib/tinyProduto";
 
 type CampoTexto = Exclude<keyof FormTiny, "variacoes">;
 
-interface Item { chave: string; origem: "gerada" | "original"; nome: string; url: string; blob?: Blob }
 type Props = {
-  supabase: any; produtos: { id: string; titulo: string; marca: string; sku: string | null }[];
-  resultados: { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; erro?: string }[];
-  fotos: { url: string; nome: string }[];
+  supabase: any; produtos: { id: string; titulo: string; marca: string; sku: string | null; enviado_tiny_em?: string | null }[];
+  versaoFotos: number;      // sobe quando o gerador guarda ou apaga uma foto
+  salvandoFotos: number;    // fotos ainda sendo guardadas pelo gerador
+  onEnviado?: () => void;   // avisa a tela única que o produto foi para Finalizados
 };
 
 const campo = "bg-[#0d0f18] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-full";
@@ -19,9 +21,8 @@ const botao = "px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer disable
 const rotulo = "block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1";
 
 const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
-const extensao = (tipo: string) => (/png/.test(tipo) ? "png" : /webp/.test(tipo) ? "webp" : "jpg");
 
-export default function SubirProduto({ supabase, produtos, resultados, fotos }: Props) {
+export default function SubirProduto({ supabase, produtos, versaoFotos, salvandoFotos, onEnviado }: Props) {
   const [busca, setBusca] = useState("");
   const [produtoId, setProdutoId] = useState("");
   const [form, setForm] = useState<FormTiny>(FORM_TINY_VAZIO);
@@ -33,12 +34,22 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const [previa, setPrevia] = useState("");
 
-  const itens: Item[] = useMemo(() => [
-    ...resultados.filter((r) => r.blob && r.url && !r.erro).map((r) => ({ chave: "g" + r.posicao, origem: "gerada" as const, nome: r.arquivo || r.nome, url: r.url!, blob: r.blob })),
-    ...fotos.map((f, i) => ({ chave: "o" + i, origem: "original" as const, nome: f.nome, url: f.url })),
-  ], [resultados, fotos]);
-  // fotos geradas entram marcadas; as originais, não (a pessoa marca o que quiser)
-  useEffect(() => { setEscolhidas(new Set(itens.filter((i) => i.origem === "gerada").map((i) => i.chave))); }, [itens.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // fotos guardadas no banco de imagens: as do produto escolhido e as avulsas (subidas antes de escolher o produto)
+  const [itens, setItens] = useState<FotoBanco[]>([]);
+  const conhecidas = useRef(new Set<string>());
+  useEffect(() => {
+    if (!produtoId || salvandoFotos > 0) return;
+    let vivo = true;
+    listarFotosDoProduto(supabase, produtoId, true).then((l) => {
+      if (!vivo) return;
+      setItens(l);
+      // as imagens geradas novas entram marcadas; as originais, não (a pessoa marca o que quiser)
+      const novas = l.filter((x) => !conhecidas.current.has(x.id) && x.origem === "gerada").map((x) => x.id);   // fora do setState: ele roda duas vezes em modo estrito
+      l.forEach((x) => conhecidas.current.add(x.id));
+      setEscolhidas((atual) => new Set([...[...atual].filter((id) => l.some((x) => x.id === id)), ...novas]));
+    }).catch((e) => setMsg({ ok: false, texto: "Não consegui ler as fotos do banco de imagens: " + (e?.message || e) }));
+    return () => { vivo = false; };
+  }, [produtoId, versaoFotos, salvandoFotos, supabase]);
 
   useEffect(() => {
     fetch("/api/tiny/produto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "status", email: emailLogado() }) })
@@ -47,11 +58,11 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
 
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
-    return produtos.filter((p) => !q || `${p.titulo} ${p.marca} ${p.sku || ""}`.toLowerCase().includes(q)).slice(0, 200);
+    return produtos.filter((p) => !p.enviado_tiny_em).filter((p) => !q || `${p.titulo} ${p.marca} ${p.sku || ""}`.toLowerCase().includes(q)).slice(0, 200);
   }, [produtos, busca]);
 
   async function escolherProduto(id: string) {
-    setProdutoId(id); setMsg(null); setPrevia(""); setConfirmo(false);
+    setProdutoId(id); setMsg(null); setPrevia(""); setConfirmo(false); setItens([]); setEscolhidas(new Set()); conhecidas.current = new Set();
     if (!id) { setForm(FORM_TINY_VAZIO); return; }
     const { data, error } = await supabase.from("padroes_anuncios").select("*").eq("id", id).limit(1);
     if (error || !data?.[0]) { setMsg({ ok: false, texto: "Não consegui ler o produto: " + (error?.message || "não encontrado") }); return; }
@@ -61,29 +72,13 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   const mudarVariacao = (i: number, k: "preco" | "gtin", v: string) => { setForm((f) => ({ ...f, variacoes: f.variacoes.map((x, j) => (j === i ? { ...x, [k]: v } : x)) })); setPrevia(""); setConfirmo(false); };
   const temVariacoes = form.variacoes.length > 0;
   const rotuloGrade = (v: VariacaoTiny) => Object.entries(v.grade).map(([k, x]) => `${k}: ${x}`).join(" · ");
-  const marcadas = itens.filter((i) => escolhidas.has(i.chave));
+  const marcadas = itens.filter((i) => escolhidas.has(i.id));
   const problemas = validarFormTiny(form, marcadas.map((i) => i.url));
 
   async function chamar(corpo: any) {
     const r = await fetch("/api/tiny/produto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, email: emailLogado() }) });
     return { status: r.status, j: await r.json().catch(() => ({})) };
   }
-  /** Sobe as fotos marcadas para o armazenamento do app e devolve as URLs públicas, na ordem. */
-  async function subirFotos(): Promise<string[]> {
-    const urls: string[] = [];
-    const pasta = `tiny-produtos/${form.sku.trim().replace(/[^\w.-]+/g, "_")}/${Date.now()}`;
-    for (let i = 0; i < marcadas.length; i++) {
-      const m = marcadas[i];
-      setOcupado(`Enviando as fotos… (${i + 1} de ${marcadas.length})`);
-      const blob = m.blob || (await (await fetch(m.url)).blob());
-      const caminho = `${pasta}/${String(i + 1).padStart(2, "0")}.${extensao(blob.type)}`;
-      const { error } = await supabase.storage.from("anexos").upload(caminho, blob, { contentType: blob.type || "image/jpeg", upsert: false });
-      if (error) throw new Error("Não consegui enviar a foto " + (i + 1) + ": " + error.message);
-      urls.push(supabase.storage.from("anexos").getPublicUrl(caminho).data.publicUrl);
-    }
-    return urls;
-  }
-
   const mostrarPrevia = () => setPrevia(JSON.stringify({ produtos: [{ produto: montarProdutoTiny(form, marcadas.map((_, i) => `(foto ${i + 1}: o link público é gerado ao enviar)`)) }] }, null, 2));
 
   async function conferir() {
@@ -100,13 +95,22 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
   }
 
   async function enviar() {
-    setOcupado("Enviando as fotos…"); setMsg(null);
+    setOcupado("Criando o produto no Tiny…"); setMsg(null);
     try {
-      const urls = await subirFotos();
-      setOcupado("Criando o produto no Tiny…");
+      const urls = marcadas.map((m) => m.url);   // já estão no armazenamento público do app: o Tiny baixa de lá
       const { j } = await chamar({ acao: "enviar", confirmar: true, form, imagens: urls });
-      if (j.ok) { setMsg({ ok: true, texto: `Produto ${j.sku} criado no Tiny${j.id ? " (id " + j.id + ")" : ""}${j.variacoes ? `, com ${j.variacoes} variação(ões)` : ""} e ${urls.length} foto(s). Confira no cadastro de produtos do Tiny.` }); setConfirmo(false); }
-      else setMsg({ ok: false, texto: j.erro || "Não consegui criar o produto." });
+      if (j.ok) {
+        // o produto vai para Finalizados; as fotos avulsas usadas passam a ser dele
+        try {
+          await adotarFotos(supabase, marcadas.filter((m) => !m.produto_id).map((m) => m.id), produtoId);
+          const { error } = await supabase.from("padroes_anuncios").update({ enviado_tiny_em: new Date().toISOString(), tiny_id: j.id ? String(j.id) : null, fotos_excluidas_em: null }).eq("id", produtoId);
+          if (error) throw new Error(error.message);
+          setMsg({ ok: true, texto: `Produto ${j.sku} criado no Tiny${j.id ? " (id " + j.id + ")" : ""}${j.variacoes ? `, com ${j.variacoes} variação(ões)` : ""} e ${urls.length} foto(s). Ele foi para a sub-aba Finalizados.` });
+          setProdutoId(""); setForm(FORM_TINY_VAZIO); setItens([]); setConfirmo(false); onEnviado?.();
+        } catch (e: any) {
+          setMsg({ ok: true, texto: `Produto ${j.sku} criado no Tiny, mas não consegui marcá-lo como finalizado (${e?.message || e}). Ele continua nesta lista: não envie de novo, o SKU já existe no Tiny.` });
+        }
+      } else setMsg({ ok: false, texto: j.erro || "Não consegui criar o produto." });
     } catch (e: any) { setMsg({ ok: false, texto: String(e?.message || e) }); }
     setOcupado("");
   }
@@ -131,9 +135,11 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
         </p>
       </div>
 
+      {msg && <p data-st-msg className={`text-sm rounded-lg p-3 border ${msg.ok ? "text-emerald-300 border-emerald-800 bg-emerald-950/30" : "text-red-300 border-red-900 bg-red-950/30"}`}>{msg.texto}</p>}
+
       <div className="grid md:grid-cols-2 gap-3">
         <div><label className={rotulo}>Buscar produto</label><input data-st-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Título, marca ou SKU" className={campo} /></div>
-        <div><label className={rotulo}>Produto da base ({filtrados.length})</label>
+        <div><label className={rotulo}>Produtos a enviar ({filtrados.length})</label>
           <select data-st-produto value={produtoId} onChange={(e) => escolherProduto(e.target.value)} className={campo}>
             <option value="">Escolha…</option>
             {filtrados.map((p) => <option key={p.id} value={p.id}>{p.titulo} · {p.marca}{p.sku ? ` · ${p.sku}` : ""}</option>)}
@@ -191,16 +197,16 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
           )}
 
           <div>
-            <p className={rotulo}>Fotos ({marcadas.length} de até {MAX_FOTOS_TINY})</p>
-            {itens.length === 0 ? <p className="text-xs text-gray-500" data-st-sem-fotos>Nenhuma foto ainda: gere as imagens na aba Gerar imagens ou envie fotos lá. Dá para subir o produto sem fotos.</p> : (
+            <p className={rotulo}>Fotos do banco de imagens ({marcadas.length} de até {MAX_FOTOS_TINY}){salvandoFotos > 0 ? ` · guardando ${salvandoFotos}…` : ""}</p>
+            {itens.length === 0 ? <p className="text-xs text-gray-500" data-st-sem-fotos>Nenhuma foto guardada para este produto: gere as imagens (ou envie fotos) na sub-aba Imagens, escolhendo este produto. Dá para subir o produto sem fotos.</p> : (
               <div className="flex flex-wrap gap-3">
                 {itens.map((i) => {
-                  const on = escolhidas.has(i.chave);
+                  const on = escolhidas.has(i.id);
                   return (
-                    <label key={i.chave} data-st-foto={i.chave} className={`w-28 cursor-pointer rounded-lg border p-1.5 text-[10px] ${on ? "border-purple-500 bg-purple-950/30" : "border-gray-700"}`}>
+                    <label key={i.id} data-st-foto={i.id} className={`w-28 cursor-pointer rounded-lg border p-1.5 text-[10px] ${on ? "border-purple-500 bg-purple-950/30" : "border-gray-700"}`}>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={i.url} alt={i.nome} className="w-full h-24 object-cover rounded" />
-                      <span className="flex items-center gap-1 mt-1 text-gray-300"><input type="checkbox" checked={on} onChange={() => { const n = new Set(escolhidas); on ? n.delete(i.chave) : n.add(i.chave); setEscolhidas(n); setPrevia(""); }} />{i.origem === "gerada" ? "Gerada" : "Original"}</span>
+                      <span className="flex items-center gap-1 mt-1 text-gray-300"><input type="checkbox" checked={on} onChange={() => { const n = new Set(escolhidas); on ? n.delete(i.id) : n.add(i.id); setEscolhidas(n); setPrevia(""); }} />{i.origem === "gerada" ? "Gerada" : "Original"}</span>
                     </label>
                   );
                 })}
@@ -209,7 +215,6 @@ export default function SubirProduto({ supabase, produtos, resultados, fotos }: 
           </div>
 
           {problemas.length > 0 && <ul data-st-problemas className="text-xs text-amber-300 list-disc pl-5">{problemas.map((p) => <li key={p}>{p}</li>)}</ul>}
-          {msg && <p data-st-msg className={`text-sm rounded-lg p-3 border ${msg.ok ? "text-emerald-300 border-emerald-800 bg-emerald-950/30" : "text-red-300 border-red-900 bg-red-950/30"}`}>{msg.texto}</p>}
           {ocupado && <p data-st-ocupado className="text-sm text-purple-200">{ocupado}</p>}
 
           <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-gray-800">

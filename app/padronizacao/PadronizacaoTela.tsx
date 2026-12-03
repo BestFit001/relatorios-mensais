@@ -406,7 +406,7 @@ export default function PadronizacaoPage({ embutido = false, recarregar = 0, onC
                   padroes.map((p) => (
                     <Fragment key={p.id}>
                     <tr data-padrao={p.id} className={`hover:bg-[#1b1f38]/50 transition ${editandoId === p.id ? "bg-amber-950/20" : ""}`}>
-                      <td className="p-4 font-medium text-white">{p.titulo}{p.sku ? <span className="block text-[11px] font-mono text-gray-500">SKU {p.sku}{p.qtd_variacoes ? ` · ${p.qtd_variacoes} variação(ões)` : ""}{p.ncm ? ` · NCM ${p.ncm}` : ""}</span> : null}</td>
+                      <td className="p-4 font-medium text-white">{p.titulo}{p.enviado_tiny_em ? <span className="ml-2 text-[10px] font-bold text-emerald-300 bg-emerald-950/50 border border-emerald-800 rounded px-1.5 py-0.5">enviado ao Tiny</span> : null}{p.sku ? <span className="block text-[11px] font-mono text-gray-500">SKU {p.sku}{p.qtd_variacoes ? ` · ${p.qtd_variacoes} variação(ões)` : ""}{p.ncm ? ` · NCM ${p.ncm}` : ""}</span> : null}</td>
                       <td className="p-4 text-gray-300">{p.marca}</td>
                       <td className="p-4 text-gray-300 text-xs">
                         {p.categoria && <div className="font-semibold text-purple-300">{p.categoria}</div>}

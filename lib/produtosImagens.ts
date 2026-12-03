@@ -10,7 +10,7 @@ export const MARCA_PADRAO = "BEST FIT";
 /** Tabela do catálogo único. */
 export const TABELA_CATALOGO = "padroes_anuncios";
 /** Colunas leves do catálogo (sem o cadastro completo do Tiny, que é grande e só é lido ao abrir um produto). */
-export const COLUNAS_CATALOGO = "id,titulo,marca,slug,palavras_chave_seo,descricao_seo,descricao_complementar,created_at,categoria,altura,largura,comprimento,peso,sku,preco,ncm,qtd_variacoes";
+export const COLUNAS_CATALOGO = "id,titulo,marca,slug,palavras_chave_seo,descricao_seo,descricao_complementar,created_at,categoria,altura,largura,comprimento,peso,sku,preco,ncm,qtd_variacoes,enviado_tiny_em";
 
 /** Identifica o produto na reimportação (título + marca, sem acento nem caixa): o mesmo produto é atualizado, não duplicado. */
 export const chaveProduto = (titulo: any, marca: any): string => `${norm(titulo)}|${norm(marca || MARCA_PADRAO)}`;
