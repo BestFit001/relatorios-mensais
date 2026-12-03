@@ -18,6 +18,7 @@ import {
   type DadosMes, type KpiConfig, type LinhaKpi, type ResultadoKpi, type SkuExcluido, type VariavelDoMes,
 } from "../../lib/kpi";
 import KpiAntigo from "./KpiAntigo";
+import KpiGestor from "./KpiGestor";
 import { ACUM, PainelAcumulado, PainelAnalista, brl, campo, cartao, dataBR, pct1, Selo } from "./ui";
 import { CAMPO_CONFIG, CAMPO_SKUS, campoMargemDoMes, dadosDoMes, lerConfiguracoes, margemDoMes } from "../../lib/kpiCalculo";
 
@@ -187,12 +188,9 @@ export default function KpiPage() {
           <KpiAntigo db={db} config={config} skus={skus} margens={margens} email={usuario.email} gravar={gravar} recarregar={() => carregar(true)} />
         ))}
 
-        {usuario.admin && secao === "gestor" && (
-          <div className={`${cartao} p-8 text-center space-y-2`} data-secao-vazia={secao}>
-            <p className="text-lg font-bold text-white">KPI gestor</p>
-            <p className="text-sm text-slate-400 max-w-xl mx-auto">Esta sub-aba já está criada e aguarda a explicação de como ela deve funcionar. Assim que você explicar as regras e de onde vêm os números, ela passa a ser montada aqui.</p>
-          </div>
-        )}
+        {usuario.admin && secao === "gestor" && (carregando ? <p className="text-sm text-slate-400 p-10 text-center">Carregando os dados…</p> : (
+          <KpiGestor db={db} config={config} skus={skus} margens={margens} email={usuario.email} gravar={gravar} recarregar={() => carregar(true)} />
+        ))}
 
         {usuario.admin && secao === "analistas" && (
           <div className="flex gap-2" role="tablist" aria-label="Seção" data-telas>

@@ -133,7 +133,7 @@ export function PainelAnalista({ email, r, v, notaBase, periodo, chaves, config,
 }
 
 /** Acumulado: soma dos meses em que a meta já valia, com a conta de cada mês. */
-export function PainelAcumulado({ email, ac, rotulo, abrirMes }: { email: string; ac: { linhas: { mes: string; v: VariavelDoMes; r: ResultadoKpi | null }[]; total: number; maximo: number }; rotulo: string; abrirMes: (m: string) => void }) {
+export function PainelAcumulado({ email, ac, rotulo, abrirMes, textoInicio = "meta começou em" }: { email: string; ac: { linhas: { mes: string; v: VariavelDoMes; r: Pick<ResultadoKpi, "base" | "total" | "maximo"> | null }[]; total: number; maximo: number }; rotulo: string; abrirMes: (m: string) => void; textoInicio?: string }) {
   const p = ac.maximo > 0 ? (ac.total / ac.maximo) * 100 : 0;
   return (
     <div className={`${cartao} p-5 space-y-4`} data-painel-acumulado={email}>
@@ -156,7 +156,7 @@ export function PainelAcumulado({ email, ac, rotulo, abrirMes }: { email: string
                     <td className="py-2 px-2 text-right font-semibold text-white">{brl(l.r.total)}</td>
                     <td className="py-2 pl-2 text-right text-slate-300">{pct1(l.r.maximo > 0 ? (l.r.total / l.r.maximo) * 100 : 0)}</td>
                   </>
-                ) : <td colSpan={3} className="py-2 px-2 text-right text-xs text-slate-500">{l.v.inicio ? `meta começou em ${dataBR(l.v.inicio)}` : "sem meta configurada"}</td>}
+                ) : <td colSpan={3} className="py-2 px-2 text-right text-xs text-slate-500">{l.v.inicio ? `${textoInicio} ${dataBR(l.v.inicio)}` : "sem meta configurada"}</td>}
               </tr>
             ))}
           </tbody>
