@@ -48,7 +48,7 @@ function Kpi({ icone, titulo, valor, detalhe, cor, barra, onClick, dataKpi }: {
 /** Novos Cadastros. `embutido`: usado dentro da tela única (/produtos), que já traz o menu, o título e as sub-abas. */
 export default function NovosCadastros({ embutido = false, onCatalogoAtualizado }: { embutido?: boolean; onCatalogoAtualizado?: () => void }) {
   const router = useRouter();
-  const [subAba, setSubAba] = useState<"pendentes" | "tiny" | "periodo" | "config" | "descricoes">("pendentes");
+  const [subAba, setSubAba] = useState<"pendentes" | "tiny" | "periodo" | "config">("pendentes");
   const [loading, setLoading] = useState(false);
 
   const [dadosPendentes, setDadosPendentes] = useState<any[]>([]);
@@ -843,7 +843,6 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
               ["pendentes", `📝 Pendentes (${dadosPendentes.length})`],
               ["tiny", `📦 Tiny (${cadastrosRealizados.length})`],
               ["periodo", "📊 Período & Gráficos"],
-              ["descricoes", "✨ Descrições IA"],
               ["config", "⚙️ Configurações"],
             ] as [typeof subAba, string][]).map(([id, rotulo]) => (
               <button
@@ -860,7 +859,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
           </div>
 
           {/* Oculta a pesquisa global na aba de descrições */}
-          {subAba !== "descricoes" && (
+          {(
             <div className="flex items-center gap-3">
               <button
                 onClick={() => atualizarTudo(true)}
@@ -1039,109 +1038,6 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
             ocupado={loading}
             setOcupado={setLoading}
           />
-        )}
-
-        {subAba === "descricoes" && (
-          <div className="bg-slate-900/90 rounded-2xl border border-slate-800 shadow-xl p-6 space-y-4">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-slate-800 pb-4">
-              <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Construtor de Descrições Padronizado com IA</h3>
-                <p className="text-xs text-slate-400 mt-1">Gere descrições exatas ou treine a IA com instruções/correções manuais.</p>
-              </div>
-
-              <div className="flex items-center gap-3 flex-wrap">
-                <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-700">
-                  <button
-                    onClick={() => setModoIA("gerar")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${modoIA === "gerar" ? "bg-purple-600 text-white" : "text-slate-400 hover:text-white"}`}
-                  >
-                    Modo Geração
-                  </button>
-                  <button
-                    onClick={() => setModoIA("treinar")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${modoIA === "treinar" ? "bg-purple-600 text-white" : "text-slate-400 hover:text-white"}`}
-                  >
-                    Modo Treinamento / Correção
-                  </button>
-                </div>
-
-                <input
-                  type="text"
-                  value={skuAlvo}
-                  onChange={(e) => setSkuAlvo(e.target.value)}
-                  placeholder="SKU Alvo..."
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white outline-none w-28"
-                />
-                <input
-                  type="text"
-                  value={skuReferencia}
-                  onChange={(e) => setSkuReferencia(e.target.value)}
-                  placeholder="SKU Referência..."
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white outline-none w-28"
-                />
-              </div>
-            </div>
-
-            <div className="bg-slate-950 rounded-xl border border-slate-800 p-4 h-[350px] overflow-y-auto space-y-4">
-              {chatMensagens.map((msg, idx) => (
-                <div key={idx} className={`flex ${msg.remetente === "usuario" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[85%] p-4 rounded-2xl text-xs leading-relaxed ${
-                    msg.remetente === "usuario" ? "bg-purple-600 text-white rounded-br-none" : "bg-slate-900 text-slate-200 border border-slate-800 rounded-bl-none whitespace-pre-wrap font-mono"
-                  }`}>
-                    {msg.texto}
-                  </div>
-                </div>
-              ))}
-              {carregandoIA && (
-                <div className="flex justify-start">
-                  <div className="bg-slate-900 text-slate-400 p-3 rounded-2xl text-xs animate-pulse">
-                    {modoIA === "treinar" ? "Processando instrução de treinamento..." : "Analisando dados/imagem e gerando descrição padronizada..."}
-                  </div>
-                </div>
-              )}
-              {chatMensagens.length === 0 && (
-                <div className="text-center text-slate-500 py-16 text-xs">
-                  {modoIA === "gerar" 
-                    ? "Informe o SKU Alvo, anexe foto se desejar, e solicite a geração da copy." 
-                    : "Digite as regras, o que estava errado ou o formato esperado para treinar a IA."}
-                </div>
-              )}
-            </div>
-
-            <form onSubmit={enviarParaIA} className="flex gap-2 items-center flex-wrap">
-              <label className="bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-4 py-3 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-2">
-                📷 {imagemAnexada ? "Imagem anexada (1)" : "Anexar Foto"}
-                <input type="file" accept="image/*" onChange={handleAnexarImagem} className="hidden" />
-              </label>
-              {imagemAnexada && (
-                <span className="text-[11px] text-purple-400 truncate max-w-[200px]">✓ {imagemAnexada.nome}</span>
-              )}
-              <input
-                type="text"
-                value={inputPrompt}
-                onChange={(e) => setInputPrompt(e.target.value)}
-                placeholder={modoIA === "gerar" ? "Ex: Gere a descrição padrão para este produto..." : "Ex: Não inclua tamanho na descrição complementar..."}
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-xs text-white outline-none"
-              />
-              <button type="submit" disabled={carregandoIA} className="bg-purple-600 hover:bg-purple-500 text-white font-bold px-6 py-3 rounded-xl text-xs uppercase cursor-pointer transition-all shadow-lg">
-                {modoIA === "gerar" ? "Gerar Copy" : "Aplicar Treinamento"}
-              </button>
-            </form>
-
-            {ultimaDescricaoGerada && (
-              <div className="pt-3 border-t border-slate-800 flex justify-between items-center bg-slate-950/60 p-4 rounded-xl border border-slate-800">
-                <span className="text-xs text-slate-400">Resultado pré-visualizado (não salvo automaticamente).</span>
-                <button
-                  type="button"
-                  onClick={salvarComoPadraoOficial}
-                  disabled={salvandoPadraoOficial}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer transition-all shadow-lg"
-                >
-                  {salvandoPadraoOficial ? "Salvando..." : "✅ Aprovar e Salvar na Base de Padronização"}
-                </button>
-              </div>
-            )}
-          </div>
         )}
 
         {subAba === "config" && (
