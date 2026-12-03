@@ -36,6 +36,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
   const [lendo, setLendo] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro" | "aviso"; texto: string } | null>(null);
+  const [forcarMes, setForcarMes] = useState(false);   // true: o envio entra na competência escolhida acima, em vez da que vem do período do arquivo
   const [campSel, setCampSel] = useState<string>("todas");   // "todas" = Geral (soma das campanhas)
 
   const escolherPads = async (f: File | null) => {
@@ -72,7 +73,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
       const r = await registrarEnvio(supabase, slug, canal, ctx, cfg, mes === "TODOS" ? (meses[0] || "") : mes, {
         pads: lidoPads ? { arq: arqPads?.name || "", leitura: lidoPads } : undefined,
         vendas: lidoVendas ? { arq: arqVendas?.name || "", leitura: lidoVendas } : undefined,
-      });
+      }, forcarMes && mes !== "TODOS" ? mes : undefined);
       if (r.erro) { setMsg({ tipo: "erro", texto: r.erro }); return; }
       setLidoPads(null); setLidoVendas(null); setArqPads(null); setArqVendas(null);
       document.querySelectorAll<HTMLInputElement>("[data-ml-arq]").forEach((i) => { i.value = ""; });
@@ -100,7 +101,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
   };
 
   const camps = campanhasDoAtual(atual);
-  const plano = lidoPads ? planejarPads(atual, lidoPads.anuncios, lidoPads.periodo, mes === "TODOS" ? (meses[0] || "") : mes) : null;
+  const plano = lidoPads ? planejarPads(atual, lidoPads.anuncios, lidoPads.periodo, mes === "TODOS" ? (meses[0] || "") : mes, forcarMes && mes !== "TODOS" ? mes : undefined) : null;
   const porCamp = new Map<string, ReturnType<typeof totaisAnuncios>>();
   camps.forEach((c) => porCamp.set(c.chave, totaisAnuncios((analise?.anuncios || []).filter((a) => chaveCampanha(a.campanha) === c.chave))));
   const sel = campSel !== "todas" && camps.some((c) => c.chave === campSel) ? campSel : "todas";
@@ -125,6 +126,21 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
             <p className="text-xs text-slate-400 mt-1 max-w-3xl">Envie o <strong>Relatório de anúncios patrocinados</strong> (só entram os anúncios com investimento acima de R$ 0,00) e o <strong>Relatório de vendas</strong> do mesmo período. Cada campanha tem o seu envio: <strong>uma campanha nova é somada às que já estão em vigor</strong>, e reenviar a mesma campanha atualiza só ela (o envio anterior dela fica guardado para a comparação em “Atual vs anterior”). O app acha o SKU de cada MLB no cadastro de anúncios, busca o custo e calcula a liquidez real de cada anúncio, inclusive as vendas de outros produtos que ele puxou.</p>
           </div>
           {mesAtual && <div data-competencia className="text-right"><div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Em vigor</div><div className="text-sm font-black text-white">{mesAtual}</div>{pads?.periodo?.ini && <div className="text-[10px] text-slate-300" data-periodo-vigor>período {dataBR(pads.periodo.ini)} a {dataBR(pads.periodo.fim)}</div>}<div className="text-[10px] text-slate-500">{anterior ? `anterior guardada: ${anterior.mes}` : "sem relatório anterior"}</div></div>}
+        </div>
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-2 mb-5" data-mes-ml>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mês de competência</label>
+            <select data-mes-importar value={mes} onChange={(e) => setMes(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-bold text-white outline-none cursor-pointer">
+              {meses.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pb-2.5">
+            <input type="checkbox" data-forcar-mes checked={forcarMes} onChange={(e) => setForcarMes(e.target.checked)} className="accent-purple-600" />
+            Subir as planilhas neste mês, ignorando o período do arquivo
+          </label>
+          <p className="text-[10px] text-slate-500 max-w-xl pb-2.5" data-mes-ml-dica>
+            O mês escolhido vale para os lançamentos manuais e a lista abaixo. {forcarMes ? `O envio entra em ${mes}.` : "Sem marcar, o envio entra no mês do período que está dentro da planilha."}{mesAtual && mes !== mesAtual ? ` As abas de análise do Mercado Livre mostram o relatório em vigor (${mesAtual}).` : ""}
+          </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>

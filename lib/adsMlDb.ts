@@ -62,8 +62,8 @@ export function campanhasDoAtual(a: AtualML | null): CampEnvio[] {
 
 export type PlanoCampanha = { chave: string; nome: string; n: number; acao: "nova" | "corrige" | "atualiza"; periodoAnterior: Periodo | null };
 /** O que um envio de patrocinados vai fazer com cada campanha da planilha (usado na prévia e ao salvar). */
-export function planejarPads(atual: AtualML | null, anuncios: AnuncioPat[], periodo: Periodo, mesFallback: string): { mes: string; trocaMes: boolean; campanhas: PlanoCampanha[] } {
-  const mes = mesDe(periodo, mesFallback);
+export function planejarPads(atual: AtualML | null, anuncios: AnuncioPat[], periodo: Periodo, mesFallback: string, forcarMes?: string): { mes: string; trocaMes: boolean; campanhas: PlanoCampanha[] } {
+  const mes = forcarMes || mesDe(periodo, mesFallback);   // forcarMes: o usuário escolheu a competência, vale em vez do período do arquivo
   const trocaMes = !!atual && atual.mes !== mes;
   const existentes = trocaMes ? [] : campanhasDoAtual(atual);
   const nomes = new Map<string, { nome: string; n: number }>();
@@ -166,7 +166,7 @@ function semVendasDe(vendas: EnvioVendas | null, pats: Set<string>, chaves: Set<
  *  - planilha de outro mês: abre o novo mês e tudo o que estava em vigor vira o resumo anterior.
  * A planilha de vendas troca só as linhas das campanhas que ela traz.
  */
-export async function registrarEnvio(supabase: any, slug: string, canal: string, ctx: Contexto, cfg: CfgRecomendacao, mesFallback: string, e: EntradaEnvio): Promise<{ erro?: string; avisos: string[]; mes?: string }> {
+export async function registrarEnvio(supabase: any, slug: string, canal: string, ctx: Contexto, cfg: CfgRecomendacao, mesFallback: string, e: EntradaEnvio, forcarMes?: string): Promise<{ erro?: string; avisos: string[]; mes?: string }> {
   const avisos: string[] = [];
   const agora = new Date().toISOString();
   let atual = await carregarAtual(supabase, slug);
@@ -174,7 +174,7 @@ export async function registrarEnvio(supabase: any, slug: string, canal: string,
   if (e.pads) {
     const L = e.pads.leitura;
     if (!L.anuncios.length) return { erro: "A planilha não tem nenhum anúncio com investimento acima de R$ 0,00.", avisos };
-    const plano = planejarPads(atual, L.anuncios, L.periodo, mesFallback);
+    const plano = planejarPads(atual, L.anuncios, L.periodo, mesFallback, forcarMes);
     const novas = new Set(plano.campanhas.map((c) => c.chave));
     const metas: CampEnvio[] = plano.campanhas.map((c, i) => ({ chave: c.chave, nome: c.nome, arquivo: e.pads!.arq, importadoEm: agora, periodo: L.periodo, n: c.n, sem: i === 0 ? L.semInvestimento : 0 }));
     if (atual && plano.trocaMes) {
