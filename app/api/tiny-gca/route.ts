@@ -7,6 +7,9 @@ import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
 import { diasAtras, notasSalvas, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
+import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
+import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
+import { MOTIVO_SEM_CHAVE } from "../../../lib/adaptarModelo";
 import { chamarV3, configurado, lerConexao, temChaveDeServico } from "../../../lib/tinyV3";
 
 export const runtime = "nodejs";
@@ -87,6 +90,32 @@ export async function POST(req: Request) {
         await new Promise((ok) => setTimeout(ok, 400));
       }
       return json({ resultados });
+    }
+
+    // Editar > ficha técnica: lê do Tiny o texto do produto (título, descrição, marca…) que a IA vai usar. Só leitura.
+    if (acao === "produto_detalhe") {
+      const id = String(c?.id || "");
+      if (!/^\d{1,15}$/.test(id)) return json({ erro: "Produto inválido." }, 400);
+      const r = await chamarV3(`/produtos/${id}`);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+        return json({ erro: `O Tiny recusou a leitura do produto (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      return json({ titulo: String(r.json?.descricao || ""), contexto: contextoDoProduto(r.json) });
+    }
+
+    // Editar > Preencher com IA: extrai da descrição os valores dos campos da ficha; o que não achar volta vazio.
+    if (acao === "ficha_ia") {
+      const contexto = String(c?.contexto || "").slice(0, 12000); const campos = camposValidos(c?.campos);
+      if (contexto.length < 20) return json({ erro: "O produto não tem descrição para a IA ler." }, 400);
+      if (!campos.length) return json({ erro: "Nenhum campo na ficha." }, 400);
+      const provedores = provedoresConfigurados();
+      if (!provedores.length) return json({ erro: MOTIVO_SEM_CHAVE }, 503);
+      const res = await gerarTexto(provedores, pedidoFicha(contexto, campos), { json: true, maxTokens: 1500, prazoFinal: Date.now() + 50_000, aceitar: (t) => lerFicha(t, campos) !== null });
+      const ficha = res.texto ? lerFicha(res.texto, campos) : null;
+      if (!ficha) return json({ erro: "A IA não respondeu: " + (resumirFalhas(res.falhas) || "sem detalhe") + ". Preencha à mão." }, 502);
+      return json({ campos: ficha, preenchidos: Object.keys(ficha).length });
     }
 
     // Estoque: lê o saldo dos produtos ainda não lidos nesta rodada ("antesDe" é devolvido na 1ª chamada e reenviado nas seguintes).
