@@ -50,3 +50,22 @@ export function nomeDoCanal(chave: string, nomes: Map<string, string>): string {
   if (n) return n;
   return /^\d+$/.test(chave) ? `Canal ${chave}` : chave;
 }
+
+// ---------------------------------------------------------------- notas fiscais (GET /notas da v3)
+export const SITUACOES_NOTA: Record<number, string> = { 1: "Pendente", 2: "Emitida", 3: "Cancelada", 4: "Enviada aguardando recibo", 5: "Rejeitada", 6: "Autorizada", 7: "Emitida Danfe", 8: "Registrada", 9: "Enviada aguardando protocolo", 10: "Denegada" };
+export interface NotaGca {
+  id: string; numero: string; serie: string; tipo: string; situacao: number | null; situacaoNome: string; dataEmissao: string; valor: number | null; chaveAcesso: string;
+  canal: string; pedidoEcommerce: string; pedidoCanal: string; origemTipo: string; origemId: string;
+}
+/** Item de GET /notas -> linha da tela. Não leva dados do cliente. */
+export function linhaDaNota(n: any): NotaGca | null {
+  const id = txt(n?.id);
+  if (!id) return null;
+  const s = n.situacao === null || n.situacao === undefined || n.situacao === "" ? NaN : Number(n.situacao); const sit = Number.isFinite(s) ? s : null;
+  return {
+    id, numero: txt(n.numero), serie: txt(n.serie), tipo: txt(n.tipo), situacao: sit, situacaoNome: sit !== null ? SITUACOES_NOTA[sit] || `Situação ${sit}` : "—",
+    dataEmissao: txt(n.dataEmissao), valor: num(n.valor), chaveAcesso: txt(n.chaveAcesso),
+    canal: txt(n.ecommerce?.canalVenda) || txt(n.ecommerce?.nome), pedidoEcommerce: txt(n.ecommerce?.numeroPedidoEcommerce), pedidoCanal: txt(n.ecommerce?.numeroPedidoCanalVenda),
+    origemTipo: txt(n.origem?.tipo), origemId: txt(n.origem?.id),
+  };
+}

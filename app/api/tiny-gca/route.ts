@@ -4,7 +4,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
-import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
+import { linhaDaNota, linhaDoProdutoV3 } from "../../../lib/tinyGca";
 import { chamarV3, configurado, lerConexao, temChaveDeServico } from "../../../lib/tinyV3";
 
 export const runtime = "nodejs";
@@ -87,7 +87,27 @@ export async function POST(req: Request) {
       return json({ resultados });
     }
 
-    // Notas e pedidos: só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.
+    // Notas fiscais da conta GCA, direto do Tiny (não grava nada). Cada nota já traz o número do pedido no e-commerce/canal.
+    if (acao === "notas") {
+      const offset = Math.max(0, Number(c?.offset) || 0);
+      const consulta: Record<string, string | number> = { limit: POR_PAGINA, offset, orderBy: "desc" };
+      const data = (v: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "");
+      if (data(c?.dataInicial)) consulta.dataInicial = data(c.dataInicial);
+      if (data(c?.dataFinal)) consulta.dataFinal = data(c.dataFinal);
+      if (c?.situacao) { const sit = Number(c.situacao); if (!(sit >= 1 && sit <= 10)) return json({ erro: "Situação inválida." }, 400); consulta.situacao = sit; }
+      const r = await chamarV3("/notas", consulta);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+        if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Notas Fiscais. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
+        return json({ erro: `O Tiny recusou a consulta (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
+      const total = Number(r.json?.paginacao?.total) || itens.length;
+      return json({ notas: itens.map(linhaDaNota).filter(Boolean), total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+    }
+
+    // Notas e pedidos (diagnóstico): só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.
     if (acao === "sondar_notas") {
       const out: any = { passos: [] as any[] };
       const passo = async (rotulo: string, caminho: string, consulta: Record<string, string | number> = {}) => {

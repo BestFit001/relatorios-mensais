@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import { buscarTudo } from "../../lib/buscarTudo";
-import { lerMapeamentos, nomeDoCanal, type ProdutoGca } from "../../lib/tinyGca";
+import { SITUACOES_NOTA, lerMapeamentos, nomeDoCanal, type NotaGca, type ProdutoGca } from "../../lib/tinyGca";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "../../lib/tarefasEmAndamento";
 import Navbar from "../components/Navbar";
 
@@ -44,6 +44,9 @@ export default function MapaGcaPage() {
   const [aba, setAba] = useState<"produtos" | "notas">("produtos");
   const [notas, setNotas] = useState<any | null>(null);
   const [consultandoNotas, setConsultandoNotas] = useState(false);
+  const [nfDe, setNfDe] = useState(""); const [nfAte, setNfAte] = useState(""); const [nfSit, setNfSit] = useState("");
+  const [nfLista, setNfLista] = useState<NotaGca[] | null>(null);
+  const [buscandoNotas, setBuscandoNotas] = useState(false);
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -111,6 +114,34 @@ export default function MapaGcaPage() {
     try { setSonda((await chamar({ acao: "sondar" })).resultados || []); }
     catch (e: any) { setAviso({ ok: false, texto: String(e?.message || e) }); }
     finally { setSondando(false); }
+  }
+
+  /** Lê as notas da GCA direto do Tiny, de 100 em 100, e mostra na tela (nada é gravado). */
+  async function buscarNotas() {
+    setBuscandoNotas(true); setAviso(null); setNfLista(null);
+    const tarefa = iniciarTarefa("Lendo as notas da GCA", "Consultando o Tiny…");
+    const acumulado: NotaGca[] = [];
+    try {
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const r: any = await chamar({ acao: "notas", offset, dataInicial: nfDe, dataFinal: nfAte, situacao: nfSit });
+        if (r.limite) { for (let s = Number(r.esperarS) || 60; s > 0; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); } continue; }
+        acumulado.push(...(r.notas || []));
+        atualizarTarefa(tarefa, { detalhe: `${acumulado.length} de ${r.total} nota(s)` });
+        offset = r.proximo ?? null;
+        if (offset !== null) await dormir(1500);
+      }
+      setNfLista(acumulado); concluirTarefa(tarefa, "Concluído");
+    } catch (e: any) { falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) }); if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {}); }
+    finally { setBuscandoNotas(false); }
+  }
+
+  function baixarCsv() {
+    if (!nfLista) return;
+    const cab = ["Nota", "Série", "Emissão", "Situação", "Canal", "Pedido e-commerce", "Pedido canal", "Origem", "Valor", "Chave de acesso"];
+    const lin = nfLista.map((n) => [n.numero, n.serie, n.dataEmissao.slice(0, 10), n.situacaoNome, n.canal, n.pedidoEcommerce, n.pedidoCanal, n.origemTipo ? `${n.origemTipo} ${n.origemId}` : "", n.valor === null ? "" : String(n.valor).replace(".", ","), n.chaveAcesso]);
+    const csv = [cab, ...lin].map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" })); a.download = "notas-gca.csv"; a.click(); URL.revokeObjectURL(a.href);
   }
 
   /** Testa, só em leitura, o que a v3 devolve de notas fiscais e pedidos e se há ligação entre eles. */
@@ -201,36 +232,76 @@ export default function MapaGcaPage() {
 
         {aba === "notas" && (
           <div data-painel-notas className="space-y-4">
-            <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 space-y-3">
-              <p className="text-xs text-slate-300">Verifica, só em leitura, o que a API v3 do Tiny entrega de <strong>notas fiscais</strong> e <strong>pedidos</strong> da GCA, e se dá para ligar cada nota ao número do pedido (e enxergar as canceladas). Não aparece nenhum dado de cliente nem valor: só o código de resposta, os nomes dos campos e a contagem de situações.</p>
-              <p className="text-[11px] text-slate-500">Antes, no aplicativo do Tiny, marque a permissão de <strong>Leitura</strong> em <strong>Notas Fiscais</strong> e em <strong>Pedidos</strong> e clique em Reconectar.</p>
-              <button data-consultar-notas onClick={consultarNotas} disabled={consultandoNotas || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{consultandoNotas ? "Consultando o Tiny…" : "Consultar notas e pedidos"}</button>
-              {!prontoParaLer && <p className="text-[11px] text-amber-300">Conecte a GCA primeiro (aba Produtos).</p>}
+            <div className="flex flex-wrap gap-3 items-end bg-slate-900/90 p-4 rounded-2xl border border-slate-800">
+              <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">De</label><input data-nf-de type="date" value={nfDe} onChange={(e) => setNfDe(e.target.value)} className={campo} /></div>
+              <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Até</label><input data-nf-ate type="date" value={nfAte} onChange={(e) => setNfAte(e.target.value)} className={campo} /></div>
+              <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Situação</label>
+                <select data-nf-situacao value={nfSit} onChange={(e) => setNfSit(e.target.value)} className={campo + " cursor-pointer"}>
+                  <option value="">Todas</option>{Object.entries(SITUACOES_NOTA).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                </select></div>
+              <button data-buscar-notas onClick={buscarNotas} disabled={buscandoNotas || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{buscandoNotas ? "Buscando no Tiny…" : "Buscar notas da GCA"}</button>
+              {nfLista && nfLista.length > 0 && <button data-csv onClick={baixarCsv} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Baixar CSV</button>}
+              {!prontoParaLer && <p className="text-[11px] text-amber-300 pb-2">Conecte a GCA primeiro (aba Produtos).</p>}
             </div>
-            {notas && (
-              <div data-resultado-notas className="space-y-3">
-                {notas.passos?.map((p: any) => (
-                  <div key={p.rotulo} className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 text-[11px] space-y-1">
-                    <p><strong className="text-slate-200">{p.rotulo}</strong> <span className="font-mono text-slate-500">{p.caminho}</span> · <span className={p.status === 200 ? "text-emerald-400 font-bold" : "text-rose-300 font-bold"}>{p.status || "—"}</span>{typeof p.total === "number" && <span className="text-slate-400"> · {p.total} nota(s) no total</span>}</p>
-                    {p.status !== 200 && <p className="text-rose-300">{p.mensagem || p.motivo}{p.status === 401 || p.status === 403 ? " (confira a permissão de Leitura desse módulo no aplicativo do Tiny)" : ""}</p>}
-                    {p.campos?.length > 0 && <p className="text-slate-400 break-words"><span className="text-slate-500">Campos:</span> {p.campos.join(", ")}</p>}
-                  </div>
-                ))}
-                {notas.situacoesNotas && (
-                  <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 text-[11px]">
-                    <p className="font-bold text-slate-200 mb-1">Situações das notas (nas primeiras 100 lidas)</p>
-                    <p className="text-slate-300">{Object.entries(notas.situacoesNotas).map(([k, n]) => `${k}: ${n}`).join(" · ") || "—"}</p>
-                  </div>
-                )}
-                {notas.ligacao && (
-                  <div data-ligacao className="bg-indigo-950/30 rounded-2xl border border-indigo-900/60 p-4 text-[11px] space-y-1">
-                    <p className="font-bold text-indigo-200">Ligação entre nota e pedido</p>
-                    <p className="text-slate-300">Campos da nota que apontam para o pedido: {notas.ligacao.notaParaPedido.length ? <strong className="text-emerald-300">{notas.ligacao.notaParaPedido.join(", ")}</strong> : <strong className="text-amber-300">nenhum encontrado</strong>}</p>
-                    <p className="text-slate-300">Campos do pedido que apontam para a nota: {notas.ligacao.pedidoParaNota.length ? <strong className="text-emerald-300">{notas.ligacao.pedidoParaNota.join(", ")}</strong> : <strong className="text-amber-300">nenhum encontrado</strong>}</p>
+            <p className="text-[11px] text-slate-500">Lidas direto do Tiny (API v3), na hora; nada é gravado. Sem datas, traz todas as notas da conta GCA. O Tiny precisa da permissão de Leitura em Notas Fiscais no aplicativo.</p>
+
+            {nfLista && (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-nf-resumo>
+                  <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Notas</p><p className="text-2xl font-black text-white">{nfLista.length}</p></div>
+                  <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canceladas</p><p className="text-2xl font-black text-rose-400">{nfLista.filter((n) => n.situacao === 3).length}</p></div>
+                  <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Autorizadas / emitidas</p><p className="text-2xl font-black text-emerald-400">{nfLista.filter((n) => n.situacao !== null && [2, 6, 7, 8].includes(n.situacao)).length}</p></div>
+                  <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem número de pedido</p><p className="text-2xl font-black text-amber-300">{nfLista.filter((n) => !n.pedidoEcommerce && !n.pedidoCanal).length}</p></div>
+                </div>
+                <div className="bg-slate-900/90 rounded-2xl border border-slate-800 overflow-x-auto">
+                  <table className="w-full text-xs" data-tabela-notas>
+                    <thead><tr className="text-left text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                      <th className="p-3">Nota</th><th className="p-3">Série</th><th className="p-3">Emissão</th><th className="p-3">Situação</th><th className="p-3">Canal</th><th className="p-3">Pedido (e-commerce)</th><th className="p-3">Pedido (canal)</th><th className="p-3">Origem</th><th className="p-3 text-right">Valor</th>
+                    </tr></thead>
+                    <tbody>
+                      {nfLista.map((n) => (
+                        <tr key={n.id} data-nota={n.numero} className="border-b border-slate-800/60 align-top">
+                          <td className="p-3 font-mono text-slate-200">{n.numero || "—"}</td>
+                          <td className="p-3 text-slate-400">{n.serie || "—"}</td>
+                          <td className="p-3 text-slate-300 whitespace-nowrap">{n.dataEmissao ? n.dataEmissao.slice(0, 10).split("-").reverse().join("/") : "—"}</td>
+                          <td className={`p-3 font-bold ${n.situacao === 3 ? "text-rose-400" : n.situacao === 5 || n.situacao === 10 ? "text-amber-300" : "text-emerald-400"}`}>{n.situacaoNome}</td>
+                          <td className="p-3 text-slate-300">{n.canal || "—"}</td>
+                          <td className="p-3 font-mono text-slate-200">{n.pedidoEcommerce || "—"}</td>
+                          <td className="p-3 font-mono text-slate-300">{n.pedidoCanal || "—"}</td>
+                          <td className="p-3 text-slate-500">{n.origemTipo ? `${n.origemTipo}${n.origemId ? " #" + n.origemId : ""}` : "—"}</td>
+                          <td className="p-3 text-right text-slate-300 whitespace-nowrap">{brl(n.valor)}</td>
+                        </tr>
+                      ))}
+                      {nfLista.length === 0 && <tr><td colSpan={9} className="p-8 text-center text-slate-500">Nenhuma nota encontrada com esses filtros.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            <details className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4">
+              <summary className="text-xs font-bold text-slate-300 cursor-pointer">Diagnóstico da API (campos que o Tiny devolve)</summary>
+              <div className="mt-3 space-y-3">
+                <button data-consultar-notas onClick={consultarNotas} disabled={consultandoNotas || !prontoParaLer} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>{consultandoNotas ? "Consultando o Tiny…" : "Rodar diagnóstico"}</button>
+                {notas && (
+                  <div data-resultado-notas className="space-y-2">
+                    {notas.passos?.map((p: any) => (
+                      <div key={p.rotulo} className="text-[11px] space-y-1 border-b border-slate-800/60 pb-2">
+                        <p><strong className="text-slate-200">{p.rotulo}</strong> <span className="font-mono text-slate-500">{p.caminho}</span> · <span className={p.status === 200 ? "text-emerald-400 font-bold" : "text-rose-300 font-bold"}>{p.status || "—"}</span>{typeof p.total === "number" && <span className="text-slate-400"> · {p.total} no total</span>}</p>
+                        {p.status !== 200 && <p className="text-rose-300">{p.mensagem || p.motivo}</p>}
+                        {p.campos?.length > 0 && <p className="text-slate-400 break-words"><span className="text-slate-500">Campos:</span> {p.campos.join(", ")}</p>}
+                      </div>
+                    ))}
+                    {notas.ligacao && (
+                      <div data-ligacao className="text-[11px] space-y-1">
+                        <p className="text-slate-300">Campos da nota que apontam para o pedido: <strong className="text-emerald-300">{notas.ligacao.notaParaPedido.join(", ") || "nenhum"}</strong></p>
+                        <p className="text-slate-300">Campos do pedido que apontam para a nota: <strong className="text-emerald-300">{notas.ligacao.pedidoParaNota.join(", ") || "nenhum"}</strong></p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
+            </details>
           </div>
         )}
 
