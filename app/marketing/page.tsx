@@ -5,13 +5,15 @@ import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
 import PostagensSemana from "./PostagensSemana";
 import CalendarioMarketing from "./CalendarioMarketing";
+import IAPosts from "./IAPosts";
 
 // Tabelas que guardam arquivos no Storage (postagens da semana e ideias para postagens)
 const TABELAS_COM_ARQUIVO = ["marketing_postagens", "marketing_ideias"] as const;
-type SubAba = "postagens" | "ideias" | "calendario" | "gerencia";
+type SubAba = "postagens" | "ideias" | "ia" | "calendario" | "gerencia";
 const SUB_ABAS: { id: SubAba; nome: string }[] = [
   { id: "postagens", nome: "📅 Postagens da Semana" },
   { id: "ideias", nome: "💡 Ideias para postagens" },
+  { id: "ia", nome: "✨ IA Posts" },
   { id: "calendario", nome: "🗓️ Calendário" },
   { id: "gerencia", nome: "🧹 Gerência" },
 ];
@@ -174,6 +176,7 @@ export default function MarketingPage() {
 
         {subAba === "postagens" && <PostagensSemana key="postagens" tabela="marketing_postagens" emailUsuario={emailUsuario} />}
         {subAba === "ideias" && <PostagensSemana key="ideias" tabela="marketing_ideias" emailUsuario={emailUsuario} />}
+        {subAba === "ia" && <IAPosts emailUsuario={emailUsuario} />}
         {subAba === "calendario" && <CalendarioMarketing emailUsuario={emailUsuario} />}
 
         {subAba === "gerencia" && (

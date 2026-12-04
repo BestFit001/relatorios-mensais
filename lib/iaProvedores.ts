@@ -23,6 +23,8 @@ export interface OpcoesGerar {
   /** teto de tokens da resposta */
   maxTokens?: number;
   imagem?: { base64: string; mimeType: string };
+  /** várias imagens na mesma pergunta (vão antes do texto, na ordem) */
+  imagens?: { base64: string; mimeType: string }[];
 }
 
 export interface ProvedorIA {
@@ -56,7 +58,7 @@ function criarClaude(apiKey: string): ProvedorIA {
       const inicio = Date.now();
       const restante = Math.max(o.limiteMs, 1000);
       const conteudo: any[] = [];
-      if (o.imagem) conteudo.push({ type: "image", source: { type: "base64", media_type: o.imagem.mimeType || "image/jpeg", data: o.imagem.base64 } });
+      for (const im of [...(o.imagem ? [o.imagem] : []), ...(o.imagens || [])]) conteudo.push({ type: "image", source: { type: "base64", media_type: im.mimeType || "image/jpeg", data: im.base64 } });
       conteudo.push({ type: "text", text: prompt });
       const corpo: any = { model: modelo, max_tokens: o.maxTokens ?? MAX_TOKENS_PADRAO, messages: [{ role: "user", content: conteudo }] };
       if (o.json) corpo.system = "Responda SOMENTE com um objeto JSON válido, sem texto antes ou depois e sem cercas de código.";
@@ -108,11 +110,12 @@ export async function gerarTexto(
     maxTokens?: number;
     prazoFinal: number;
     imagem?: { base64: string; mimeType: string };
+    imagens?: { base64: string; mimeType: string }[];
     aceitar?: (texto: string) => boolean;
   }
 ): Promise<ResultadoIA> {
   const falhas: FalhaIA[] = [];
-  const p = provedores.find((x) => !o.imagem || x.aceitaImagem);
+  const p = provedores.find((x) => !(o.imagem || o.imagens?.length) || x.aceitaImagem);
   if (!p) return { texto: null, provedor: null, falhas };
 
   let pesos = [3, 2];
@@ -122,7 +125,7 @@ export async function gerarTexto(
     const limiteMs = Math.floor((restante * pesos[0]) / pesos.reduce((s, x) => s + x, 0));
     pesos = pesos.slice(1);
     try {
-      const texto = await p.gerar(prompt, { json: !!o.json, limiteMs, imagem: o.imagem, maxTokens: o.maxTokens });
+      const texto = await p.gerar(prompt, { json: !!o.json, limiteMs, imagem: o.imagem, imagens: o.imagens, maxTokens: o.maxTokens });
       if (o.aceitar ? o.aceitar(texto) : texto.trim() !== "") return { texto, provedor: p.nome, falhas };
       falhas.push({ provedor: p.nome, motivo: motivoRespostaInvalida(texto, p.nome) });
       console.error(`IA ${p.nome}: resposta fora do formato:`, String(texto).slice(0, 300));
