@@ -16,6 +16,8 @@ const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem(
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const brl = (n: number | null) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 const dataBr = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+/** Mesmo padrão do Mapa de Cadastros: só letras e números, minúsculo. */
+const skuNorm = (v: any) => String(v ?? "").trim().replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 const temErro = (p: ProdutoGca) => !!p.mapeamentos && typeof p.mapeamentos === "object" && !Array.isArray(p.mapeamentos) && "erro" in (p.mapeamentos as any);
 const TIPOS: Record<string, string> = { N: "Normal", P: "Pai", V: "Variação" };
 const campo = "bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-indigo-500";
@@ -25,6 +27,7 @@ export default function MapaGcaPage() {
   const router = useRouter();
   const [produtos, setProdutos] = useState<ProdutoGca[]>([]);
   const [nomes, setNomes] = useState<Map<string, string>>(new Map());
+  const [presencaMapa, setPresencaMapa] = useState<Map<string, Set<string>>>(new Map());   // SKU normalizado -> canais com cadastro no Mapa de Cadastros
   const [carregando, setCarregando] = useState(true);
   const [status, setStatus] = useState<{ configurado: boolean; developerId: boolean; conta?: string | null; variavel?: string } | null>(null);
   const [sincronizando, setSincronizando] = useState(false);
@@ -37,10 +40,14 @@ export default function MapaGcaPage() {
   const [tipo, setTipo] = useState("");
 
   const carregar = useCallback(async () => {
-    const [prods, cans] = await Promise.all([
+    const [prods, cans, mapa] = await Promise.all([
       buscarTudo("gca_produtos", "id,sku,nome,situacao,tipo_variacao,id_pai,preco,preco_custo,unidade,mapeamentos,canais,detalhado_em,atualizado_em"),
       supabase.from("gca_canais").select("id,nome"),
+      buscarTudo("mapeamento_canais_skus", "canal, sku", (q) => q.eq("presente", true)).catch(() => [] as any[]),
     ]);
+    const pres = new Map<string, Set<string>>();
+    for (const l of mapa) { const k = skuNorm(l.sku); if (!k) continue; (pres.get(k) || pres.set(k, new Set()).get(k)!).add(String(l.canal)); }
+    setPresencaMapa(pres);
     setProdutos(prods as ProdutoGca[]);
     setNomes(new Map(((cans.data || []) as any[]).filter((c) => c.nome).map((c) => [String(c.id), String(c.nome)])));
   }, []);
@@ -104,16 +111,32 @@ export default function MapaGcaPage() {
 
   const detalhados = useMemo(() => produtos.filter((p) => p.detalhado_em), [produtos]);
   const comErro = useMemo(() => detalhados.filter(temErro).length, [detalhados]);
-  const comCanal = useMemo(() => detalhados.filter((p) => p.canais?.length).length, [detalhados]);
-  const pendentes = produtos.length - detalhados.length;
   const amostra = useMemo(() => detalhados.find((p) => p.canais?.length)?.mapeamentos ?? detalhados.find((p) => p.mapeamentos && !temErro(p))?.mapeamentos ?? null, [detalhados]);
   const ultimaLeitura = useMemo(() => detalhados.reduce((m, p) => (p.detalhado_em! > m ? p.detalhado_em! : m), ""), [detalhados]);
+  const pendentes = produtos.length - detalhados.length;
+
+  /** Canais de cada produto: os que o Tiny devolveu (API); se não veio nenhum, a presença no Mapa de Cadastros (o pai herda os canais das variações cujo SKU começa pelo dele). */
+  const efetivos = useMemo(() => {
+    const m = new Map<string, { chaves: string[]; origem: "api" | "mapa" | "nenhum" }>();
+    const variacoes = produtos.filter((p) => p.tipo_variacao === "V").map((p) => ({ k: skuNorm(p.sku) }));
+    for (const p of produtos) {
+      if ((p.canais || []).length) { m.set(p.id, { chaves: p.canais, origem: "api" }); continue; }
+      const k = skuNorm(p.sku); const set = new Set<string>(presencaMapa.get(k) || []);
+      if (p.tipo_variacao === "P" && k) for (const v of variacoes) if (v.k.startsWith(k)) presencaMapa.get(v.k)?.forEach((c) => set.add(c));
+      m.set(p.id, set.size ? { chaves: Array.from(set).sort(), origem: "mapa" } : { chaves: [], origem: "nenhum" });
+    }
+    return m;
+  }, [produtos, presencaMapa]);
+  const chavesDe = useCallback((p: ProdutoGca) => efetivos.get(p.id)?.chaves ?? [], [efetivos]);
+  const comCanal = useMemo(() => produtos.filter((p) => chavesDe(p).length).length, [produtos, chavesDe]);
+  const comCanalApi = useMemo(() => detalhados.filter((p) => p.canais?.length).length, [detalhados]);
+  const usandoMapa = useMemo(() => produtos.some((p) => efetivos.get(p.id)?.origem === "mapa"), [produtos, efetivos]);
 
   const contagemCanais = useMemo(() => {
     const m = new Map<string, number>();
-    detalhados.forEach((p) => (p.canais || []).forEach((c) => m.set(c, (m.get(c) || 0) + 1)));
+    produtos.forEach((p) => chavesDe(p).forEach((c) => m.set(c, (m.get(c) || 0) + 1)));
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
-  }, [detalhados]);
+  }, [produtos, chavesDe]);
 
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -121,11 +144,11 @@ export default function MapaGcaPage() {
       if (q && !(p.sku.toLowerCase().includes(q) || p.nome.toLowerCase().includes(q))) return false;
       if (situacao && (p.situacao || "") !== situacao) return false;
       if (tipo && (p.tipo_variacao || "") !== tipo) return false;
-      if (canal === SEM_CANAL) return !!p.detalhado_em && !temErro(p) && !(p.canais || []).length;
-      if (canal && !(p.canais || []).includes(canal)) return false;
+      if (canal === SEM_CANAL) return !temErro(p) && !chavesDe(p).length;
+      if (canal && !chavesDe(p).includes(canal)) return false;
       return true;
     });
-  }, [produtos, busca, canal, situacao, tipo]);
+  }, [produtos, busca, canal, situacao, tipo, chavesDe]);
 
   const cartao = "bg-slate-900/90 p-4 rounded-2xl border border-slate-800";
 
@@ -179,14 +202,14 @@ export default function MapaGcaPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-resumo>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Produtos na GCA</p><p className="text-2xl font-black text-white">{produtos.length.toLocaleString("pt-BR")}</p></div>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Com canal mapeado</p><p className="text-2xl font-black text-emerald-400">{comCanal.toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem nenhum canal</p><p className="text-2xl font-black text-amber-400">{(detalhados.length - comCanal - comErro).toLocaleString("pt-BR")}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem nenhum canal</p><p className="text-2xl font-black text-amber-400">{(produtos.length - comCanal - comErro).toLocaleString("pt-BR")}</p></div>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canais encontrados</p><p className="text-2xl font-black text-white">{contagemCanais.length}</p></div>
             </div>
 
-            {detalhados.length > 0 && comCanal === 0 && (
+            {detalhados.length > 0 && comCanalApi === 0 && (
               <div data-aviso-sem-canais className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-xs space-y-1">
-                <p className="font-bold text-sm">O Tiny não devolveu canais para nenhum produto lido.</p>
-                <p>É o esperado quando falta o Developer-Id na chamada (o Tiny só envia os mapeamentos com ele). Se você tem o Developer-Id, cadastre-o na Vercel em <code className="text-white">TINY_DEVELOPER_ID</code>, faça novo deploy e use “Reler os canais de todos”.</p>
+                <p className="font-bold text-sm">O Tiny não devolveu os canais de nenhum produto pela API.</p>
+                <p>O Tiny só envia os “mapeamentos” quando a chamada leva um Developer-Id válido (<code className="text-white">TINY_DEVELOPER_ID</code>).{usandoMapa ? " Enquanto isso, a coluna Canais mostra onde o SKU está cadastrado no Mapa de Cadastros (etiquetas verdes)." : ""}</p>
               </div>
             )}
             {comErro > 0 && <p className="text-xs text-rose-300">{comErro} produto(s) o Tiny não conseguiu detalhar (por exemplo, produto excluído); eles ficam sem canais.</p>}
@@ -237,13 +260,17 @@ export default function MapaGcaPage() {
                         <td className="p-3">{p.situacao === "A" ? <span className="text-emerald-400">Ativo</span> : p.situacao === "I" ? <span className="text-slate-500">Inativo</span> : <span className="text-slate-600">—</span>}</td>
                         <td className="p-3 text-right text-slate-300 whitespace-nowrap">{brl(p.preco)}</td>
                         <td className="p-3">
-                          {!p.detalhado_em ? <span className="text-slate-600">não lido</span>
-                            : temErro(p) ? <span className="text-rose-400/80" title={String((p.mapeamentos as any).erro)}>erro no Tiny</span>
-                            : !(p.canais || []).length ? <span className="text-amber-400/80">nenhum</span>
-                            : <div className="flex flex-wrap gap-1">{(p.canais || []).map((c) => {
-                                const sku = mapas.find((m) => m.chave === c)?.skuAnuncio;
-                                return <span key={c} title={sku ? `SKU no canal: ${sku}` : undefined} className="px-2 py-0.5 rounded-full bg-indigo-950/60 border border-indigo-900/60 text-indigo-200 text-[10px] font-bold">{nomeDoCanal(c, nomes)}</span>;
-                              })}</div>}
+                          {(() => {
+                            const ef = efetivos.get(p.id);
+                            if (ef && ef.chaves.length) {
+                              const daApi = ef.origem === "api";
+                              return <div className="flex flex-wrap gap-1">{ef.chaves.map((c) => {
+                                const sku = daApi ? mapas.find((m) => m.chave === c)?.skuAnuncio : undefined;
+                                return <span key={c} title={daApi ? (sku ? `SKU no canal: ${sku}` : undefined) : "Cadastrado no Mapa de Cadastros"} className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${daApi ? "bg-indigo-950/60 border-indigo-900/60 text-indigo-200" : "bg-emerald-950/50 border-emerald-900/60 text-emerald-200"}`}>{nomeDoCanal(c, nomes)}</span>;
+                              })}</div>;
+                            }
+                            return temErro(p) ? <span className="text-rose-400/80" title={String((p.mapeamentos as any).erro)}>erro no Tiny</span> : <span className="text-amber-400/80">nenhum</span>;
+                          })()}
                         </td>
                       </tr>
                     );
@@ -254,12 +281,12 @@ export default function MapaGcaPage() {
               {filtrados.length > LIMITE_TELA && <p className="p-3 text-[11px] text-slate-500">Mostrando os {LIMITE_TELA} primeiros; use a busca e os filtros para chegar nos demais.</p>}
             </div>
 
-            {contagemCanais.length > 0 && (
+            {contagemCanais.some(([c]) => /^\d+$/.test(c)) && (
               <details className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4" data-nomes-canais>
                 <summary className="text-xs font-bold text-slate-300 cursor-pointer">Nomes dos canais</summary>
                 <p className="text-[11px] text-slate-500 mt-2 mb-3">O Tiny identifica cada canal por um código. Escreva aqui o nome que você usa (ex.: “Mercado Livre GCA”); ele vale para todos.</p>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {contagemCanais.map(([c]) => (
+                  {contagemCanais.filter(([c]) => /^\d+$/.test(c)).map(([c]) => (
                     <div key={c}><label className="block text-[10px] font-bold text-slate-500 mb-1">Código {c}</label>
                       <input defaultValue={nomes.get(c) || ""} placeholder={nomeDoCanal(c, new Map())} onBlur={(e) => salvarNome(c, e.target.value)} className={campo + " w-full"} /></div>
                   ))}
