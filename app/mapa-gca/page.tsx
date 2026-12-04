@@ -47,6 +47,7 @@ export default function MapaGcaPage() {
   const [nfDe, setNfDe] = useState(""); const [nfAte, setNfAte] = useState(""); const [nfSit, setNfSit] = useState("");
   const [nfLista, setNfLista] = useState<NotaGca[] | null>(null);
   const [buscandoNotas, setBuscandoNotas] = useState(false);
+  const [nfTotalTiny, setNfTotalTiny] = useState(0);
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -120,18 +121,18 @@ export default function MapaGcaPage() {
   async function buscarNotas() {
     setBuscandoNotas(true); setAviso(null); setNfLista(null);
     const tarefa = iniciarTarefa("Lendo as notas da GCA", "Consultando o Tiny…");
-    const acumulado: NotaGca[] = [];
+    const acumulado: NotaGca[] = []; let totalTiny = 0;
     try {
       let offset: number | null = 0;
       while (offset !== null) {
         const r: any = await chamar({ acao: "notas", offset, dataInicial: nfDe, dataFinal: nfAte, situacao: nfSit });
         if (r.limite) { for (let s = Number(r.esperarS) || 60; s > 0; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); } continue; }
-        acumulado.push(...(r.notas || []));
+        acumulado.push(...(r.notas || [])); totalTiny = Number(r.total) || totalTiny;
         atualizarTarefa(tarefa, { detalhe: `${acumulado.length} de ${r.total} nota(s)` });
         offset = r.proximo ?? null;
         if (offset !== null) await dormir(1500);
       }
-      setNfLista(acumulado); concluirTarefa(tarefa, "Concluído");
+      setNfLista(acumulado); setNfTotalTiny(totalTiny); concluirTarefa(tarefa, "Concluído");
     } catch (e: any) { falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) }); if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {}); }
     finally { setBuscandoNotas(false); }
   }
@@ -247,6 +248,7 @@ export default function MapaGcaPage() {
 
             {nfLista && (
               <>
+                <p data-nf-conferencia className="text-[11px] text-slate-500">O Tiny informou {nfTotalTiny} nota(s) no total para este filtro{nfDe || nfAte || nfSit ? ` (${[nfDe && `de ${nfDe}`, nfAte && `até ${nfAte}`, nfSit && SITUACOES_NOTA[Number(nfSit)]].filter(Boolean).join(", ")})` : " (sem filtros)"}; {nfLista.length} lida(s).</p>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-nf-resumo>
                   <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Notas</p><p className="text-2xl font-black text-white">{nfLista.length}</p></div>
                   <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canceladas</p><p className="text-2xl font-black text-rose-400">{nfLista.filter((n) => n.situacao === 3).length}</p></div>

@@ -90,7 +90,7 @@ export async function POST(req: Request) {
     // Notas fiscais da conta GCA, direto do Tiny (não grava nada). Cada nota já traz o número do pedido no e-commerce/canal.
     if (acao === "notas") {
       const offset = Math.max(0, Number(c?.offset) || 0);
-      const consulta: Record<string, string | number> = { limit: POR_PAGINA, offset, orderBy: "desc" };
+      const consulta: Record<string, string | number> = { limit: POR_PAGINA, offset };
       const data = (v: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "");
       if (data(c?.dataInicial)) consulta.dataInicial = data(c.dataInicial);
       if (data(c?.dataFinal)) consulta.dataFinal = data(c.dataFinal);
@@ -104,7 +104,7 @@ export async function POST(req: Request) {
       }
       const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
       const total = Number(r.json?.paginacao?.total) || itens.length;
-      return json({ notas: itens.map(linhaDaNota).filter(Boolean), total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+      return json({ notas: itens.map(linhaDaNota).filter(Boolean), total, recebidos: itens.length, filtros: Object.keys(consulta).filter((k) => !["limit", "offset"].includes(k)), proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
     }
 
     // Notas e pedidos (diagnóstico): só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.
