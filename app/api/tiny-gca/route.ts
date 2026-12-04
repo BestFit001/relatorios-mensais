@@ -1,5 +1,6 @@
 // Mapa GCA: lê da conta GCA do Tiny (API 2) os produtos e os canais em que cada um está mapeado, e guarda no Supabase.
-// O token da GCA fica SÓ na variável de ambiente TINY_API_TOKEN_GCA do servidor (nunca no código, no banco nem na resposta).
+// O token fica SÓ em variável de ambiente do servidor (nunca no código, no banco nem na resposta): TINY_API_TOKEN_GCA, ou, se ela não existir,
+// o TINY_API_TOKEN (que hoje é o da GCA). A tela mostra o nome da conta que o token lê (info.php) para não haver dúvida de qual conta é.
 // TINY_DEVELOPER_ID é opcional: o Tiny só devolve os "mapeamentos" do produto quando a chamada leva um Developer-Id válido.
 // Cada chamada faz um pedaço do trabalho (cabe em 60 s); a tela repete até acabar, respeitando o limite de chamadas do Tiny.
 import { NextResponse } from "next/server";
@@ -18,6 +19,7 @@ const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status });
 const ORCAMENTO_MS = 45000;     // tempo máximo de trabalho por chamada
 const ESPACO_MS = 900;          // pausa entre chamadas ao Tiny, para não estourar o limite por minuto
 const POR_CHAMADA = 60;         // detalhes lidos por chamada, no máximo
+const tokenDaConta = () => process.env.TINY_API_TOKEN_GCA || process.env.TINY_API_TOKEN || "";
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function podeVer(email: any): Promise<boolean> {
@@ -40,10 +42,16 @@ async function chamarTiny(metodo: string, params: Record<string, string>, token:
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
   if (!(await podeVer(c?.email))) return json({ erro: "Você não tem acesso ao Mapa GCA." }, 403);
-  const token = process.env.TINY_API_TOKEN_GCA || "";
+  const token = tokenDaConta();
   const acao = String(c?.acao || "");
-  if (acao === "status") return json({ configurado: !!token, developerId: !!process.env.TINY_DEVELOPER_ID });
-  if (!token) return json({ erro: "O token da GCA não está configurado no servidor (variável TINY_API_TOKEN_GCA).", configurado: false }, 503);
+  if (acao === "status") {
+    let conta: string | null = null;
+    if (token) {
+      try { const r = await chamarTiny("info.php", {}, token); const k = r?.conta; conta = String(k?.fantasia || k?.razao_social || "").trim() || null; } catch { /* sem o nome: a tela só não mostra a conta */ }
+    }
+    return json({ configurado: !!token, developerId: !!process.env.TINY_DEVELOPER_ID, conta, variavel: process.env.TINY_API_TOKEN_GCA ? "TINY_API_TOKEN_GCA" : "TINY_API_TOKEN" });
+  }
+  if (!token) return json({ erro: "O token do Tiny não está configurado no servidor (variável TINY_API_TOKEN_GCA ou TINY_API_TOKEN).", configurado: false }, 503);
 
   try {
     if (acao === "listar") {

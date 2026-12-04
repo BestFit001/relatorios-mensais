@@ -26,7 +26,7 @@ export default function MapaGcaPage() {
   const [produtos, setProdutos] = useState<ProdutoGca[]>([]);
   const [nomes, setNomes] = useState<Map<string, string>>(new Map());
   const [carregando, setCarregando] = useState(true);
-  const [status, setStatus] = useState<{ configurado: boolean; developerId: boolean } | null>(null);
+  const [status, setStatus] = useState<{ configurado: boolean; developerId: boolean; conta?: string | null; variavel?: string } | null>(null);
   const [sincronizando, setSincronizando] = useState(false);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const cancelar = useRef(false);
@@ -143,8 +143,14 @@ export default function MapaGcaPage() {
         {status && !status.configurado && (
           <div data-aviso-token className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-sm font-semibold space-y-1">
             <p>A conta GCA ainda não está ligada ao app.</p>
-            <p className="text-xs font-medium opacity-90">Gere o token de API da conta GCA no Tiny e cadastre-o, direto na Vercel, na variável <code className="text-white">TINY_API_TOKEN_GCA</code> (Settings → Environment Variables). Depois faça um novo deploy. O token não deve ser colado aqui no chat nem guardado no app.</p>
+            <p className="text-xs font-medium opacity-90">Cadastre o token de API da conta GCA, direto na Vercel, na variável <code className="text-white">TINY_API_TOKEN_GCA</code> (ou <code className="text-white">TINY_API_TOKEN</code>) em Settings → Environment Variables, e faça um novo deploy. O token não deve ser colado no chat nem guardado no app.</p>
           </div>
+        )}
+        {status?.configurado && (
+          <p data-conta className="text-[11px] text-slate-500">
+            Conta lida no Tiny: <strong className="text-slate-300">{status.conta || "não consegui confirmar o nome da conta"}</strong>
+            {status.variavel === "TINY_API_TOKEN" && <> (token da variável <code className="text-slate-400">TINY_API_TOKEN</code>)</>}
+          </p>
         )}
         {status?.configurado && !status.developerId && (
           <div data-aviso-developer className="p-3 rounded-xl border border-slate-800 bg-slate-900/60 text-slate-400 text-xs">
