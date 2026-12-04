@@ -39,6 +39,8 @@ export default function MapaGcaPage() {
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [origem, setOrigem] = useState("");
   const cancelar = useRef(false);
+  const [sonda, setSonda] = useState<any[] | null>(null);
+  const [sondando, setSondando] = useState(false);
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -98,6 +100,14 @@ export default function MapaGcaPage() {
       if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
       await carregar().catch(() => {});
     } finally { setSincronizando(false); }
+  }
+
+  /** Testa, com a conexão da GCA, se o Tiny já libera os anúncios em alguma rota da v3. Só leitura. */
+  async function sondar() {
+    setSondando(true); setSonda(null);
+    try { setSonda((await chamar({ acao: "sondar" })).resultados || []); }
+    catch (e: any) { setAviso({ ok: false, texto: String(e?.message || e) }); }
+    finally { setSondando(false); }
   }
 
   async function salvarNome(chave: string, nome: string) {
@@ -194,9 +204,28 @@ export default function MapaGcaPage() {
             </div>
 
             {!temCanais && produtos.length > 0 && (
-              <p data-aviso-canais className="text-[11px] text-slate-500">
-                A API v3 do Tiny ainda não informa em quais canais cada produto está anunciado (não existe rota de anúncios). A coluna Canais será preenchida quando o Tiny liberar esse dado.
-              </p>
+              <div data-aviso-canais className="text-[11px] text-slate-500 space-y-2">
+                <p>A API v3 do Tiny ainda não informa em quais canais cada produto está anunciado (não existe rota de anúncios na documentação). A coluna Canais será preenchida quando o Tiny liberar esse dado.</p>
+                {prontoParaLer && (
+                  <details className="bg-slate-900/90 rounded-xl border border-slate-800 p-3">
+                    <summary className="font-bold text-slate-300 cursor-pointer">Verificar se o Tiny já libera os anúncios</summary>
+                    <div className="mt-3 space-y-2">
+                      <button data-sondar onClick={sondar} disabled={sondando} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>{sondando ? "Testando as rotas…" : "Testar rotas da v3"}</button>
+                      {sonda && (
+                        <table data-sonda className="w-full text-[11px]"><tbody>
+                          {sonda.map((r) => (
+                            <tr key={r.caminho} className="border-b border-slate-800/60 align-top">
+                              <td className="py-1 pr-3 font-mono text-slate-300">{r.caminho}</td>
+                              <td className={`py-1 pr-3 font-bold ${r.status === 200 ? "text-emerald-400" : "text-slate-500"}`}>{r.status || "—"}</td>
+                              <td className="py-1 text-slate-400 break-all">{r.status === 200 ? `${r.itens !== null ? r.itens + " item(ns) · " : ""}campos: ${(r.campos || []).join(", ")}` : r.mensagem || r.motivo}</td>
+                            </tr>
+                          ))}
+                        </tbody></table>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </div>
             )}
 
             {temCanais && (

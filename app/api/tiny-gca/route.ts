@@ -55,6 +55,25 @@ export async function POST(req: Request) {
       const total = Number(r.json?.paginacao?.total) || 0;
       return json({ situacao, offset, lidos: linhas.length, total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
     }
+
+    // Sonda só de leitura: testa se alguma rota da v3 (documentada ou não) devolve os anúncios. Devolve apenas status e NOMES de campos, nunca dados.
+    if (acao === "sondar") {
+      const { data: um } = await supabase.from("gca_produtos").select("id").eq("situacao", "A").eq("tipo_variacao", "N").limit(1);
+      const id = (um as any[])?.[0]?.id || (await supabase.from("gca_produtos").select("id").limit(1)).data?.[0]?.id;
+      const rotas = ["/anuncios", "/anuncios-produtos", "/produtos/anuncios", "/mapeamentos", "/integracoes", "/ecommerces", "/canais-venda", "/marketplaces", "/lojas-virtuais",
+        ...(id ? [`/produtos/${id}`, `/produtos/${id}/anuncios`, `/produtos/${id}/mapeamentos`, `/produtos/${id}/canais`] : [])];
+      const resultados: any[] = [];
+      for (const caminho of rotas) {
+        const r = await chamarV3(caminho, caminho.split("/").length === 2 ? { limit: 1 } : {});
+        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) return json({ erro: "A conexão com a GCA venceu. Clique em “Reconectar”.", reconectar: true }, 401);
+        if (r.ok) {
+          const j = r.json; const alvo = Array.isArray(j?.itens) ? j.itens[0] : j;
+          resultados.push({ caminho, status: 200, campos: alvo && typeof alvo === "object" ? Object.keys(alvo).slice(0, 40) : [], itens: Array.isArray(j?.itens) ? (j?.paginacao?.total ?? j.itens.length) : null });
+        } else resultados.push({ caminho, status: r.status ?? 0, motivo: r.motivo, mensagem: r.mensagem?.slice(0, 120) });
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+      return json({ resultados });
+    }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e: any) {
     return json({ erro: String(e?.message || e).slice(0, 300) }, 502);
