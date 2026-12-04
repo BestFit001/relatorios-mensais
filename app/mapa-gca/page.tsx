@@ -45,9 +45,9 @@ export default function MapaGcaPage() {
   const [notas, setNotas] = useState<any | null>(null);
   const [consultandoNotas, setConsultandoNotas] = useState(false);
   const [nfDe, setNfDe] = useState(""); const [nfAte, setNfAte] = useState(""); const [nfSit, setNfSit] = useState("");
-  const [nfLista, setNfLista] = useState<NotaGca[] | null>(null);
+  const [nfTodas, setNfTodas] = useState<NotaGca[] | null>(null);
+  const [nfUltima, setNfUltima] = useState<string | null>(null);
   const [buscandoNotas, setBuscandoNotas] = useState(false);
-  const [nfTotalTiny, setNfTotalTiny] = useState(0);
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -117,22 +117,28 @@ export default function MapaGcaPage() {
     finally { setSondando(false); }
   }
 
-  /** Lê as notas da GCA direto do Tiny, de 100 em 100, e mostra na tela (nada é gravado). */
-  async function buscarNotas() {
-    setBuscandoNotas(true); setAviso(null); setNfLista(null);
-    const tarefa = iniciarTarefa("Lendo as notas da GCA", "Consultando o Tiny…");
-    const acumulado: NotaGca[] = []; let totalTiny = 0;
+  /** Notas já guardadas no app (o agendador as atualiza sozinho). */
+  const carregarNotas = useCallback(async () => {
+    const r = await chamar({ acao: "notas_salvas" });
+    setNfTodas(r.notas || []); setNfUltima(r.ultima || null);
+  }, [chamar]);
+
+  useEffect(() => { if (aba === "notas" && nfTodas === null && status !== null) carregarNotas().catch((e) => setAviso({ ok: false, texto: String(e?.message || e) })); }, [aba, nfTodas, status, carregarNotas]);
+
+  /** "Atualizar agora": pede ao servidor para ler as notas no Tiny (últimos 60 dias, ou tudo) e recarrega a lista. */
+  async function atualizarNotas(completo: boolean) {
+    setBuscandoNotas(true); setAviso(null);
+    const tarefa = iniciarTarefa("Atualizando as notas da GCA", "Consultando o Tiny…");
+    let lidos = 0;
     try {
       let offset: number | null = 0;
       while (offset !== null) {
-        const r: any = await chamar({ acao: "notas", offset, dataInicial: nfDe, dataFinal: nfAte, situacao: nfSit });
+        const r: any = await chamar({ acao: "sincronizar_notas", offset, completo });
         if (r.limite) { for (let s = Number(r.esperarS) || 60; s > 0; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); } continue; }
-        acumulado.push(...(r.notas || [])); totalTiny = Number(r.total) || totalTiny;
-        atualizarTarefa(tarefa, { detalhe: `${acumulado.length} de ${r.total} nota(s)` });
-        offset = r.proximo ?? null;
-        if (offset !== null) await dormir(1500);
+        lidos += r.lidos || 0; atualizarTarefa(tarefa, { detalhe: `${lidos} de ${r.total} nota(s)` });
+        offset = r.proximo ?? null; if (offset !== null) await dormir(1500);
       }
-      setNfLista(acumulado); setNfTotalTiny(totalTiny); concluirTarefa(tarefa, "Concluído");
+      await carregarNotas(); concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `${lidos} nota(s) lidas no Tiny.` });
     } catch (e: any) { falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) }); if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {}); }
     finally { setBuscandoNotas(false); }
   }
@@ -171,6 +177,8 @@ export default function MapaGcaPage() {
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
   }, [produtos]);
   const temCanais = contagemCanais.length > 0;
+
+  const nfLista = useMemo(() => (nfTodas || []).filter((n) => (!nfDe || n.dataEmissao.slice(0, 10) >= nfDe) && (!nfAte || n.dataEmissao.slice(0, 10) <= nfAte) && (!nfSit || String(n.situacao) === nfSit)), [nfTodas, nfDe, nfAte, nfSit]);
 
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -240,15 +248,16 @@ export default function MapaGcaPage() {
                 <select data-nf-situacao value={nfSit} onChange={(e) => setNfSit(e.target.value)} className={campo + " cursor-pointer"}>
                   <option value="">Todas</option>{Object.entries(SITUACOES_NOTA).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
                 </select></div>
-              <button data-buscar-notas onClick={buscarNotas} disabled={buscandoNotas || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{buscandoNotas ? "Buscando no Tiny…" : "Buscar notas da GCA"}</button>
-              {nfLista && nfLista.length > 0 && <button data-csv onClick={baixarCsv} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Baixar CSV</button>}
+              <button data-buscar-notas onClick={() => atualizarNotas(false)} disabled={buscandoNotas || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{buscandoNotas ? "Atualizando…" : "Atualizar agora"}</button>
+              <button data-notas-completo onClick={() => atualizarNotas(true)} disabled={buscandoNotas || !prontoParaLer} className={`${botao} bg-slate-800 text-slate-300 hover:bg-slate-700`} title="Relê todas as notas da conta, não só os últimos 60 dias">Reler tudo</button>
+              {nfLista.length > 0 && <button data-csv onClick={baixarCsv} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Baixar CSV</button>}
               {!prontoParaLer && <p className="text-[11px] text-amber-300 pb-2">Conecte a GCA primeiro (aba Produtos).</p>}
             </div>
-            <p className="text-[11px] text-slate-500">Lidas direto do Tiny (API v3), na hora; nada é gravado. Sem datas, traz todas as notas da conta GCA. O Tiny precisa da permissão de Leitura em Notas Fiscais no aplicativo.</p>
+            <p data-nf-ultima className="text-[11px] text-slate-500">{nfUltima ? `Última atualização: ${dataBr(nfUltima)}. ` : "Nenhuma nota lida ainda. "}O app relê o Tiny sozinho (últimos 60 dias, para pegar cancelamentos); “Atualizar agora” faz o mesmo na hora. Precisa da permissão de Leitura em Notas Fiscais no aplicativo do Tiny.</p>
 
-            {nfLista && (
+            {nfTodas && (
               <>
-                <p data-nf-conferencia className="text-[11px] text-slate-500">O Tiny informou {nfTotalTiny} nota(s) no total para este filtro{nfDe || nfAte || nfSit ? ` (${[nfDe && `de ${nfDe}`, nfAte && `até ${nfAte}`, nfSit && SITUACOES_NOTA[Number(nfSit)]].filter(Boolean).join(", ")})` : " (sem filtros)"}; {nfLista.length} lida(s).</p>
+                <p data-nf-conferencia className="text-[11px] text-slate-500">Guardadas no app: {nfTodas.length} nota(s); mostrando {nfLista.length} com os filtros atuais.</p>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-nf-resumo>
                   <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Notas</p><p className="text-2xl font-black text-white">{nfLista.length}</p></div>
                   <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canceladas</p><p className="text-2xl font-black text-rose-400">{nfLista.filter((n) => n.situacao === 3).length}</p></div>

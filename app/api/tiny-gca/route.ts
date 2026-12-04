@@ -4,7 +4,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
-import { linhaDaNota, linhaDoProdutoV3 } from "../../../lib/tinyGca";
+import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
+import { diasAtras, notasSalvas, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { chamarV3, configurado, lerConexao, temChaveDeServico } from "../../../lib/tinyV3";
 
 export const runtime = "nodejs";
@@ -87,24 +88,18 @@ export async function POST(req: Request) {
       return json({ resultados });
     }
 
-    // Notas fiscais da conta GCA, direto do Tiny (não grava nada). Cada nota já traz o número do pedido no e-commerce/canal.
-    if (acao === "notas") {
+    // Notas já guardadas no app (o agendador as atualiza a cada 2 h).
+    if (acao === "notas_salvas") return json(await notasSalvas());
+
+    // "Atualizar agora": lê uma página das notas no Tiny e grava. Por padrão relê só os últimos 60 dias; "completo" lê tudo.
+    if (acao === "sincronizar_notas") {
       const offset = Math.max(0, Number(c?.offset) || 0);
-      const consulta: Record<string, string | number> = { limit: POR_PAGINA, offset };
-      const data = (v: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "");
-      if (data(c?.dataInicial)) consulta.dataInicial = data(c.dataInicial);
-      if (data(c?.dataFinal)) consulta.dataFinal = data(c.dataFinal);
-      if (c?.situacao) { const sit = Number(c.situacao); if (!(sit >= 1 && sit <= 10)) return json({ erro: "Situação inválida." }, 400); consulta.situacao = sit; }
-      const r = await chamarV3("/notas", consulta);
-      if (!r.ok) {
-        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
-        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
-        if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Notas Fiscais. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
-        return json({ erro: `O Tiny recusou a consulta (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
-      }
-      const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
-      const total = Number(r.json?.paginacao?.total) || itens.length;
-      return json({ notas: itens.map(linhaDaNota).filter(Boolean), total, recebidos: itens.length, filtros: Object.keys(consulta).filter((k) => !["limit", "offset"].includes(k)), proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+      const r = await sincronizarPaginaNotas(offset, c?.completo ? undefined : diasAtras(60));
+      if (r.ok) return json(r);
+      if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+      if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Notas Fiscais. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
+      return json({ erro: `Não consegui atualizar as notas (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
 
     // Notas e pedidos (diagnóstico): só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.
