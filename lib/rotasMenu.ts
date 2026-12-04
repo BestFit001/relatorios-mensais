@@ -35,6 +35,7 @@ export const SECOES_MENU: SecaoMenu[] = [
     { id: "/", nome: "Curva ABC" },
     { id: "/full", nome: "Fulfillment" },
     { id: "/mapeamento", nome: "Mapa de Cadastros" },
+    { id: "/mapa-gca", nome: "Mapa GCA" },
     { id: "/ranking", nome: "Ranking" },
     { id: "/reputacao", nome: "Reputação" },
     { id: "/lives", nome: "Lives" },
