@@ -8,7 +8,7 @@ import * as XLSX from "xlsx";
 const canaisPadraoBase = [
   "Mercado Livre 1",
   "Mercado Livre 2",
-  "Mercado Livre 3",
+  "Mercado Livre GCA",
   "Shopee",
   "Amazon",
   "Magalu",
@@ -22,7 +22,7 @@ const canaisPadraoBase = [
 const analistasPadraoBase: Record<string, string> = {
   "Mercado Livre 1": "Gabrielle",
   "Mercado Livre 2": "Alisson",
-  "Mercado Livre 3": "Felipe",
+  "Mercado Livre GCA": "Felipe",
   "Amazon": "Gabrielle",
   "Netshoes": "Alisson",
   "Magalu": "Gabrielle",

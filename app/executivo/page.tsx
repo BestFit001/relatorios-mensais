@@ -2,6 +2,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import Navbar from '@/app/components/Navbar';
+import { canaisOcultosNoDashboard } from '@/lib/canaisVisiveis';
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formulaRepasse';
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 
@@ -180,9 +181,12 @@ export default function PainelExecutivoPage() {
 
   const canaisOficiais = useMemo(() => {
     const mapa = new Map<string, string>();
+    // canais marcados como ocultos em Regras Gerais: não aparecem e não entram nas somas (os dados deles continuam guardados)
+    const ocultos = canaisOcultosNoDashboard(database.config_regras_canais);
     const adicionar = (nome: any) => {
       let limpo = String(nome || '').trim();
       if (!limpo) return;
+      if (ocultos.has(normalizarTexto(limpo))) return;
       if (normalizarTexto(limpo).includes('mercado livre 3')) return;
       if (normalizarTexto(limpo).includes('magazine luiza')) limpo = 'Magalu';
       mapa.set(normalizarTexto(limpo), limpo);

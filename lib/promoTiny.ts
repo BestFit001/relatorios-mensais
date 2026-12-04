@@ -5,7 +5,7 @@ import { supabase } from "./supabase";
 export interface ConfigPromoTiny { sku: string; estoque: string }
 export const PADRAO_PROMO_TINY: ConfigPromoTiny = { sku: "C", estoque: "F" };
 const CAMPOS = { sku: "promo_tiny_sku", estoque: "promo_tiny_estoque" } as const;
-// Mercado Livre tem uma configuração própria, única para as contas ML1, ML2 e ML3 (escopo "ml"): promo_tiny_sku_ml, promo_tiny_estoque_ml
+// Mercado Livre tem uma configuração própria, única para as contas ML1, ML2 e ML GCA (escopo "ml"): promo_tiny_sku_ml, promo_tiny_estoque_ml
 const campoDaConta = (campo: string, conta?: string) => (conta ? `${campo}_${conta}` : campo);
 
 /** "C" -> 2, "AA" -> 26. -1 se não for uma letra de coluna válida. */

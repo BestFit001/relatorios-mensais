@@ -2,6 +2,7 @@
 // para que faturamento, meta e % líquido da tela inicial sejam os mesmos números do Dashboard.
 // Se a regra do Dashboard mudar, ajuste aqui também.
 
+import { canaisOcultosNoDashboard } from "./canaisVisiveis";
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from "./formulaRepasse";
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from "./regrasLucro";
 
@@ -159,9 +160,11 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
 
   // Canais oficiais (iguais ao Dashboard)
   const mapaOficiais = new Map<string, string>();
+  const ocultos = canaisOcultosNoDashboard(db.config_regras_canais);   // ocultos em Regras Gerais: fora da lista e das somas
   const adicionar = (nome: any) => {
     let limpo = String(nome || "").trim();
     if (!limpo) return;
+    if (ocultos.has(normalizarTexto(limpo))) return;
     if (normalizarTexto(limpo).includes("mercado livre 3")) return;
     if (normalizarTexto(limpo).includes("magazine luiza")) limpo = "Magalu";
     mapaOficiais.set(normalizarTexto(limpo), limpo);

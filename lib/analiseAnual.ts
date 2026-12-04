@@ -216,7 +216,7 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
 export function calcularPicos(db: BancoDash, ano: number, filtros: FiltrosAnuais): PicosAnuais {
   const vazio: PicosAnuais = { disponivel: false, diaSemana: NOMES_DIA.map((_, indice) => ({ indice, valor: 0, pedidos: 0 })), melhorDiaSemana: null, melhorDia: null, melhorSemana: null };
   if (filtros.modalidade === "FISICO") return vazio;
-  const regras = (db.config_regras_canais || []).map((r: any) => String(r.canal || ""));
+  const regras = (db.config_regras_canais || []).filter((r: any) => r.ativo_dashboard !== false).map((r: any) => String(r.canal || ""));
   const fisicos = new Set(["clube hebraica", "clube paineiras"]);
   const ehFisico = (canal: string) => { const n = norm(canal); return fisicos.has(n) || n.includes("clube") || n.includes("loja fisica"); };
   const oficiais = new Set<string>([...regras.map(chaveCanal), ...Array.from(fisicos)]);

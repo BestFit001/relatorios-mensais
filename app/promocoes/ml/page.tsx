@@ -84,11 +84,11 @@ function parseNumeroBruto(valor: any): number {
 const CONTAS_ML = [
   { chave: "ml1", rotulo: "Mercado Livre 1" },
   { chave: "ml2", rotulo: "Mercado Livre 2" },
-  { chave: "ml3", rotulo: "Mercado Livre 3" },
+  { chave: "ml3", rotulo: "Mercado Livre GCA" },
 ] as const;
 const CHAVE_CONTA_STORAGE = "promo_ml_conta";
 // O inventário do Tiny é a mesma planilha para as três contas: uma só configuração de colunas
-const ESCOPO_CFG_ML = { chave: "ml", rotulo: "todas as contas do Mercado Livre (ML1, ML2 e ML3)" };
+const ESCOPO_CFG_ML = { chave: "ml", rotulo: "todas as contas do Mercado Livre (ML1, ML2 e ML GCA)" };
 const CAMPO_COL_VALIDADE = "promo_ml_date_validity_col";   // config_regras_tiny: letra da coluna DATE_VALIDITY (vazio = achar pelo título)
 const hojeSP = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
@@ -126,7 +126,7 @@ export default function PromocoesMlPage() {
   const [obsoletosSet, setObsoletosSet] = useState<Set<string>>(new Set());
   const [marcaMap, setMarcaMap] = useState<Map<string, string>>(new Map());   // SKU -> marca (base de custos)
   const [marcasLista, setMarcasLista] = useState<MarcaInfo[]>([]);
-  const [cfgMarcas, setCfgMarcas] = useCfgMarcas("ml");   // uma configuração só, vale para as contas ML1, ML2 e ML3
+  const [cfgMarcas, setCfgMarcas] = useCfgMarcas("ml");   // uma configuração só, vale para as contas ML1, ML2 e ML GCA
 
   useEffect(() => {
     const usuarioLogado = localStorage.getItem("usuario_logado");

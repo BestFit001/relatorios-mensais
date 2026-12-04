@@ -36,8 +36,11 @@ export function normalizarSkuVenda(valor: any): string {
   return s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 }
 
-/** Canais que não têm catálogo/cadastro (ex.: Clube Hebraica, Clube Paineiras): ficam fora do Mapa de Cadastros. */
-export const canalTemCadastro = (nome: any): boolean => !normalizarNomeCanal(nome).startsWith("clube");
+/** Canais da conta GCA ("TikTok GCA", "Shopee GCA"…): o cadastro deles é consultado e comparado no Mapa GCA, não no Mapa de Cadastros. */
+export const ehCanalGca = (nome: any): boolean => normalizarNomeCanal(nome).endsWith("gca");
+
+/** Canais que não têm catálogo/cadastro no Mapa de Cadastros: Clube Hebraica, Clube Paineiras e os canais GCA. */
+export const canalTemCadastro = (nome: any): boolean => !normalizarNomeCanal(nome).startsWith("clube") && !ehCanalGca(nome);
 
 /** Descobre a qual canal cadastrado uma venda pertence (null = o canal da venda não existe na lista). */
 export function canalDaVenda(nomeNaVenda: any, canais: string[]): string | null {

@@ -17,7 +17,7 @@ import Navbar from "../components/Navbar";
 import Conferencia from "../components/checagem/Conferencia";
 
 const CHAVE_FORM = "bestfit_checagem_cancelados_form";   // só lembra as últimas colunas/termo de cada canal (conveniência)
-const CANAIS_PADRAO = ["Mercado Livre 1", "Mercado Livre 2", "Mercado Livre 3", "Shopee", "Amazon", "Magalu", "Netshoes", "Centauro", "Shein", "TikTok", "Site"];
+const CANAIS_PADRAO = ["Mercado Livre 1", "Mercado Livre 2", "Mercado Livre GCA", "Shopee", "Amazon", "Magalu", "Netshoes", "Centauro", "Shein", "TikTok", "Site"];
 const LIMITE_TELA = 200;
 
 interface FormCanal { linha: string; colPedido: string; colStatus: string; termo: string }

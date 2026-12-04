@@ -394,6 +394,13 @@ export default function RegrasPage() {
     await supabase.from('config_regras_canais').update({ ativo_ads: novoStatus }).eq('id', id);
   };
 
+  const alternarAtivoDashboard = async (id: number, atual: boolean) => {
+    const novo = !atual;
+    setRegrasCanaisAds(prev => prev.map(r => r.id === id ? { ...r, ativo_dashboard: novo } : r));
+    const { error } = await supabase.from('config_regras_canais').update({ ativo_dashboard: novo }).eq('id', id);
+    if (error) { setRegrasCanaisAds(prev => prev.map(r => r.id === id ? { ...r, ativo_dashboard: atual } : r)); alert("Não consegui salvar: " + error.message); }
+  };
+
   const adicionarRegraTarifacao = async (e: React.FormEvent) => {
     e.preventDefault();
     setSalvandoTarifa(true);
@@ -780,6 +787,29 @@ export default function RegrasPage() {
                       }`}
                     >
                       {(r.ativo_ads ?? true) ? '✓ Visível' : '✕ Oculto'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* VISIBILIDADE DE CANAIS NOS DASHBOARDS */}
+            <div data-visibilidade-dashboard className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 shadow-xl">
+              <h2 className="text-lg font-bold mb-1 text-white">Visibilidade de Canais nos Dashboards</h2>
+              <p className="text-xs text-slate-400 mb-6">Marque quais canais aparecem no dashboard Simplificado e no Executivo (e nas somas deles). Um canal oculto continua recebendo planilhas e guardando faturamento e afins; só não aparece nem entra nos totais.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                {regrasCanaisAds.map((r) => (
+                  <div key={r.id} className="bg-slate-950 p-4 rounded-xl border border-slate-800 flex items-center justify-between gap-3">
+                    <span className="font-bold text-white text-xs">{r.canal}</span>
+                    <button
+                      type="button"
+                      data-alternar-dashboard={r.canal}
+                      onClick={() => alternarAtivoDashboard(r.id, r.ativo_dashboard ?? true)}
+                      className={`px-3 py-1 rounded text-[10px] font-bold cursor-pointer transition-all ${
+                        (r.ativo_dashboard ?? true) ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-rose-950 text-rose-400 border border-rose-800'
+                      }`}
+                    >
+                      {(r.ativo_dashboard ?? true) ? '✓ Visível' : '✕ Oculto'}
                     </button>
                   </div>
                 ))}
