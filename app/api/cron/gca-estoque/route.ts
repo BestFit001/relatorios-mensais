@@ -1,4 +1,5 @@
-// Mantém o estoque dos produtos da GCA em dia: a cada chamada lê os ~20 produtos com leitura mais antiga (respeitando o limite de 30 leituras/min do Tiny).
+// Atualiza o estoque dos produtos da GCA. Cada chamada lê ~20 produtos (limite do Tiny: 30 leituras/min); o agendador chama em sequência (10 minutos seguidos às 15h)
+// e, como só entram produtos ainda não lidos NESTA hora, as chamadas que sobram não fazem nada.
 import { NextResponse } from "next/server";
 import { autorizarCron } from "../../../../lib/concorrentes/servidor";
 import { atualizarEstoques } from "../../../../lib/tinyGcaEstoque";
@@ -12,7 +13,8 @@ export async function GET(req: Request) {
   if (a === "sem_segredo") return NextResponse.json({ erro: "CRON_SECRET não configurado." }, { status: 503 });
   if (a !== "ok") return NextResponse.json({ erro: "Negado." }, { status: 401 });
   try {
-    const r = await atualizarEstoques(42000);
+    const inicioDaHora = new Date(Math.floor(Date.now() / 3600e3) * 3600e3).toISOString();
+    const r = await atualizarEstoques(42000, inicioDaHora);
     return NextResponse.json(r.ok ? { ok: true, feitos: r.feitos } : { ok: false, motivo: r.motivo, feitos: r.feitos }, { status: r.ok ? 200 : r.motivo === "limite" ? 429 : 502 });
   } catch {
     return NextResponse.json({ ok: false, motivo: "falha" }, { status: 500 });
