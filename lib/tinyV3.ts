@@ -1,0 +1,124 @@
+// Conexão do app com a API v3 do Tiny (OAuth 2). SÓ SERVIDOR.
+// - Client ID e Client Secret ficam nas variáveis da Vercel (Client_ID_V3 e Client_Secret_V3); nunca no código nem no banco.
+// - Os tokens (acesso: 4 h; renovação: 1 dia) ficam na tabela tiny_v3_conexao, criptografados com uma chave derivada do Client Secret,
+//   numa tabela com RLS sem políticas (só a chave de serviço, no servidor, acessa). Nada disso é escrito em log nem devolvido à tela.
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { supabaseServidor } from "./concorrentes/servidor";
+
+const URL_AUTORIZAR = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/auth";
+const URL_TOKEN = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/token";
+export const API_V3 = "https://api.tiny.com.br/public-api/v3";
+const ID_CONEXAO = "gca";
+const MARGEM_MS = 2 * 60 * 1000;   // renova o token de acesso quando faltar menos que isso
+
+export interface DadosConexao { acesso: string; acessoExp: number; renovacao: string; renovacaoExp: number; conta?: string | null; conectadoEm: number }
+export interface Repositorio { ler(): Promise<string | null>; gravar(texto: string): Promise<void> }
+
+export const clientId = () => process.env.Client_ID_V3 || "";
+const clientSecret = () => process.env.Client_Secret_V3 || "";
+export const configurado = () => !!(clientId() && clientSecret());
+export const temChaveDeServico = () => !!process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+/** Endereço do site (para montar o redirect_uri e os redirecionamentos). */
+export function origemDoSite(req: Request): string {
+  if (process.env.TINY_V3_SITE) return process.env.TINY_V3_SITE.replace(/\/$/, "");
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || new URL(req.url).host;
+  const proto = req.headers.get("x-forwarded-proto") || (host.startsWith("localhost") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+export const redirectUri = (req: Request) => `${origemDoSite(req)}/api/tiny-v3/callback`;
+
+export function urlDeAutorizacao(req: Request, estado: string): string {
+  const q = new URLSearchParams({ client_id: clientId(), redirect_uri: redirectUri(req), scope: "openid", response_type: "code", state: estado });
+  return `${URL_AUTORIZAR}?${q.toString()}`;
+}
+
+// ---------------------------------------------------------------- criptografia dos tokens
+const chave = () => createHash("sha256").update(clientSecret() + "|tiny-v3-tokens").digest();
+export function cifrar(texto: string): string {
+  const iv = randomBytes(12); const c = createCipheriv("aes-256-gcm", chave(), iv);
+  const dados = Buffer.concat([c.update(texto, "utf8"), c.final()]);
+  return [iv, c.getAuthTag(), dados].map((b) => b.toString("base64url")).join(".");
+}
+export function decifrar(texto: string): string | null {
+  try {
+    const [iv, tag, dados] = texto.split(".").map((p) => Buffer.from(p, "base64url"));
+    const d = createDecipheriv("aes-256-gcm", chave(), iv); d.setAuthTag(tag);
+    return Buffer.concat([d.update(dados), d.final()]).toString("utf8");
+  } catch { return null; }
+}
+
+export const repositorioPadrao: Repositorio = {
+  async ler() {
+    const { data, error } = await supabaseServidor().from("tiny_v3_conexao").select("dados").eq("id", ID_CONEXAO).maybeSingle();
+    if (error) throw new Error("Não consegui ler a conexão salva: " + error.message);
+    return (data as any)?.dados ?? null;
+  },
+  async gravar(texto) {
+    const { error } = await supabaseServidor().from("tiny_v3_conexao").upsert({ id: ID_CONEXAO, dados: texto, atualizado_em: new Date().toISOString() }, { onConflict: "id" });
+    if (error) throw new Error("Não consegui salvar a conexão: " + error.message);
+  },
+};
+
+export async function lerConexao(repo: Repositorio = repositorioPadrao): Promise<DadosConexao | null> {
+  const t = await repo.ler(); if (!t) return null;
+  const j = decifrar(t); if (!j) return null;
+  try { return JSON.parse(j) as DadosConexao; } catch { return null; }
+}
+export const guardarConexao = (d: DadosConexao, repo: Repositorio = repositorioPadrao) => repo.gravar(cifrar(JSON.stringify(d)));
+
+// ---------------------------------------------------------------- troca de código e renovação
+interface RespostaToken { access_token?: string; refresh_token?: string; expires_in?: number; refresh_expires_in?: number; error?: string; error_description?: string }
+async function pedirToken(campos: Record<string, string>): Promise<RespostaToken> {
+  const r = await fetch(URL_TOKEN, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId(), client_secret: clientSecret(), ...campos }), signal: AbortSignal.timeout(20000) });
+  const j = (await r.json().catch(() => ({}))) as RespostaToken;
+  if (!r.ok || !j.access_token) throw new Error(`O Tiny recusou a autorização${j.error ? ` (${j.error}${j.error_description ? ": " + j.error_description : ""})` : ` (HTTP ${r.status})`}.`);
+  return j;
+}
+const paraDados = (j: RespostaToken, anterior?: DadosConexao | null): DadosConexao => ({
+  acesso: j.access_token!, acessoExp: Date.now() + (Number(j.expires_in) || 14400) * 1000,
+  renovacao: j.refresh_token || anterior?.renovacao || "", renovacaoExp: Date.now() + (Number(j.refresh_expires_in) || 86400) * 1000,
+  conta: anterior?.conta ?? null, conectadoEm: anterior?.conectadoEm ?? Date.now(),
+});
+
+export async function trocarCodigo(codigo: string, redirect: string): Promise<DadosConexao> {
+  return paraDados(await pedirToken({ grant_type: "authorization_code", redirect_uri: redirect, code: codigo }));
+}
+
+export type ResultadoToken = { token: string; dados: DadosConexao } | { erro: "nao_conectado" | "venceu" };
+/** Token de acesso válido: renova sozinho quando está para vencer. "venceu" = a renovação também expirou; é preciso conectar de novo. */
+export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forcarRenovar = false): Promise<ResultadoToken> {
+  const d = await lerConexao(repo);
+  if (!d) return { erro: "nao_conectado" };
+  if (!forcarRenovar && d.acessoExp - Date.now() > MARGEM_MS) return { token: d.acesso, dados: d };
+  if (!d.renovacao || d.renovacaoExp <= Date.now()) return { erro: "venceu" };
+  try {
+    const novo = paraDados(await pedirToken({ grant_type: "refresh_token", refresh_token: d.renovacao }), d);
+    await guardarConexao(novo, repo);
+    return { token: novo.acesso, dados: novo };
+  } catch { return { erro: "venceu" }; }
+}
+
+// ---------------------------------------------------------------- chamadas à API
+export type RespostaV3 = { ok: true; json: any } | { ok: false; motivo: "nao_conectado" | "venceu" | "limite" | "erro"; status?: number; mensagem?: string; esperarS?: number };
+export async function chamarV3(caminho: string, consulta: Record<string, string | number> = {}, repo: Repositorio = repositorioPadrao): Promise<RespostaV3> {
+  let t = await tokenDeAcesso(repo);
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    if ("erro" in t) return { ok: false, motivo: t.erro };
+    const q = new URLSearchParams(Object.entries(consulta).map(([k, v]) => [k, String(v)]));
+    const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { headers: { Authorization: `Bearer ${t.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
+    if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true); continue; }
+    if (r.status === 401) return { ok: false, motivo: "venceu", status: 401 };
+    if (r.status === 429) return { ok: false, motivo: "limite", status: 429, esperarS: Number(r.headers.get("retry-after")) || 60 };
+    const json = await r.json().catch(() => null);
+    if (!r.ok) return { ok: false, motivo: "erro", status: r.status, mensagem: String(json?.mensagem || json?.message || json?.detail || `HTTP ${r.status}`).slice(0, 300) };
+    return { ok: true, json };
+  }
+  return { ok: false, motivo: "erro" };
+}
+
+/** Nome da conta ligada (para a tela confirmar que é a GCA). Aceita os nomes de campo mais prováveis. */
+export const nomeDaConta = (info: any): string | null => {
+  const c = info?.dados ?? info; const v = c?.fantasia ?? c?.nomeFantasia ?? c?.razaoSocial ?? c?.razao_social ?? c?.nome;
+  return v ? String(v).trim() || null : null;
+};

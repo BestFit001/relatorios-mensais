@@ -1,6 +1,5 @@
-// Mapa GCA: lógica pura (sem rede) para ler o que o Tiny devolve da conta GCA.
-// Os nomes dos campos de "mapeamentos" não estão detalhados na documentação do Tiny, então a leitura aceita as variações mais prováveis
-// e o app guarda o JSON original para conferência.
+// Mapa GCA: lógica pura (sem rede) para ler o que o Tiny devolve da conta GCA (API v3).
+// Os "mapeamentos" (canais) só existem se o Tiny passar a expô-los; a leitura aceita os nomes de campo mais prováveis.
 
 export interface CanalMapeado { chave: string; idEcommerce: string; nome: string; skuAnuncio: string; idAnuncio: string }
 export interface ProdutoGca {
@@ -16,11 +15,16 @@ const num = (v: any): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-/** Linha da pesquisa de produtos (produtos.pesquisa.php) -> linha da tabela. Só os campos que a pesquisa sempre traz: o resto (situação, mapeamentos...) vem do detalhe e não pode ser apagado aqui. */
-export function linhaDaPesquisa(p: any) {
+/** Item de GET /produtos da API v3 -> linha da tabela gca_produtos (as colunas de canais não são tocadas). */
+export function linhaDoProdutoV3(p: any) {
   const id = txt(p?.id);
   if (!id) return null;
-  return { id, sku: txt(p.codigo), nome: txt(p.nome), preco: num(p.preco), atualizado_em: new Date().toISOString() };
+  const agora = new Date().toISOString();
+  return {
+    id, sku: txt(p.sku), nome: txt(p.descricao), situacao: txt(p.situacao) || null, tipo_variacao: txt(p.tipoVariacao) || null,
+    preco: num(p.precos?.preco), preco_custo: num(p.precos?.precoCusto), unidade: txt(p.unidade) || null,
+    detalhado_em: agora, atualizado_em: agora,
+  };
 }
 
 /** Os mapeamentos do produto, em qualquer formato provável: lista de {mapeamento:{...}} ou de objetos soltos. */
@@ -38,29 +42,6 @@ export function lerMapeamentos(bruto: any): CanalMapeado[] {
     saida.push({ chave, idEcommerce, nome, skuAnuncio: txt(m.skuMapeamento ?? m.sku_mapeamento ?? m.sku), idAnuncio: txt(m.idMapeamento ?? m.id_mapeamento ?? m.idAnuncio ?? m.id) });
   }
   return saida;
-}
-
-/** Resposta de produto.obter.php -> campos que o app guarda. */
-export function linhaDoDetalhe(produto: any) {
-  const mapeamentos = produto?.mapeamentos ?? null;
-  const canais = Array.from(new Set(lerMapeamentos(mapeamentos).map((c) => c.chave)));
-  return {
-    situacao: txt(produto?.situacao) || null,
-    tipo_variacao: txt(produto?.tipoVariacao ?? produto?.tipo_variacao) || null,
-    id_pai: txt(produto?.idProdutoPai) || null,
-    preco: num(produto?.preco), preco_custo: num(produto?.preco_custo),
-    mapeamentos, canais, detalhado_em: new Date().toISOString(),
-  };
-}
-
-/** O Tiny avisa que passou do limite de chamadas com o código 6 ("API Bloqueada - Excedido o número de acessos"). */
-export function estourouLimite(retorno: any): boolean {
-  const msg = [retorno?.codigo_erro, ...(retorno?.erros || []).map((e: any) => e?.erro)].map(txt).join(" ");
-  return String(retorno?.codigo_erro) === "6" || /excedido|bloqueada/i.test(msg);
-}
-
-export function mensagemDeErro(retorno: any): string {
-  return (retorno?.erros || []).map((e: any) => txt(e?.erro)).filter(Boolean).join("; ") || "sem detalhe";
 }
 
 /** Nome para exibir de um canal: o que a pessoa cadastrou, senão o que o Tiny trouxe, senão "Canal <id>". */

@@ -7,6 +7,10 @@
     {
       "path": "/api/chat/limpar",
       "schedule": "30 6 * * *"
+    },
+    {
+      "path": "/api/cron/tiny-v3-renovar",
+      "schedule": "15 8 * * *"
     }
   ]
 }

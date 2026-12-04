@@ -1,6 +1,6 @@
 "use client";
-// Relatórios > Mapa GCA: os produtos cadastrados na conta GCA do Tiny (lidos pela API) e os canais em que cada um está mapeado/anunciado.
-// A leitura é feita aos poucos pelo servidor (respeitando o limite de chamadas do Tiny) e fica guardada no Supabase; a tela só mostra o que já foi lido.
+// Relatórios > Mapa GCA: os produtos cadastrados na conta GCA do Tiny, lidos pela API v3 e guardados no Supabase.
+// A v3 ainda não tem rota de anúncios; por isso a coluna Canais só será preenchida quando o Tiny passar a informar os canais de cada produto.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
@@ -10,25 +10,34 @@ import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "..
 import Navbar from "../components/Navbar";
 
 const LIMITE_TELA = 300;
-const ESPERA_LIMITE_S = 65;
 const SEM_CANAL = "__sem_canal__";
 const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const brl = (n: number | null) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 const dataBr = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
-const temErro = (p: ProdutoGca) => !!p.mapeamentos && typeof p.mapeamentos === "object" && !Array.isArray(p.mapeamentos) && "erro" in (p.mapeamentos as any);
 const TIPOS: Record<string, string> = { N: "Normal", P: "Pai", V: "Variação" };
+const MOTIVOS: Record<string, { ok: boolean; texto: string }> = {
+  ok: { ok: true, texto: "Conta GCA conectada. Já dá para ler os produtos." },
+  negado: { ok: false, texto: "A autorização foi negada no Tiny. Tente conectar de novo." },
+  estado: { ok: false, texto: "A conexão não pôde ser confirmada (a página expirou ou foi aberta de outro navegador). Clique em “Conectar à GCA” de novo." },
+  erro: { ok: false, texto: "O Tiny não aceitou a conexão. Confira se a URL de redirecionamento cadastrada no aplicativo é exatamente a mostrada abaixo, e se o Client ID e o Client Secret da Vercel são deste aplicativo." },
+  sem_config: { ok: false, texto: "Faltam as variáveis Client_ID_V3 e Client_Secret_V3 na Vercel." },
+  sem_servico: { ok: false, texto: "Falta a variável SUPABASE_SERVICE_ROLE_KEY na Vercel (é onde a conexão fica guardada, protegida)." },
+};
 const campo = "bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-indigo-500";
 const botao = "px-4 py-2 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+
+interface Status { configurado: boolean; servico: boolean; conectado: boolean; conta?: string | null; renovacaoAte?: number | null }
 
 export default function MapaGcaPage() {
   const router = useRouter();
   const [produtos, setProdutos] = useState<ProdutoGca[]>([]);
   const [nomes, setNomes] = useState<Map<string, string>>(new Map());
   const [carregando, setCarregando] = useState(true);
-  const [status, setStatus] = useState<{ configurado: boolean; developerId: boolean; conta?: string | null; variavel?: string } | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
   const [sincronizando, setSincronizando] = useState(false);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [origem, setOrigem] = useState("");
   const cancelar = useRef(false);
 
   const [busca, setBusca] = useState("");
@@ -48,49 +57,46 @@ export default function MapaGcaPage() {
   const chamar = useCallback(async (corpo: any) => {
     const r = await fetch("/api/tiny-gca", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, email: emailLogado() }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok && !j?.limite) throw new Error(j?.erro || `Erro ${r.status}`);
+    if (!r.ok && !j?.limite) { const e: any = new Error(j?.erro || `Erro ${r.status}`); e.reconectar = !!j?.reconectar; throw e; }
     return j;
   }, []);
 
   useEffect(() => {
     if (!localStorage.getItem("usuario_logado")) { router.push("/login"); return; }
-    Promise.all([
-      carregar(),
-      chamar({ acao: "status" }).then(setStatus).catch(() => setStatus(null)),
-    ]).catch((e) => setAviso({ ok: false, texto: "Não consegui carregar os dados: " + (e?.message || e) })).finally(() => setCarregando(false));
+    setOrigem(window.location.origin);
+    const v3 = new URLSearchParams(window.location.search).get("v3");
+    if (v3 && MOTIVOS[v3]) { setAviso(MOTIVOS[v3]); window.history.replaceState(null, "", "/mapa-gca"); }
+    Promise.all([carregar(), chamar({ acao: "status" }).then(setStatus).catch(() => setStatus(null))])
+      .catch((e) => setAviso({ ok: false, texto: "Não consegui carregar os dados: " + (e?.message || e) })).finally(() => setCarregando(false));
   }, [carregar, chamar, router]);
 
-  /** Lê a GCA no Tiny: lista os produtos e depois lê os detalhes (mapeamentos) de quem ainda não foi lido (ou de todos, em "reler tudo"). */
-  async function sincronizar(reler: boolean) {
+  /** Lê da GCA, pela v3, os produtos ativos e os inativos, de 100 em 100. */
+  async function sincronizar() {
     cancelar.current = false; setSincronizando(true); setAviso(null);
     const tarefa = iniciarTarefa("Lendo a GCA no Tiny", "Listando os produtos…");
-    const inicio = new Date().toISOString();
-    const esperarLimite = async (rotulo: string) => {
-      for (let s = ESPERA_LIMITE_S; s > 0 && !cancelar.current; s--) { atualizarTarefa(tarefa, { detalhe: `${rotulo} — o Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); }
-    };
+    let lidos = 0;
     try {
-      let pagina = 1, paginas = 1;
-      while (pagina <= paginas && !cancelar.current) {
-        const r = await chamar({ acao: "listar", pagina });
-        if (r.limite) { await esperarLimite("Listando os produtos"); continue; }
-        paginas = r.paginas || paginas;
-        atualizarTarefa(tarefa, { detalhe: `Listando os produtos (página ${pagina} de ${paginas})`, feito: pagina - 1, total: paginas });
-        pagina++; await dormir(900);
-      }
-      let lidos = 0, erros = 0, restantes = 1;
-      while (restantes > 0 && !cancelar.current) {
-        const r = await chamar({ acao: "detalhar", antesDe: reler ? inicio : undefined });
-        lidos += r.feitos || 0; erros += r.comErro || 0;
-        if (typeof r.restantes === "number") restantes = r.restantes;   // numa pausa pedida pelo Tiny a contagem pode não vir: segue com a anterior
-        atualizarTarefa(tarefa, { detalhe: `Lendo os canais de cada produto (${lidos} de ${lidos + restantes} prontas)`, feito: lidos, total: lidos + restantes });
-        if (r.limite) { await esperarLimite("Lendo os canais de cada produto"); continue; }
-        if (!r.feitos) break;   // nada andou: evita laço infinito
+      for (const sit of ["A", "I"]) {
+        let offset: number | null = 0;
+        while (offset !== null && !cancelar.current) {
+          const r: any = await chamar({ acao: "listar", situacao: sit, offset });
+          if (r.limite) {
+            for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); }
+            continue;
+          }
+          lidos += r.lidos || 0;
+          atualizarTarefa(tarefa, { detalhe: `Listando produtos ${sit === "A" ? "ativos" : "inativos"} (${lidos} lidos)` });
+          offset = r.proximo ?? null;
+          if (offset !== null) await dormir(300);
+        }
       }
       await carregar();
-      if (cancelar.current) { concluirTarefa(tarefa, "Interrompido"); setAviso({ ok: true, texto: `Leitura interrompida. ${lidos} produto(s) lidos; dá para continuar depois de onde parou.` }); }
-      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: erros === 0, texto: `Leitura concluída: ${lidos} produto(s) lidos${erros ? `; ${erros} o Tiny não conseguiu detalhar` : ""}.` }); }
+      if (cancelar.current) { concluirTarefa(tarefa, "Interrompido"); setAviso({ ok: true, texto: `Leitura interrompida; ${lidos} produto(s) lidos.` }); }
+      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `Leitura concluída: ${lidos} produto(s) da GCA.` }); }
     } catch (e: any) {
-      falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) }); await carregar().catch(() => {});
+      falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) });
+      if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
+      await carregar().catch(() => {});
     } finally { setSincronizando(false); }
   }
 
@@ -102,18 +108,16 @@ export default function MapaGcaPage() {
     setNomes((m) => { const n = new Map(m); if (limpo) n.set(chave, limpo); else n.delete(chave); return n; });
   }
 
-  const detalhados = useMemo(() => produtos.filter((p) => p.detalhado_em), [produtos]);
-  const comErro = useMemo(() => detalhados.filter(temErro).length, [detalhados]);
-  const comCanal = useMemo(() => detalhados.filter((p) => p.canais?.length).length, [detalhados]);
-  const pendentes = produtos.length - detalhados.length;
-  const amostra = useMemo(() => detalhados.find((p) => p.canais?.length)?.mapeamentos ?? detalhados.find((p) => p.mapeamentos && !temErro(p))?.mapeamentos ?? null, [detalhados]);
-  const ultimaLeitura = useMemo(() => detalhados.reduce((m, p) => (p.detalhado_em! > m ? p.detalhado_em! : m), ""), [detalhados]);
-
+  const ativos = useMemo(() => produtos.filter((p) => p.situacao === "A").length, [produtos]);
+  const inativos = useMemo(() => produtos.filter((p) => p.situacao === "I").length, [produtos]);
+  const variacoes = useMemo(() => produtos.filter((p) => p.tipo_variacao === "V").length, [produtos]);
+  const ultimaLeitura = useMemo(() => produtos.reduce((m, p) => ((p.detalhado_em || "") > m ? p.detalhado_em! : m), ""), [produtos]);
   const contagemCanais = useMemo(() => {
     const m = new Map<string, number>();
-    detalhados.forEach((p) => (p.canais || []).forEach((c) => m.set(c, (m.get(c) || 0) + 1)));
+    produtos.forEach((p) => (p.canais || []).forEach((c) => m.set(c, (m.get(c) || 0) + 1)));
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
-  }, [detalhados]);
+  }, [produtos]);
+  const temCanais = contagemCanais.length > 0;
 
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -121,13 +125,14 @@ export default function MapaGcaPage() {
       if (q && !(p.sku.toLowerCase().includes(q) || p.nome.toLowerCase().includes(q))) return false;
       if (situacao && (p.situacao || "") !== situacao) return false;
       if (tipo && (p.tipo_variacao || "") !== tipo) return false;
-      if (canal === SEM_CANAL) return !!p.detalhado_em && !temErro(p) && !(p.canais || []).length;
+      if (canal === SEM_CANAL) return !(p.canais || []).length;
       if (canal && !(p.canais || []).includes(canal)) return false;
       return true;
     });
   }, [produtos, busca, canal, situacao, tipo]);
 
   const cartao = "bg-slate-900/90 p-4 rounded-2xl border border-slate-800";
+  const prontoParaLer = !!status?.conectado;
 
   return (
     <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
@@ -135,26 +140,28 @@ export default function MapaGcaPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-black text-white tracking-tight">Mapa GCA</h1>
-            <p className="text-sm font-medium text-slate-400">Produtos cadastrados na conta GCA do Tiny e os canais em que cada um está mapeado</p>
+            <p className="text-sm font-medium text-slate-400">Produtos cadastrados na conta GCA do Tiny (API v3)</p>
           </div>
           <Navbar />
         </div>
 
-        {status && !status.configurado && (
-          <div data-aviso-token className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-sm font-semibold space-y-1">
-            <p>A conta GCA ainda não está ligada ao app.</p>
-            <p className="text-xs font-medium opacity-90">Cadastre o token de API da conta GCA, direto na Vercel, na variável <code className="text-white">TINY_API_TOKEN_GCA</code> (ou <code className="text-white">TINY_API_TOKEN</code>) em Settings → Environment Variables, e faça um novo deploy. O token não deve ser colado no chat nem guardado no app.</p>
+        {status && (!status.configurado || !status.servico) && (
+          <div data-aviso-config className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-sm font-semibold space-y-1">
+            <p>A conexão com a API v3 do Tiny ainda não está configurada.</p>
+            <p className="text-xs font-medium opacity-90">
+              {!status.configurado && <>Faltam as variáveis <code className="text-white">Client_ID_V3</code> e <code className="text-white">Client_Secret_V3</code> na Vercel. </>}
+              {!status.servico && <>Falta a variável <code className="text-white">SUPABASE_SERVICE_ROLE_KEY</code> (é onde a conexão fica guardada, protegida). </>}
+              Depois de cadastrar, faça um novo deploy.
+            </p>
           </div>
         )}
-        {status?.configurado && (
-          <p data-conta className="text-[11px] text-slate-500">
-            Conta lida no Tiny: <strong className="text-slate-300">{status.conta || "não consegui confirmar o nome da conta"}</strong>
-            {status.variavel === "TINY_API_TOKEN" && <> (token da variável <code className="text-slate-400">TINY_API_TOKEN</code>)</>}
-          </p>
-        )}
-        {status?.configurado && !status.developerId && (
-          <div data-aviso-developer className="p-3 rounded-xl border border-slate-800 bg-slate-900/60 text-slate-400 text-xs">
-            Os canais de cada produto (“mapeamentos”) só são devolvidos pelo Tiny quando a chamada leva um Developer-Id válido (variável <code className="text-slate-200">TINY_DEVELOPER_ID</code>, opcional). Sem ele, a lista de produtos funciona, mas a coluna de canais pode ficar vazia.
+
+        {status && status.configurado && status.servico && !status.conectado && (
+          <div data-aviso-conectar className="p-4 rounded-xl border border-indigo-900/60 bg-indigo-950/30 text-indigo-200 text-sm space-y-2">
+            <p className="font-bold">Conecte o app à conta GCA para ler os produtos.</p>
+            <p className="text-xs text-indigo-200/80">Você vai entrar no Tiny com o login da GCA e autorizar o aplicativo. Antes, confira se no aplicativo do Tiny (Configurações › Geral › Aplicativos) a URL de redirecionamento é exatamente:</p>
+            <p><code data-redirect className="text-white text-xs break-all">{origem}/api/tiny-v3/callback</code></p>
+            <a data-conectar href="/api/tiny-v3/conectar" className={`${botao} inline-block bg-indigo-600 text-white hover:bg-indigo-500`}>Conectar à GCA</a>
           </div>
         )}
 
@@ -166,32 +173,33 @@ export default function MapaGcaPage() {
         )}
 
         <div className="flex flex-wrap items-center gap-3 bg-slate-900 p-3 rounded-2xl border border-slate-800">
-          <button data-atualizar onClick={() => sincronizar(false)} disabled={sincronizando || !status?.configurado} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
-            {sincronizando ? "Lendo a GCA…" : produtos.length ? "🔄 Buscar novos produtos" : "🔄 Ler a GCA no Tiny"}
+          <button data-atualizar onClick={sincronizar} disabled={sincronizando || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
+            {sincronizando ? "Lendo a GCA…" : produtos.length ? "🔄 Atualizar da GCA" : "🔄 Ler a GCA no Tiny"}
           </button>
-          <button data-reler onClick={() => sincronizar(true)} disabled={sincronizando || !status?.configurado || !produtos.length} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`} title="Lê de novo os canais de todos os produtos (demora mais)">Reler os canais de todos</button>
           {sincronizando && <button onClick={() => { cancelar.current = true; }} className={`${botao} bg-rose-900/60 text-rose-200 hover:bg-rose-800`}>Parar</button>}
-          <span className="text-[11px] text-slate-500">{ultimaLeitura ? `Última leitura de canais: ${dataBr(ultimaLeitura)}` : "Nada lido ainda"}{pendentes > 0 && produtos.length ? ` · ${pendentes} produto(s) sem os canais lidos` : ""}</span>
+          {prontoParaLer && <a data-reconectar href="/api/tiny-v3/conectar" className={`${botao} bg-slate-800 text-slate-300 hover:bg-slate-700`}>Reconectar</a>}
+          <span className="text-[11px] text-slate-500">
+            {prontoParaLer && <>Conta conectada: <strong data-conta className="text-slate-300">{status?.conta || "GCA"}</strong> · </>}
+            {ultimaLeitura ? `Última leitura: ${dataBr(ultimaLeitura)}` : "Nada lido ainda"}
+          </span>
         </div>
 
         {carregando ? <p className="text-sm text-slate-400">Carregando…</p> : (
           <>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-resumo>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Produtos na GCA</p><p className="text-2xl font-black text-white">{produtos.length.toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Com canal informado pelo Tiny</p><p className="text-2xl font-black text-emerald-400">{comCanal.toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem canal informado</p><p className="text-2xl font-black text-amber-400">{(detalhados.length - comCanal - comErro).toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canais encontrados</p><p className="text-2xl font-black text-white">{contagemCanais.length}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Ativos</p><p className="text-2xl font-black text-emerald-400">{ativos.toLocaleString("pt-BR")}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Inativos</p><p className="text-2xl font-black text-slate-300">{inativos.toLocaleString("pt-BR")}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Variações</p><p className="text-2xl font-black text-white">{variacoes.toLocaleString("pt-BR")}</p></div>
             </div>
 
-            {detalhados.length > 0 && comCanal === 0 && (
-              <div data-aviso-sem-canais className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-xs space-y-1">
-                <p className="font-bold text-sm">O Tiny não informou os canais de nenhum produto pela API.</p>
-                <p>É o esperado quando falta o Developer-Id na chamada (o Tiny só envia os mapeamentos com ele). Se você tem o Developer-Id, cadastre-o na Vercel em <code className="text-white">TINY_DEVELOPER_ID</code>, faça novo deploy e use “Reler os canais de todos”.</p>
-              </div>
+            {!temCanais && produtos.length > 0 && (
+              <p data-aviso-canais className="text-[11px] text-slate-500">
+                A API v3 do Tiny ainda não informa em quais canais cada produto está anunciado (não existe rota de anúncios). A coluna Canais será preenchida quando o Tiny liberar esse dado.
+              </p>
             )}
-            {comErro > 0 && <p className="text-xs text-rose-300">{comErro} produto(s) o Tiny não conseguiu detalhar (por exemplo, produto excluído); eles ficam sem canais.</p>}
 
-            {contagemCanais.length > 0 && (
+            {temCanais && (
               <div className="flex flex-wrap gap-2" data-canais>
                 {contagemCanais.map(([c, n]) => (
                   <button key={c} onClick={() => setCanal(canal === c ? "" : c)} className={`px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer ${canal === c ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-500"}`}>
@@ -203,19 +211,21 @@ export default function MapaGcaPage() {
 
             <div className="flex flex-wrap gap-3 items-end bg-slate-900/90 p-4 rounded-2xl border border-slate-800">
               <div className="grow min-w-[220px]"><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Buscar por SKU ou nome</label>
-                <input data-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Ex.: 12345 ou lancheira" className={campo + " w-full"} /></div>
-              <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Canal</label>
-                <select data-filtro-canal value={canal} onChange={(e) => setCanal(e.target.value)} className={campo + " cursor-pointer"}>
-                  <option value="">Todos</option>
-                  <option value={SEM_CANAL}>Sem canal informado</option>
-                  {contagemCanais.map(([c]) => <option key={c} value={c}>{nomeDoCanal(c, nomes)}</option>)}
-                </select></div>
+                <input data-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Ex.: 22813 ou mochila" className={campo + " w-full"} /></div>
+              {temCanais && (
+                <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Canal</label>
+                  <select data-filtro-canal value={canal} onChange={(e) => setCanal(e.target.value)} className={campo + " cursor-pointer"}>
+                    <option value="">Todos</option>
+                    <option value={SEM_CANAL}>Sem canal informado</option>
+                    {contagemCanais.map(([c]) => <option key={c} value={c}>{nomeDoCanal(c, nomes)}</option>)}
+                  </select></div>
+              )}
               <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Situação</label>
-                <select value={situacao} onChange={(e) => setSituacao(e.target.value)} className={campo + " cursor-pointer"}>
+                <select data-filtro-situacao value={situacao} onChange={(e) => setSituacao(e.target.value)} className={campo + " cursor-pointer"}>
                   <option value="">Todas</option><option value="A">Ativo</option><option value="I">Inativo</option>
                 </select></div>
               <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Tipo</label>
-                <select value={tipo} onChange={(e) => setTipo(e.target.value)} className={campo + " cursor-pointer"}>
+                <select data-filtro-tipo value={tipo} onChange={(e) => setTipo(e.target.value)} className={campo + " cursor-pointer"}>
                   <option value="">Todos</option><option value="N">Normal</option><option value="P">Pai</option><option value="V">Variação</option>
                 </select></div>
               <p className="text-[11px] text-slate-500 pb-2">{filtrados.length.toLocaleString("pt-BR")} produto(s)</p>
@@ -237,40 +247,31 @@ export default function MapaGcaPage() {
                         <td className="p-3">{p.situacao === "A" ? <span className="text-emerald-400">Ativo</span> : p.situacao === "I" ? <span className="text-slate-500">Inativo</span> : <span className="text-slate-600">—</span>}</td>
                         <td className="p-3 text-right text-slate-300 whitespace-nowrap">{brl(p.preco)}</td>
                         <td className="p-3">
-                          {!p.detalhado_em ? <span className="text-slate-600">não lido</span>
-                            : temErro(p) ? <span className="text-rose-400/80" title={String((p.mapeamentos as any).erro)}>erro no Tiny</span>
-                            : !(p.canais || []).length ? <span className="text-slate-500" title="O Tiny não informou o canal deste produto pela API">sem canal informado</span>
-                            : <div className="flex flex-wrap gap-1">{(p.canais || []).map((c) => {
+                          {(p.canais || []).length
+                            ? <div className="flex flex-wrap gap-1">{(p.canais || []).map((c) => {
                                 const sku = mapas.find((m) => m.chave === c)?.skuAnuncio;
                                 return <span key={c} title={sku ? `SKU no canal: ${sku}` : undefined} className="px-2 py-0.5 rounded-full bg-indigo-950/60 border border-indigo-900/60 text-indigo-200 text-[10px] font-bold">{nomeDoCanal(c, nomes)}</span>;
-                              })}</div>}
+                              })}</div>
+                            : <span className="text-slate-600" title="O Tiny não informa os canais pela API">não informado</span>}
                         </td>
                       </tr>
                     );
                   })}
-                  {filtrados.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-slate-500">{produtos.length ? "Nenhum produto com esses filtros." : "Nenhum produto lido ainda. Use “Ler a GCA no Tiny”."}</td></tr>}
+                  {filtrados.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-slate-500">{produtos.length ? "Nenhum produto com esses filtros." : "Nenhum produto lido ainda. Conecte a GCA e use “Ler a GCA no Tiny”."}</td></tr>}
                 </tbody>
               </table>
               {filtrados.length > LIMITE_TELA && <p className="p-3 text-[11px] text-slate-500">Mostrando os {LIMITE_TELA} primeiros; use a busca e os filtros para chegar nos demais.</p>}
             </div>
 
-            {contagemCanais.length > 0 && (
+            {contagemCanais.some(([c]) => /^\d+$/.test(c)) && (
               <details className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4" data-nomes-canais>
                 <summary className="text-xs font-bold text-slate-300 cursor-pointer">Nomes dos canais</summary>
-                <p className="text-[11px] text-slate-500 mt-2 mb-3">O Tiny identifica cada canal por um código. Escreva aqui o nome que você usa (ex.: “Mercado Livre GCA”); ele vale para todos.</p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {contagemCanais.map(([c]) => (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                  {contagemCanais.filter(([c]) => /^\d+$/.test(c)).map(([c]) => (
                     <div key={c}><label className="block text-[10px] font-bold text-slate-500 mb-1">Código {c}</label>
                       <input defaultValue={nomes.get(c) || ""} placeholder={nomeDoCanal(c, new Map())} onBlur={(e) => salvarNome(c, e.target.value)} className={campo + " w-full"} /></div>
                   ))}
                 </div>
-              </details>
-            )}
-
-            {amostra !== null && (
-              <details className="bg-slate-900/60 rounded-2xl border border-slate-800 p-4">
-                <summary className="text-xs font-bold text-slate-400 cursor-pointer">Conferência: exemplo do que o Tiny devolveu em “mapeamentos”</summary>
-                <pre className="mt-3 text-[10px] text-slate-400 whitespace-pre-wrap break-all max-h-64 overflow-auto">{JSON.stringify(amostra, null, 2).slice(0, 2500)}</pre>
               </details>
             )}
           </>
