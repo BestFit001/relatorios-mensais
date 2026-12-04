@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
 import { diasAtras, notasSalvas, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
+import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
 import { chamarV3, configurado, lerConexao, temChaveDeServico } from "../../../lib/tinyV3";
 
 export const runtime = "nodejs";
@@ -86,6 +87,17 @@ export async function POST(req: Request) {
         await new Promise((ok) => setTimeout(ok, 400));
       }
       return json({ resultados });
+    }
+
+    // Estoque: lê o saldo dos produtos ainda não lidos nesta rodada ("antesDe" é devolvido na 1ª chamada e reenviado nas seguintes).
+    if (acao === "estoque") {
+      const antesDe = /^\d{4}-\d{2}-\d{2}T/.test(String(c?.antesDe || "")) ? String(c.antesDe) : undefined;
+      const r = await atualizarEstoques(40000, antesDe);
+      if (r.ok) return json(r);
+      if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60, feitos: r.feitos });
+      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+      if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Estoque. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
+      return json({ erro: `Não consegui ler o estoque (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
 
     // Notas já guardadas no app (o agendador as atualiza a cada 2 h).

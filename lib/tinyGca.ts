@@ -6,6 +6,7 @@ export interface ProdutoGca {
   id: string; sku: string; nome: string; situacao: string | null; tipo_variacao: string | null; id_pai: string | null;
   preco: number | null; preco_custo: number | null; unidade: string | null;
   mapeamentos: any; canais: string[]; detalhado_em: string | null; atualizado_em: string;
+  estoque_saldo: number | null; estoque_reservado: number | null; estoque_em: string | null;
 }
 
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
@@ -68,4 +69,9 @@ export function linhaDaNota(n: any): NotaGca | null {
     canal: txt(n.ecommerce?.canalVenda) || txt(n.ecommerce?.nome), pedidoEcommerce: txt(n.ecommerce?.numeroPedidoEcommerce), pedidoCanal: txt(n.ecommerce?.numeroPedidoCanalVenda),
     origemTipo: txt(n.origem?.tipo), origemId: txt(n.origem?.id),
   };
+}
+
+/** Resposta de GET /estoque/{id} -> colunas de estoque. Aceita número ou texto; o que não vier fica nulo. */
+export function linhaDoEstoque(e: any) {
+  return { estoque_saldo: num(e?.saldo), estoque_reservado: num(e?.reservado), estoque_em: new Date().toISOString() };
 }

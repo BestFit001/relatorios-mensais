@@ -53,10 +53,12 @@ export default function MapaGcaPage() {
   const [canal, setCanal] = useState("");
   const [situacao, setSituacao] = useState("");
   const [tipo, setTipo] = useState("");
+  const [estoqueFiltro, setEstoqueFiltro] = useState("");
+  const [lendoEstoque, setLendoEstoque] = useState(false);
 
   const carregar = useCallback(async () => {
     const [prods, cans] = await Promise.all([
-      buscarTudo("gca_produtos", "id,sku,nome,situacao,tipo_variacao,id_pai,preco,preco_custo,unidade,mapeamentos,canais,detalhado_em,atualizado_em"),
+      buscarTudo("gca_produtos", "id,sku,nome,situacao,tipo_variacao,id_pai,preco,preco_custo,unidade,mapeamentos,canais,detalhado_em,atualizado_em,estoque_saldo,estoque_reservado,estoque_em"),
       supabase.from("gca_canais").select("id,nome"),
     ]);
     setProdutos(prods as ProdutoGca[]);
@@ -159,6 +161,26 @@ export default function MapaGcaPage() {
     finally { setConsultandoNotas(false); }
   }
 
+  /** Lê o estoque de cada produto no Tiny (um por chamada; ~30 por minuto) e atualiza a tela. O servidor também faz isso sozinho. */
+  async function atualizarEstoque() {
+    cancelar.current = false; setLendoEstoque(true); setAviso(null);
+    const tarefa = iniciarTarefa("Lendo o estoque da GCA", "Consultando o Tiny…");
+    let feitos = 0, antesDe: string | undefined;
+    try {
+      for (;;) {
+        const r: any = await chamar({ acao: "estoque", antesDe });
+        feitos += r.feitos || 0;
+        if (r.limite) { for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); } if (cancelar.current) break; continue; }
+        antesDe = r.antesDe;
+        atualizarTarefa(tarefa, { detalhe: `${feitos} lido(s); faltam ${r.restantes}` });
+        if (!r.restantes || cancelar.current || !r.feitos) break;
+        carregar().catch(() => {});
+      }
+      await carregar(); concluirTarefa(tarefa, cancelar.current ? "Interrompido" : "Concluído"); setAviso({ ok: true, texto: `Estoque lido para ${feitos} produto(s).` });
+    } catch (e: any) { falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) }); await carregar().catch(() => {}); }
+    finally { setLendoEstoque(false); }
+  }
+
   async function salvarNome(chave: string, nome: string) {
     const limpo = nome.trim();
     if ((nomes.get(chave) || "") === limpo) return;
@@ -170,6 +192,7 @@ export default function MapaGcaPage() {
   const ativos = useMemo(() => produtos.filter((p) => p.situacao === "A").length, [produtos]);
   const inativos = useMemo(() => produtos.filter((p) => p.situacao === "I").length, [produtos]);
   const variacoes = useMemo(() => produtos.filter((p) => p.tipo_variacao === "V").length, [produtos]);
+  const ultimoEstoque = useMemo(() => produtos.reduce((m, p) => ((p.estoque_em || "") > m ? p.estoque_em! : m), ""), [produtos]);
   const ultimaLeitura = useMemo(() => produtos.reduce((m, p) => ((p.detalhado_em || "") > m ? p.detalhado_em! : m), ""), [produtos]);
   const contagemCanais = useMemo(() => {
     const m = new Map<string, number>();
@@ -186,11 +209,14 @@ export default function MapaGcaPage() {
       if (q && !(p.sku.toLowerCase().includes(q) || p.nome.toLowerCase().includes(q))) return false;
       if (situacao && (p.situacao || "") !== situacao) return false;
       if (tipo && (p.tipo_variacao || "") !== tipo) return false;
+      if (estoqueFiltro === "com" && !((p.estoque_saldo ?? 0) > 0)) return false;
+      if (estoqueFiltro === "sem" && !(p.estoque_em && (p.estoque_saldo ?? 0) <= 0 && p.tipo_variacao !== "P")) return false;
+      if (estoqueFiltro === "nao" && (p.estoque_em || p.tipo_variacao === "P")) return false;
       if (canal === SEM_CANAL) return !(p.canais || []).length;
       if (canal && !(p.canais || []).includes(canal)) return false;
       return true;
     });
-  }, [produtos, busca, canal, situacao, tipo]);
+  }, [produtos, busca, canal, situacao, tipo, estoqueFiltro]);
 
   const cartao = "bg-slate-900/90 p-4 rounded-2xl border border-slate-800";
   const prontoParaLer = !!status?.conectado;
@@ -321,11 +347,12 @@ export default function MapaGcaPage() {
           <button data-atualizar onClick={sincronizar} disabled={sincronizando || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
             {sincronizando ? "Lendo a GCA…" : produtos.length ? "🔄 Atualizar da GCA" : "🔄 Ler a GCA no Tiny"}
           </button>
-          {sincronizando && <button onClick={() => { cancelar.current = true; }} className={`${botao} bg-rose-900/60 text-rose-200 hover:bg-rose-800`}>Parar</button>}
+          <button data-atualizar-estoque onClick={atualizarEstoque} disabled={sincronizando || lendoEstoque || !prontoParaLer || produtos.length === 0} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`} title="Lê o saldo de estoque de cada produto no Tiny">{lendoEstoque ? "Lendo o estoque…" : "📦 Atualizar estoque"}</button>
+          {(sincronizando || lendoEstoque) && <button onClick={() => { cancelar.current = true; }} className={`${botao} bg-rose-900/60 text-rose-200 hover:bg-rose-800`}>Parar</button>}
           {prontoParaLer && <a data-reconectar href="/api/tiny-v3/conectar" className={`${botao} bg-slate-800 text-slate-300 hover:bg-slate-700`}>Reconectar</a>}
           <span className="text-[11px] text-slate-500">
             {prontoParaLer && <>Conta conectada: <strong data-conta className="text-slate-300">{status?.conta || "GCA"}</strong> · </>}
-            {ultimaLeitura ? `Última leitura: ${dataBr(ultimaLeitura)}` : "Nada lido ainda"}
+            {ultimaLeitura ? `Última leitura: ${dataBr(ultimaLeitura)}` : "Nada lido ainda"}{ultimoEstoque ? ` · Estoque lido até ${dataBr(ultimoEstoque)}` : ""}
           </span>
         </div>
 
@@ -392,13 +419,17 @@ export default function MapaGcaPage() {
                 <select data-filtro-tipo value={tipo} onChange={(e) => setTipo(e.target.value)} className={campo + " cursor-pointer"}>
                   <option value="">Todos</option><option value="N">Normal</option><option value="P">Pai</option><option value="V">Variação</option>
                 </select></div>
+              <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Estoque</label>
+                <select data-filtro-estoque value={estoqueFiltro} onChange={(e) => setEstoqueFiltro(e.target.value)} className={campo + " cursor-pointer"}>
+                  <option value="">Todos</option><option value="com">Com estoque</option><option value="sem">Sem estoque</option><option value="nao">Ainda não lido</option>
+                </select></div>
               <p className="text-[11px] text-slate-500 pb-2">{filtrados.length.toLocaleString("pt-BR")} produto(s)</p>
             </div>
 
             <div className="bg-slate-900/90 rounded-2xl border border-slate-800 overflow-x-auto">
               <table className="w-full text-xs" data-tabela>
                 <thead><tr className="text-left text-[10px] uppercase text-slate-400 border-b border-slate-800">
-                  <th className="p-3">SKU</th><th className="p-3">Produto</th><th className="p-3">Tipo</th><th className="p-3">Situação</th><th className="p-3 text-right">Preço</th><th className="p-3">Canais</th>
+                  <th className="p-3">SKU</th><th className="p-3">Produto</th><th className="p-3">Tipo</th><th className="p-3">Situação</th><th className="p-3 text-right">Preço</th><th className="p-3 text-right">Estoque</th><th className="p-3">Canais</th>
                 </tr></thead>
                 <tbody>
                   {filtrados.slice(0, LIMITE_TELA).map((p) => {
@@ -410,6 +441,11 @@ export default function MapaGcaPage() {
                         <td className="p-3 text-slate-400">{p.tipo_variacao ? TIPOS[p.tipo_variacao] || p.tipo_variacao : "—"}</td>
                         <td className="p-3">{p.situacao === "A" ? <span className="text-emerald-400">Ativo</span> : p.situacao === "I" ? <span className="text-slate-500">Inativo</span> : <span className="text-slate-600">—</span>}</td>
                         <td className="p-3 text-right text-slate-300 whitespace-nowrap">{brl(p.preco)}</td>
+                        <td data-estoque className="p-3 text-right whitespace-nowrap" title={p.estoque_em ? `Reservado: ${p.estoque_reservado ?? 0} · lido em ${dataBr(p.estoque_em)}` : undefined}>
+                          {p.tipo_variacao === "P" ? <span className="text-slate-600" title="O estoque fica nas variações">—</span>
+                            : p.estoque_em && p.estoque_saldo !== null ? <span className={(p.estoque_saldo ?? 0) > 0 ? "text-slate-200 font-bold" : "text-rose-400 font-bold"}>{Number(p.estoque_saldo).toLocaleString("pt-BR")}</span>
+                            : <span className="text-slate-600">{p.estoque_em ? "sem cadastro" : "não lido"}</span>}
+                        </td>
                         <td className="p-3">
                           {(p.canais || []).length
                             ? <div className="flex flex-wrap gap-1">{(p.canais || []).map((c) => {
@@ -421,7 +457,7 @@ export default function MapaGcaPage() {
                       </tr>
                     );
                   })}
-                  {filtrados.length === 0 && <tr><td colSpan={6} className="p-8 text-center text-slate-500">{produtos.length ? "Nenhum produto com esses filtros." : "Nenhum produto lido ainda. Conecte a GCA e use “Ler a GCA no Tiny”."}</td></tr>}
+                  {filtrados.length === 0 && <tr><td colSpan={7} className="p-8 text-center text-slate-500">{produtos.length ? "Nenhum produto com esses filtros." : "Nenhum produto lido ainda. Conecte a GCA e use “Ler a GCA no Tiny”."}</td></tr>}
                 </tbody>
               </table>
               {filtrados.length > LIMITE_TELA && <p className="p-3 text-[11px] text-slate-500">Mostrando os {LIMITE_TELA} primeiros; use a busca e os filtros para chegar nos demais.</p>}
