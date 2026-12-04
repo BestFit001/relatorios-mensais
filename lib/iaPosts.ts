@@ -41,7 +41,7 @@ export function pedidoAnaliseInspiracao(): string {
   return `Você é diretor de arte de redes sociais. A imagem enviada é um post de INSPIRAÇÃO. Descreva, em inglês e como instrução para um gerador de imagens por IA, como recriar o ESTILO dele com OUTRO produto.
 
 Cubra: composição e layout, ângulo e enquadramento da câmera, iluminação, paleta de cores (nomeie as cores), cenário/fundo, objetos de apoio, clima/emoção, tratamento da tipografia e onde o texto fica (se houver), e o acabamento (fotografia realista, ilustração, colagem, minimalista etc.).
-NÃO descreva o produto específico, NÃO cite nomes de marcas e NÃO transcreva logos. Escreva de 120 a 220 palavras, direto, sem listas.
+NÃO descreva o produto específico, NÃO cite nomes de marcas e NÃO transcreva logos. O campo "estilo" deve ter NO MÁXIMO 200 palavras, em um único parágrafo, sem listas. "resumo" tem no máximo 20 palavras. Seja objetivo: não repita ideias.
 
 Responda SOMENTE com JSON neste formato:
 {"estilo":"<instrução em inglês>","resumo":"<uma frase em português dizendo o estilo do post>","tem_texto":true|false,"texto_na_arte":"<texto legível na imagem, ou vazio>","formato_sugerido":"feed"|"quadrado"|"vertical"}`;

@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   if (corpo?.acao === "analisar") {
     const imagem = lerImagem(corpo?.imagem, MAX_B64_INSPIRACAO);
     if (!imagem) return NextResponse.json({ erro: "imagem de inspiração ausente, grande demais ou em formato não aceito" }, { status: 400 });
-    const res = await gerarTexto(provedores, pedidoAnaliseInspiracao(), { json: true, maxTokens: 1200, prazoFinal: Date.now() + 50_000, imagem, aceitar: (t) => lerAnalise(t) !== null });
+    const res = await gerarTexto(provedores, pedidoAnaliseInspiracao(), { json: true, maxTokens: 3500, prazoFinal: Date.now() + 55_000, imagem, aceitar: (t) => lerAnalise(t) !== null });
     const analise = res.texto ? lerAnalise(res.texto) : null;
     if (!analise) return NextResponse.json({ erro: "Não consegui analisar a inspiração: " + (resumirFalhas(res.falhas) || "sem resposta da IA") }, { status: 502 });
     return NextResponse.json(analise, { headers: { "Cache-Control": "no-store" } });
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const resumoEstilo = String(corpo?.resumoEstilo || "").slice(0, 400);
     const imagens = (Array.isArray(corpo?.imagens) ? corpo.imagens : []).slice(0, 2).map((i: any) => lerImagem(i, MAX_B64_PRODUTO)).filter(Boolean) as { base64: string; mimeType: string }[];
     if (!ideia.trim() && !frase.trim() && imagens.length === 0) return NextResponse.json({ erro: "descreva a ideia ou envie uma foto para a IA escrever a legenda" }, { status: 400 });
-    const res = await gerarTexto(provedores, pedidoLegenda({ ideia, frase, resumoEstilo }), { json: true, maxTokens: 900, prazoFinal: Date.now() + 40_000, imagens, aceitar: (t) => lerLegenda(t) !== null });
+    const res = await gerarTexto(provedores, pedidoLegenda({ ideia, frase, resumoEstilo }), { json: true, maxTokens: 2000, prazoFinal: Date.now() + 40_000, imagens, aceitar: (t) => lerLegenda(t) !== null });
     const legenda = res.texto ? lerLegenda(res.texto) : null;
     if (!legenda) return NextResponse.json({ erro: "Não consegui escrever a legenda: " + (resumirFalhas(res.falhas) || "sem resposta da IA") }, { status: 502 });
     return NextResponse.json({ legenda }, { headers: { "Cache-Control": "no-store" } });
