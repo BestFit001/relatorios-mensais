@@ -14,6 +14,18 @@ export const maxDuration = 60;
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
 const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status });
 const POR_PAGINA = 100;
+const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+/** Caminhos dos campos de um objeto (até 2 níveis; listas pelo 1º elemento). Só nomes, nunca valores. */
+function caminhos(o: any, prefixo = "", nivel = 0): string[] {
+  if (!o || typeof o !== "object") return [];
+  const alvo = Array.isArray(o) ? o[0] : o;
+  if (!alvo || typeof alvo !== "object") return [];
+  return Object.entries(alvo).flatMap(([k, v]) => {
+    const c = prefixo + k + (Array.isArray(v) ? "[]" : "");
+    return nivel < 1 && v && typeof v === "object" ? [c, ...caminhos(v, c + ".", nivel + 1)] : [c];
+  });
+}
 
 async function podeVer(email: any): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
@@ -74,8 +86,42 @@ export async function POST(req: Request) {
       }
       return json({ resultados });
     }
+
+    // Notas e pedidos: só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.
+    if (acao === "sondar_notas") {
+      const out: any = { passos: [] as any[] };
+      const passo = async (rotulo: string, caminho: string, consulta: Record<string, string | number> = {}) => {
+        const r = await chamarV3(caminho, consulta);
+        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) throw Object.assign(new Error("A conexão com a GCA venceu. Clique em “Reconectar”."), { reconectar: true });
+        await pausa(500);
+        out.passos.push(r.ok ? { rotulo, caminho, status: 200 } : { rotulo, caminho, status: r.status ?? 0, motivo: r.motivo, mensagem: r.mensagem });
+        return r;
+      };
+      const lista = await passo("Lista de notas", "/notas", { limit: 100 });
+      let idNota: any = null;
+      if (lista.ok) {
+        const itens: any[] = Array.isArray(lista.json?.itens) ? lista.json.itens : [];
+        out.passos[out.passos.length - 1].total = lista.json?.paginacao?.total ?? itens.length;
+        out.passos[out.passos.length - 1].campos = caminhos(itens[0]);
+        const sit: Record<string, number> = {};
+        itens.forEach((n) => { const k = String(n?.situacao ?? n?.situacaoDescricao ?? "?"); sit[k] = (sit[k] || 0) + 1; });
+        out.situacoesNotas = sit; idNota = itens[0]?.id;
+      }
+      if (idNota) { const d = await passo("Uma nota (detalhe)", `/notas/${idNota}`); if (d.ok) out.passos[out.passos.length - 1].campos = caminhos(d.json); }
+      const ped = await passo("Lista de pedidos", "/pedidos", { limit: 1 });
+      let idPedido: any = null;
+      if (ped.ok) { const it = ped.json?.itens?.[0]; out.passos[out.passos.length - 1].campos = caminhos(it); idPedido = it?.id; }
+      if (idPedido) { const d = await passo("Um pedido (detalhe)", `/pedidos/${idPedido}`); if (d.ok) out.passos[out.passos.length - 1].campos = caminhos(d.json); }
+      const camposDe = (rot: string) => (out.passos.find((p: any) => p.rotulo === rot)?.campos || []) as string[];
+      out.ligacao = {
+        notaParaPedido: [...camposDe("Lista de notas"), ...camposDe("Uma nota (detalhe)")].filter((c) => /pedido|ecommerce|venda|origem/i.test(c)),
+        pedidoParaNota: [...camposDe("Lista de pedidos"), ...camposDe("Um pedido (detalhe)")].filter((c) => /nota/i.test(c)),
+      };
+      return json(out);
+    }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e: any) {
+    if (e?.reconectar) return json({ erro: String(e.message), reconectar: true }, 401);
     return json({ erro: String(e?.message || e).slice(0, 300) }, 502);
   }
 }

@@ -100,7 +100,7 @@ export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forca
 }
 
 // ---------------------------------------------------------------- chamadas à API
-export type RespostaV3 = { ok: true; json: any } | { ok: false; motivo: "nao_conectado" | "venceu" | "limite" | "erro"; status?: number; mensagem?: string; esperarS?: number };
+export type RespostaV3 = { ok: true; json: any } | { ok: false; motivo: "nao_conectado" | "venceu" | "sem_acesso" | "limite" | "erro"; status?: number; mensagem?: string; esperarS?: number };
 export async function chamarV3(caminho: string, consulta: Record<string, string | number> = {}, repo: Repositorio = repositorioPadrao): Promise<RespostaV3> {
   let t = await tokenDeAcesso(repo);
   for (let tentativa = 0; tentativa < 2; tentativa++) {
@@ -108,7 +108,8 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
     const q = new URLSearchParams(Object.entries(consulta).map(([k, v]) => [k, String(v)]));
     const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { headers: { Authorization: `Bearer ${t.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
     if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true); continue; }
-    if (r.status === 401) return { ok: false, motivo: "venceu", status: 401 };
+    // 401 depois de renovar o token = o aplicativo não tem permissão para esse módulo (não é conexão vencida)
+    if (r.status === 401) return { ok: false, motivo: "sem_acesso", status: 401, mensagem: "O aplicativo não tem permissão de leitura neste módulo do Tiny." };
     if (r.status === 429) return { ok: false, motivo: "limite", status: 429, esperarS: Number(r.headers.get("retry-after")) || 60 };
     const json = await r.json().catch(() => null);
     if (!r.ok) return { ok: false, motivo: "erro", status: r.status, mensagem: String(json?.mensagem || json?.message || json?.detail || `HTTP ${r.status}`).slice(0, 300) };

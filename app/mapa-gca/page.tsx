@@ -41,6 +41,9 @@ export default function MapaGcaPage() {
   const cancelar = useRef(false);
   const [sonda, setSonda] = useState<any[] | null>(null);
   const [sondando, setSondando] = useState(false);
+  const [aba, setAba] = useState<"produtos" | "notas">("produtos");
+  const [notas, setNotas] = useState<any | null>(null);
+  const [consultandoNotas, setConsultandoNotas] = useState(false);
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -108,6 +111,14 @@ export default function MapaGcaPage() {
     try { setSonda((await chamar({ acao: "sondar" })).resultados || []); }
     catch (e: any) { setAviso({ ok: false, texto: String(e?.message || e) }); }
     finally { setSondando(false); }
+  }
+
+  /** Testa, só em leitura, o que a v3 devolve de notas fiscais e pedidos e se há ligação entre eles. */
+  async function consultarNotas() {
+    setConsultandoNotas(true); setNotas(null);
+    try { setNotas(await chamar({ acao: "sondar_notas" })); }
+    catch (e: any) { setAviso({ ok: false, texto: String(e?.message || e) }); }
+    finally { setConsultandoNotas(false); }
   }
 
   async function salvarNome(chave: string, nome: string) {
@@ -182,6 +193,48 @@ export default function MapaGcaPage() {
           </div>
         )}
 
+        <div className="flex gap-2" data-abas>
+          {([["produtos", "Produtos"], ["notas", "Notas e pedidos"]] as const).map(([id, nome]) => (
+            <button key={id} data-aba={id} onClick={() => setAba(id)} className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer border ${aba === id ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-500"}`}>{nome}</button>
+          ))}
+        </div>
+
+        {aba === "notas" && (
+          <div data-painel-notas className="space-y-4">
+            <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 space-y-3">
+              <p className="text-xs text-slate-300">Verifica, só em leitura, o que a API v3 do Tiny entrega de <strong>notas fiscais</strong> e <strong>pedidos</strong> da GCA, e se dá para ligar cada nota ao número do pedido (e enxergar as canceladas). Não aparece nenhum dado de cliente nem valor: só o código de resposta, os nomes dos campos e a contagem de situações.</p>
+              <p className="text-[11px] text-slate-500">Antes, no aplicativo do Tiny, marque a permissão de <strong>Leitura</strong> em <strong>Notas Fiscais</strong> e em <strong>Pedidos</strong> e clique em Reconectar.</p>
+              <button data-consultar-notas onClick={consultarNotas} disabled={consultandoNotas || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{consultandoNotas ? "Consultando o Tiny…" : "Consultar notas e pedidos"}</button>
+              {!prontoParaLer && <p className="text-[11px] text-amber-300">Conecte a GCA primeiro (aba Produtos).</p>}
+            </div>
+            {notas && (
+              <div data-resultado-notas className="space-y-3">
+                {notas.passos?.map((p: any) => (
+                  <div key={p.rotulo} className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 text-[11px] space-y-1">
+                    <p><strong className="text-slate-200">{p.rotulo}</strong> <span className="font-mono text-slate-500">{p.caminho}</span> · <span className={p.status === 200 ? "text-emerald-400 font-bold" : "text-rose-300 font-bold"}>{p.status || "—"}</span>{typeof p.total === "number" && <span className="text-slate-400"> · {p.total} nota(s) no total</span>}</p>
+                    {p.status !== 200 && <p className="text-rose-300">{p.mensagem || p.motivo}{p.status === 401 || p.status === 403 ? " (confira a permissão de Leitura desse módulo no aplicativo do Tiny)" : ""}</p>}
+                    {p.campos?.length > 0 && <p className="text-slate-400 break-words"><span className="text-slate-500">Campos:</span> {p.campos.join(", ")}</p>}
+                  </div>
+                ))}
+                {notas.situacoesNotas && (
+                  <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 text-[11px]">
+                    <p className="font-bold text-slate-200 mb-1">Situações das notas (nas primeiras 100 lidas)</p>
+                    <p className="text-slate-300">{Object.entries(notas.situacoesNotas).map(([k, n]) => `${k}: ${n}`).join(" · ") || "—"}</p>
+                  </div>
+                )}
+                {notas.ligacao && (
+                  <div data-ligacao className="bg-indigo-950/30 rounded-2xl border border-indigo-900/60 p-4 text-[11px] space-y-1">
+                    <p className="font-bold text-indigo-200">Ligação entre nota e pedido</p>
+                    <p className="text-slate-300">Campos da nota que apontam para o pedido: {notas.ligacao.notaParaPedido.length ? <strong className="text-emerald-300">{notas.ligacao.notaParaPedido.join(", ")}</strong> : <strong className="text-amber-300">nenhum encontrado</strong>}</p>
+                    <p className="text-slate-300">Campos do pedido que apontam para a nota: {notas.ligacao.pedidoParaNota.length ? <strong className="text-emerald-300">{notas.ligacao.pedidoParaNota.join(", ")}</strong> : <strong className="text-amber-300">nenhum encontrado</strong>}</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {aba === "produtos" && (<>
         <div className="flex flex-wrap items-center gap-3 bg-slate-900 p-3 rounded-2xl border border-slate-800">
           <button data-atualizar onClick={sincronizar} disabled={sincronizando || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
             {sincronizando ? "Lendo a GCA…" : produtos.length ? "🔄 Atualizar da GCA" : "🔄 Ler a GCA no Tiny"}
@@ -305,6 +358,7 @@ export default function MapaGcaPage() {
             )}
           </>
         )}
+        </>)}
       </div>
     </div>
   );
