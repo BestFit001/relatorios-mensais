@@ -5,6 +5,7 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "../../lib/supabase";
 import { agoraSP } from "../../lib/tarefas";
 import { dataDoDiaNaSemana, semanaDaData, DIAS_SEMANA_MKT, type SemanaTipo } from "../../lib/marketingCalendario";
+import ApresentacaoPostagens from "./ApresentacaoPostagens";
 
 const diasSemana = [...DIAS_SEMANA_MKT];
 
@@ -32,6 +33,10 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
 
   // Índices internos de mídias/carrossel para cada post agrupado (quadradinhos superiores 1, 2, 3...)
   const [indicesMidiaPost, setIndicesMidiaPost] = useState<{ [postId: string]: number }>({});
+
+  // Modo apresentação em tela cheia (legenda no estilo Instagram): guarda onde abrir
+  const [apresentando, setApresentando] = useState<{ dia: string; post: number; midia: number } | null>(null);
+  const fecharApresentacao = React.useCallback(() => setApresentando(null), []);
 
   useEffect(() => { carregarPostagens(); }, [tabela]);
 
@@ -221,6 +226,15 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
     return Object.values(gruposMap);
   };
 
+  const diasApresentacao = diasSemana.map((dia) => ({ dia, posts: agruparPostsDoDia(dia) }));
+  // Botão do topo: abre no dia de hoje (se for a semana atual e tiver post); senão, no primeiro dia com postagem
+  const diaParaApresentar = (() => {
+    const hojeIdx = (new Date(agoraSP().data + "T12:00:00").getDay() + 6) % 7;
+    const hoje = diasSemana[hojeIdx];
+    if (filtroSemanaVisualizacao === "atual" && diasApresentacao.find((d) => d.dia === hoje)?.posts.length) return hoje;
+    return diasApresentacao.find((d) => d.posts.length > 0)?.dia || null;
+  })();
+
 
   return (
     <div className="space-y-6" data-painel-postagens={tabela}>
@@ -232,6 +246,12 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
             {nome}
           </button>
         ))}
+        <span className="w-px h-5 bg-slate-700 mx-1" />
+        <button data-apresentar-semana disabled={!diaParaApresentar} onClick={() => diaParaApresentar && setApresentando({ dia: diaParaApresentar, post: 0, midia: 0 })}
+          title={diaParaApresentar ? `Abrir em tela cheia (${diaParaApresentar})` : "Nenhuma postagem nesta semana"}
+          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-pink-600 hover:bg-pink-500 text-white cursor-pointer disabled:opacity-40 disabled:cursor-default transition-all">
+          ⛶ Apresentar
+        </button>
       </div>
 
       {loading && <p className="text-xs text-slate-500">Carregando…</p>}
@@ -328,9 +348,18 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
                   <div key={idx} className="bg-slate-900/90 rounded-2xl border border-slate-800 shadow-xl p-5 flex flex-col justify-between space-y-4">
                     <div className="border-b border-slate-800 pb-3 flex justify-between items-center">
                       <h3 className="text-sm font-black text-purple-400 uppercase">{dia}</h3>
-                      <span className="text-[10px] bg-slate-950 px-2 py-0.5 rounded text-slate-400 font-mono">
-                        {postsDoDia.length > 0 ? `Post ${currentPostIndex + 1} de ${postsDoDia.length}` : "0 post"}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] bg-slate-950 px-2 py-0.5 rounded text-slate-400 font-mono">
+                          {postsDoDia.length > 0 ? `Post ${currentPostIndex + 1} de ${postsDoDia.length}` : "0 post"}
+                        </span>
+                        {postsDoDia.length > 0 && (
+                          <button data-apresentar-dia={dia} onClick={() => setApresentando({ dia, post: currentPostIndex, midia: currentMidiaIndex })}
+                            className="bg-pink-600 hover:bg-pink-500 text-white w-6 h-6 rounded-lg text-xs font-bold flex items-center justify-center cursor-pointer transition-all"
+                            title="Apresentar em tela cheia (com legenda)">
+                            ⛶
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="relative flex items-center justify-center min-h-[200px]">
@@ -389,7 +418,8 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
                           {midiaAtual.tipo_midia === "video" ? (
                             <video src={midiaAtual.url_arquivo} controls className="w-full h-44 object-cover rounded-lg bg-black pt-5" />
                           ) : (
-                            <img src={midiaAtual.url_arquivo} alt="Post" className="w-full h-44 object-cover rounded-lg bg-black pt-5" />
+                            <img src={midiaAtual.url_arquivo} alt="Post" onClick={() => setApresentando({ dia, post: currentPostIndex, midia: currentMidiaIndex })}
+                              className="w-full h-44 object-cover rounded-lg bg-black pt-5 cursor-zoom-in" title="Clique para apresentar em tela cheia" />
                           )}
 
                           {midiaAtual.legenda && (
@@ -426,6 +456,11 @@ export default function PostagensSemana({ tabela, emailUsuario, onMudou }: { tab
               })}
             </div>
           </div>
+
+      {apresentando && (
+        <ApresentacaoPostagens dias={diasApresentacao} diaInicial={apresentando.dia} postInicial={apresentando.post} midiaInicial={apresentando.midia}
+          ehIdeia={ehIdeia} onFechar={fecharApresentacao} />
+      )}
     </div>
   );
 }
