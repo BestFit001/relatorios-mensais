@@ -19,8 +19,6 @@ const dataBr = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-
 /** Mesmo padrão do Mapa de Cadastros: só letras e números, minúsculo. */
 const skuNorm = (v: any) => String(v ?? "").trim().replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 const temErro = (p: ProdutoGca) => !!p.mapeamentos && typeof p.mapeamentos === "object" && !Array.isArray(p.mapeamentos) && "erro" in (p.mapeamentos as any);
-/** A GCA só tem conta no TikTok: da presença do Mapa de Cadastros (que é de toda a operação) só vale o canal TikTok. */
-const CANAL_DA_GCA = /tiktok/i;
 const TIPOS: Record<string, string> = { N: "Normal", P: "Pai", V: "Variação" };
 const campo = "bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-indigo-500";
 const botao = "px-4 py-2 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
@@ -48,7 +46,7 @@ export default function MapaGcaPage() {
       buscarTudo("mapeamento_canais_skus", "canal, sku", (q) => q.eq("presente", true)).catch(() => [] as any[]),
     ]);
     const pres = new Map<string, Set<string>>();
-    for (const l of mapa) { const k = skuNorm(l.sku); if (!k || !CANAL_DA_GCA.test(String(l.canal))) continue; (pres.get(k) || pres.set(k, new Set()).get(k)!).add(String(l.canal)); }
+    for (const l of mapa) { const k = skuNorm(l.sku); if (!k) continue; (pres.get(k) || pres.set(k, new Set()).get(k)!).add(String(l.canal)); }
     setPresencaMapa(pres);
     setProdutos(prods as ProdutoGca[]);
     setNomes(new Map(((cans.data || []) as any[]).filter((c) => c.nome).map((c) => [String(c.id), String(c.nome)])));
@@ -211,7 +209,7 @@ export default function MapaGcaPage() {
             {detalhados.length > 0 && comCanalApi === 0 && (
               <div data-aviso-sem-canais className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-xs space-y-1">
                 <p className="font-bold text-sm">O Tiny não devolveu os canais de nenhum produto pela API.</p>
-                <p>O Tiny só envia os “mapeamentos” quando a chamada leva um Developer-Id válido (<code className="text-white">TINY_DEVELOPER_ID</code>).{usandoMapa ? " Enquanto isso, a coluna Canais mostra os SKUs que estão cadastrados no TikTok no Mapa de Cadastros (etiquetas verdes), já que a GCA só vende lá." : ""}</p>
+                <p>O Tiny só envia os “mapeamentos” quando a chamada leva um Developer-Id válido (<code className="text-white">TINY_DEVELOPER_ID</code>).{usandoMapa ? " Enquanto isso, a coluna Canais mostra onde o SKU está cadastrado no Mapa de Cadastros (etiquetas verdes)." : ""}</p>
               </div>
             )}
             {comErro > 0 && <p className="text-xs text-rose-300">{comErro} produto(s) o Tiny não conseguiu detalhar (por exemplo, produto excluído); eles ficam sem canais.</p>}
@@ -268,7 +266,7 @@ export default function MapaGcaPage() {
                               const daApi = ef.origem === "api";
                               return <div className="flex flex-wrap gap-1">{ef.chaves.map((c) => {
                                 const sku = daApi ? mapas.find((m) => m.chave === c)?.skuAnuncio : undefined;
-                                return <span key={c} title={daApi ? (sku ? `SKU no canal: ${sku}` : undefined) : "Cadastrado no TikTok, segundo o Mapa de Cadastros"} className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${daApi ? "bg-indigo-950/60 border-indigo-900/60 text-indigo-200" : "bg-emerald-950/50 border-emerald-900/60 text-emerald-200"}`}>{nomeDoCanal(c, nomes)}</span>;
+                                return <span key={c} title={daApi ? (sku ? `SKU no canal: ${sku}` : undefined) : "Cadastrado no Mapa de Cadastros"} className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${daApi ? "bg-indigo-950/60 border-indigo-900/60 text-indigo-200" : "bg-emerald-950/50 border-emerald-900/60 text-emerald-200"}`}>{nomeDoCanal(c, nomes)}</span>;
                               })}</div>;
                             }
                             return temErro(p) ? <span className="text-rose-400/80" title={String((p.mapeamentos as any).erro)}>erro no Tiny</span> : <span className="text-amber-400/80">nenhum</span>;
