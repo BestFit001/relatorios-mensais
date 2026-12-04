@@ -178,14 +178,14 @@ export default function MapaGcaPage() {
           <>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-resumo>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Produtos na GCA</p><p className="text-2xl font-black text-white">{produtos.length.toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Com canal mapeado</p><p className="text-2xl font-black text-emerald-400">{comCanal.toLocaleString("pt-BR")}</p></div>
-              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem nenhum canal</p><p className="text-2xl font-black text-amber-400">{(detalhados.length - comCanal - comErro).toLocaleString("pt-BR")}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Com canal informado pelo Tiny</p><p className="text-2xl font-black text-emerald-400">{comCanal.toLocaleString("pt-BR")}</p></div>
+              <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Sem canal informado</p><p className="text-2xl font-black text-amber-400">{(detalhados.length - comCanal - comErro).toLocaleString("pt-BR")}</p></div>
               <div className={cartao}><p className="text-[10px] font-bold text-slate-400 uppercase">Canais encontrados</p><p className="text-2xl font-black text-white">{contagemCanais.length}</p></div>
             </div>
 
             {detalhados.length > 0 && comCanal === 0 && (
               <div data-aviso-sem-canais className="p-4 rounded-xl border border-amber-900/60 bg-amber-950/40 text-amber-300 text-xs space-y-1">
-                <p className="font-bold text-sm">O Tiny não devolveu canais para nenhum produto lido.</p>
+                <p className="font-bold text-sm">O Tiny não informou os canais de nenhum produto pela API.</p>
                 <p>É o esperado quando falta o Developer-Id na chamada (o Tiny só envia os mapeamentos com ele). Se você tem o Developer-Id, cadastre-o na Vercel em <code className="text-white">TINY_DEVELOPER_ID</code>, faça novo deploy e use “Reler os canais de todos”.</p>
               </div>
             )}
@@ -207,7 +207,7 @@ export default function MapaGcaPage() {
               <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Canal</label>
                 <select data-filtro-canal value={canal} onChange={(e) => setCanal(e.target.value)} className={campo + " cursor-pointer"}>
                   <option value="">Todos</option>
-                  <option value={SEM_CANAL}>Sem nenhum canal</option>
+                  <option value={SEM_CANAL}>Sem canal informado</option>
                   {contagemCanais.map(([c]) => <option key={c} value={c}>{nomeDoCanal(c, nomes)}</option>)}
                 </select></div>
               <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Situação</label>
@@ -239,7 +239,7 @@ export default function MapaGcaPage() {
                         <td className="p-3">
                           {!p.detalhado_em ? <span className="text-slate-600">não lido</span>
                             : temErro(p) ? <span className="text-rose-400/80" title={String((p.mapeamentos as any).erro)}>erro no Tiny</span>
-                            : !(p.canais || []).length ? <span className="text-amber-400/80">nenhum</span>
+                            : !(p.canais || []).length ? <span className="text-slate-500" title="O Tiny não informou o canal deste produto pela API">sem canal informado</span>
                             : <div className="flex flex-wrap gap-1">{(p.canais || []).map((c) => {
                                 const sku = mapas.find((m) => m.chave === c)?.skuAnuncio;
                                 return <span key={c} title={sku ? `SKU no canal: ${sku}` : undefined} className="px-2 py-0.5 rounded-full bg-indigo-950/60 border border-indigo-900/60 text-indigo-200 text-[10px] font-bold">{nomeDoCanal(c, nomes)}</span>;
