@@ -100,16 +100,17 @@ export function herdarConfigDosCanais<T extends { canal?: string | null }>(linha
 
 // ───────── listas de canais ─────────
 /**
- * Canais que a Calculadora deve somar à lista fixa dela: as contas da GCA e os canais que partem do nome de outro (Shopee 2).
- * O Mercado Livre da GCA vira Clássico e Premium, como os outros Mercado Livre da calculadora.
+ * Canais que a Calculadora soma à lista fixa dela. Canal com o mesmo nome-base (TikTok GCA, Shopee 2...) NÃO entra: usa o canal padrão
+ * (TikTok Shop, Shopee), porque as regras são as mesmas. A exceção são as contas do Mercado Livre, cujo frete e comissão são próprios:
+ * as que não estão na lista fixa (Mercado Livre GCA) entram como Clássico e Premium.
  */
 export function canaisDerivadosParaCalculadora(nomesCadastrados: any[]): string[] {
-  const nomes = (nomesCadastrados || []).map((n) => String(n ?? "").trim()).filter(Boolean);
   const saida: string[] = [];
-  for (const nome of nomes) {
-    if (!ehContaGca(nome) && !canalBaseDe(nome, nomes)) continue;
-    if (chaveDoCanal(nome).startsWith("mercado livre")) saida.push(`${nome} Clássico`, `${nome} Premium`);
-    else saida.push(nome);
+  for (const bruto of nomesCadastrados || []) {
+    const nome = String(bruto ?? "").trim();
+    if (!nome || !chaveDoCanal(nome).startsWith("mercado livre")) continue;
+    if (/^mercado livre [12]$/i.test(nome.replace(/\s+/g, " "))) continue;   // 1 e 2 já estão na lista fixa
+    saida.push(`${nome} Clássico`, `${nome} Premium`);
   }
   return saida;
 }
