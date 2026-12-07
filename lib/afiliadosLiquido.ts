@@ -4,6 +4,7 @@
 // (vendas_canais), do custo atual da base (tabela_custos_skus), das devoluções e do frete; assim, corrigir um custo atualiza o líquido.
 import { avaliarFormulaPorUnidade } from "./formulaRepasse";
 import type { LiqX, VendasAfiliadosMes } from "./afiliados";
+import { herdarConfigDosCanais } from "./canalBase";
 
 const MESES_NOMES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const normSku = (valor: any): string => {
@@ -62,7 +63,7 @@ export async function calcularLiquidoAfiliados(supabase: any, canal: string, mes
     if (vendas.length === 0) return null;
     const custos = new Map<string, number>();
     custosLista.forEach((c) => { const k = normSku(c.sku); if (k) custos.set(k, num(c.custo_unitario)); });
-    const regra = regras.find((r) => normTexto(r.canal) === normTexto(canal));
+    const regra = herdarConfigDosCanais(regras).find((r) => normTexto(r.canal) === normTexto(canal));
     const ehSite = normTexto(canal).includes("site");
     const ids = Array.from(new Set(vendas.map((v) => String(v.id_pedido ?? "")).filter(Boolean)));
     const [plp, tarifas, devs] = await Promise.all([

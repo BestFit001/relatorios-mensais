@@ -21,6 +21,7 @@ import ConfigAdsML from "./ConfigAdsML";
 import ComparativoAdsML from "./ComparativoAdsML";
 import SugestoesAds from "./SugestoesAds";
 import { ehMercadoLivre, idsEspelhadosML } from "../../lib/adsMlDb";
+import { ehContaGca, regrasTarifacaoDoCanal } from "../../lib/canalBase";
 
 const matrizFretes = [
   { atePeso: 0.3, faixas: { "78.99": 8.15, "99.99": 12.95, "119.99": 14.95, "149.99": 16.95, "199.99": 19.05, "200": 21.65 } },
@@ -489,7 +490,9 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
       let comprimento = mlRegra ? Number(mlRegra.comprimento || 0) : 10;
       freteUnitario = calcularFreteML(precoUnit, pesoReal, altura, largura, comprimento);
     } else {
-      const regrasDoCanal = regrasTarifacao.filter(r => r.canal.toLowerCase() === canal.toLowerCase());
+      // canal da GCA sem regra própria usa a do canal de mesmo nome (TikTok GCA → TikTok Shop); os demais seguem exatamente como antes
+      const regrasProprias = regrasTarifacao.filter(r => r.canal.toLowerCase() === canal.toLowerCase());
+      const regrasDoCanal = regrasProprias.length === 0 && ehContaGca(canal) ? regrasTarifacaoDoCanal(regrasTarifacao, canal) : regrasProprias;
       if (regrasDoCanal.length > 0) {
         // vale a faixa que começa mais perto do preço sem passar dele (lib/faixaTarifa.ts)
         const regraAplicavel = escolherRegraPorPreco(regrasDoCanal, precoUnit) || regrasDoCanal[0];

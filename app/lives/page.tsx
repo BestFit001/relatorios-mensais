@@ -17,6 +17,7 @@ import ComparativoVendedores from "./ComparativoVendedores";
 import { metricaDoMes, metricasDoBanco, type MetricaLive } from "@/lib/custosLives";
 import { acessoTotal } from "@/lib/perfis";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
+import { herdarConfigDosCanais } from "../../lib/canalBase";
 
 function parseDataParaTimestamp(dataStr: any): number | null {
   if (!dataStr) return null;
@@ -161,7 +162,7 @@ export default function RelatorioLivesPage() {
       }
 
       const { data: regrasData } = await supabase.from("config_regras_canais").select("canal, formula_excel, col_pdv");
-      setRegrasCanais((regrasData || []).filter((r: any) => r.canal).map((r: any) => ({ canal: String(r.canal), formula: String(r.formula_excel || "").trim(), colPdv: String(r.col_pdv || "").trim().toUpperCase() })));
+      setRegrasCanais(herdarConfigDosCanais(regrasData || []).filter((r: any) => r.canal).map((r: any) => ({ canal: String(r.canal), formula: String(r.formula_excel || "").trim(), colPdv: String(r.col_pdv || "").trim().toUpperCase() })));
 
       let allVendas: any[] = [];
       let vFrom = 0;

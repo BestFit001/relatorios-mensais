@@ -16,6 +16,7 @@ import { registrarSkusNaBaseCadastrada, linhaAvisoCadastro } from "../../lib/cad
 import { AcumuladorAfiliados, analisarAfiliados } from "../../lib/afiliados";
 import { carregarCfgAfiliados, excluirVendasAfiliados, salvarVendasAfiliados } from "../../lib/afiliadosDb";
 import { detectarColunaDataLive, montarConfigLives, ehCanalDasLives, ehModalLive, lerLinhaLive, montarRegistroLive, normalizarSkuLive } from "../../lib/livesVendas";
+import { herdarConfigDosCanais, nomeNormalizado } from "../../lib/canalBase";
 
 async function fetchTodosRegistros(tabela: string, select: string = '*', eqCampo?: string, eqValor?: any) {
   let todos: any[] = [];
@@ -109,6 +110,12 @@ function textoSemAcento(v: any): string {
 
 // Regras de leitura por canal que não ficam na tela de Regras: status (cancelado), nota fiscal e data do pedido.
 type CfgImportCanal = { colStatus: string; textoCancelado: string; colNF: string; colData: string };
+/** Linha de config_regras_canais do canal, com fórmula e colunas em branco completadas pelo canal-base (TikTok GCA ← TikTok). */
+async function buscarRegraDoCanal(canal: string): Promise<any | null> {
+  const { data } = await supabase.from('config_regras_canais').select('id, canal, coluna_sku, formula_excel, col_id_pedido, col_sku, col_estado, col_pdv, col_quantidade, col_repasse, col_cupom');
+  return herdarConfigDosCanais(data || []).find((r: any) => nomeNormalizado(r.canal) === nomeNormalizado(canal)) || null;
+}
+
 function cfgImportPadrao(canal: string): CfgImportCanal {
   // O Site (Wake) tem layout fixo: Situação = AL, Nota Fiscal = AU, Data = C
   if (normalizarCanal(canal).includes("site")) return { colStatus: "AL", textoCancelado: "cancel", colNF: "AU", colData: "C" };
@@ -330,6 +337,13 @@ export default function UpdatesPage() {
   const [canaisDashList, setCanaisDashList] = useState<string[]>([
     "Mercado Livre 1", "Mercado Livre 2", "Amazon", "Magalu", "Shopee", "TikTok", "Shein", "Netshoes", "Site", "Clube Hebraica", "Clube Paineiras", "Centauro"
   ]);
+  // Todos os canais cadastrados em Regras (inclui as contas da GCA e canais novos) entram na lista, sem precisar mexer no código
+  useEffect(() => {
+    supabase.from('config_regras_canais').select('canal').order('id').then(({ data }) => {
+      const nomes = (data || []).map((r: any) => String(r.canal || '').trim()).filter(Boolean);
+      if (nomes.length) setCanaisDashList((atual) => [...atual, ...nomes.filter((n) => !atual.some((a) => nomeNormalizado(a) === nomeNormalizado(n)))]);
+    });
+  }, []);
   const [colunaIdFaturados, setColunaIdFaturados] = useState("AI");
   const [colunaDataFaturados, setColunaDataFaturados] = useState("D");
   const [colunaIdSite, setColunaIdSite] = useState("A");
@@ -1093,11 +1107,7 @@ export default function UpdatesPage() {
           };
         }
 
-        const { data: regraData } = await supabase
-          .from('config_regras_canais')
-          .select('*')
-          .eq('canal', canalAlvoDash)
-          .maybeSingle();
+        const regraData = await buscarRegraDoCanal(canalAlvoDash);   // inclui o que o canal herda do canal-base (TikTok GCA ← TikTok)
 
         const custosBanco = await fetchTodosRegistros('tabela_custos_skus', 'sku, produto, custo_unitario');
         const mapaProdutos = new Map();
@@ -1590,7 +1600,7 @@ export default function UpdatesPage() {
 
   /** Agrupa os arquivos pelo cabeçalho (primeira linha) e diz quais grupos têm "SKU" na coluna de SKU configurada do canal. */
   const agruparPorLayout = async (arquivos: File[]) => {
-    const { data: regra } = await supabase.from('config_regras_canais').select('*').eq('canal', canalAlvoDash).maybeSingle();
+    const regra = await buscarRegraDoCanal(canalAlvoDash);
     const n = normalizarCanal(canalAlvoDash);
     const letraSku = regra?.col_sku || regra?.coluna_sku || (n.includes("mercado livre") ? 'E' : (n.includes("amazon") ? 'L' : 'B'));
     const grupos = new Map<string, { id: string; cabecalho: string[]; arquivos: File[]; temSku: boolean }>();

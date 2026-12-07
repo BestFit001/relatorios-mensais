@@ -13,6 +13,7 @@ import { avaliarPdv, lerTabelaPdv, lerTolerancia, normalizarSku, pisoDoPdv, regr
 import { indiceDaLetra } from "../../lib/cobertura";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas } from "../../lib/precificacaoMarcas";
+import { regrasTarifacaoDoCanal, canaisDerivadosParaCalculadora } from "../../lib/canalBase";
 
 const matrizFretes = [
   { atePeso: 0.3, faixas: { "78.99": 8.15, "99.99": 12.95, "119.99": 14.95, "149.99": 16.95, "199.99": 19.05, "200": 21.65 } },
@@ -198,6 +199,11 @@ export default function CalculadoraPage() {
       "Amazon", "Shopee", "Magalu", "Netshoes", "Shein", "TikTok Shop", "Centauro", "Site"
     ];
     setCanaisConfig(listaNomesCanais);
+    // Contas da GCA e canais novos cadastrados em Regras também entram na lista (você marca quais quer ver)
+    supabase.from("config_regras_canais").select("canal").order("id").then(({ data }) => {
+      const extras = canaisDerivadosParaCalculadora((data || []).map((r: any) => String(r.canal || "")));
+      if (extras.length) setCanaisConfig((atual) => [...atual, ...extras.filter((e) => !atual.includes(e))]);
+    });
 
     const canaisSalvosDoUsuario = localStorage.getItem(`canais_selecionados_${usuarioLogado}`);
     if (canaisSalvosDoUsuario) {
@@ -417,16 +423,8 @@ export default function CalculadoraPage() {
     }
   };
 
-  const regrasDoCanalNome = (canalNome: string) => {
-    const cLower = canalNome.toLowerCase();
-    return regrasTarifacao.filter((r) => {
-      const rCanal = String(r.canal || "").toLowerCase();
-      if (rCanal === cLower) return true;
-      if ((cLower.includes("magalu") || cLower.includes("magazine")) && (rCanal.includes("magalu") || rCanal.includes("magazine"))) return true;
-      if (cLower.includes("tiktok") && rCanal.includes("tiktok")) return true;
-      return rCanal.includes(cLower) || cLower.includes(rCanal);
-    });
-  };
+  // regra do próprio nome; senão a do canal de mesmo nome-base (TikTok GCA usa a do TikTok Shop) — lib/canalBase.ts
+  const regrasDoCanalNome = (canalNome: string) => regrasTarifacaoDoCanal(regrasTarifacao, canalNome);
 
   // início de cada faixa de preço da tabela de tarifação do canal (usado para achar o menor preço que fecha a margem)
   const iniciosDeFaixa = (canalNome: string): number[] =>

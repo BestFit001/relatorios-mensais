@@ -9,6 +9,7 @@ import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, type MarcaInfo } from "../../../lib/precificacaoMarcas";
 import { carregarConfigPromoTiny, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import { regrasTarifacaoDoCanal } from "../../../lib/canalBase";
 
 function normalizarSku(valor: any): string {
   if (valor === null || valor === undefined) return "";
@@ -109,12 +110,7 @@ export default function PromocoesTiktokPage() {
   const obterRegraCanalDaTabela = (canalNome: string, precoReferencia: number) => {
     const cLower = canalNome.toLowerCase();
     
-    const regrasDoCanal = regrasTarifacao.filter((r) => {
-      const rCanal = String(r.canal || "").toLowerCase();
-      if (rCanal === cLower) return true;
-      if (cLower.includes("tiktok") && rCanal.includes("tiktok")) return true;
-      return rCanal.includes(cLower) || cLower.includes(rCanal);
-    });
+    const regrasDoCanal = regrasTarifacaoDoCanal(regrasTarifacao, canalNome);
 
     if (regrasDoCanal.length === 0) {
       return { comissao: 14, tarifa_fixa: 0, frete: 0 };

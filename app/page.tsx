@@ -10,6 +10,7 @@ import { diasDoPeriodo } from "../lib/cobertura";
 import CoberturaEstoque from "./components/CoberturaEstoque";
 import { padraoDePreco } from "@/lib/padraoPreco";
 import ConfigCobertura from "./components/ConfigCobertura";
+import { herdarConfigDosCanais } from "../lib/canalBase";
 
 // Função para equiparar SKUs com formatos diferentes entre canais, custos e devoluções
 function normalizarSku(valor: any): string {
@@ -189,7 +190,7 @@ export default function CurvaABCPage() {
         fetchTodos("tarifas_site", "id, id_pedido, valor_tarifa", e),
         fetchTodos("config_regras_canais", "id, canal, col_pdv, col_quantidade, formula_excel", e),
       ]);
-      setVendas(v); setFaturados(f); setCustosLista(c); setDevolucoes(d); setCancelados(k); setPlp(p); setTarifasSite(t); setRegrasCanais(rc);
+      setVendas(v); setFaturados(f); setCustosLista(c); setDevolucoes(d); setCancelados(k); setPlp(p); setTarifasSite(t); setRegrasCanais(herdarConfigDosCanais(rc));
     } catch (err: any) {
       e.push(String(err?.message || err));
     } finally {

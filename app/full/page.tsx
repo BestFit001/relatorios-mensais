@@ -30,6 +30,7 @@ import { formulaUsaQuantidade } from "../../lib/formulaRepasse";
 
 import Recomendacoes from "./Recomendacoes";
 import { normalizarSku, parseNumero, verificarDataNoPeriodo, carregarBasesFull, calcularFull, gravarAnaliseFull, resolverConfigFull, aplicarLayoutML, lerConfigFullDb, salvarConfigFullDb, reaplicarEstoqueFull, type ConfigFull } from "../../lib/fullMotor";
+import { herdarConfigDosCanais } from "../../lib/canalBase";
 
 const formatarMoeda = (valor: number) => "R$ " + (valor || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -145,7 +146,7 @@ export default function LogisticaPage() {
   const carregarDadosBase = async () => {
     const { data: canaisData } = await supabase.from('config_regras_canais').select('*').order('id');
     if (canaisData) {
-      setRegrasCanais(canaisData);
+      setRegrasCanais(herdarConfigDosCanais(canaisData));
       const lista = canaisData.filter((c: any) => c.ativo_ads !== false).map((c: any) => c.canal);
       setCanais(lista);
       if (lista.length > 0) setCanalSelecionado(lista[0]);

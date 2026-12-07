@@ -6,6 +6,7 @@ import { canaisOcultosNoDashboard } from '@/lib/canaisVisiveis';
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formulaRepasse';
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import AnaliseAnual from './AnaliseAnual';
+import { herdarConfigDosCanais } from "../../lib/canalBase";
 
 const TABELAS_SUPABASE = [
   'vendas_canais',
@@ -79,6 +80,8 @@ export default function DashboardPage() {
       });
       setTarifasSiteMap(mapaTarifas);
 
+      // canal da GCA sem fórmula/colunas próprias usa as do canal-base (TikTok GCA ← TikTok)
+      resultado.config_regras_canais = herdarConfigDosCanais(resultado.config_regras_canais);
       setDatabase(resultado);
       setLoading(false);
     }

@@ -7,6 +7,7 @@ import { buscarTudo } from "../../lib/buscarTudo";
 import { carregarPaiManual } from "../../lib/skuPaiDb";
 import { campoCarrinho, lerCarrinho, PREFIXO_CARRINHO, serializarCarrinho, type MarcaCarrinho } from "../../lib/prejuizoCarrinho";
 import { montarCustosMap, montarLinhasBase, normalizarSkuLinha, normalizarTextoLinha } from "../../lib/vendasLinhas";
+import { herdarConfigDosCanais } from "../../lib/canalBase";
 import {
   AMOSTRA_MIN_DEV, DIAS_ESTOQUE_PARADO, LIMITE_DEV_ATENCAO, LIMITE_DEV_CRITICO, PRESETS_PERIODO, SEM_MODALIDADE,
   analisarCanais, analisarDashboard, analisarEstoqueParado, analisarMargens, listarVendasNoPrejuizo, mapaEstoque, periodoDoPreset,
@@ -84,7 +85,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
         ]);
         if (!vivo) return;
         const imp = parseFloat(String(cfg?.data?.coluna ?? "").replace(",", "."));
-        setDados({ vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras, estoque, status, impostoPct: Number.isFinite(imp) ? imp : 6 });
+        setDados({ vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras: herdarConfigDosCanais(regras), estoque, status, impostoPct: Number.isFinite(imp) ? imp : 6 });
         setPaiManual(pai);
         setCarrinho(lerCarrinho(marcas?.data));
       } catch (e: any) {

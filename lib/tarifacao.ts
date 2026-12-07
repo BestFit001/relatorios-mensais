@@ -10,6 +10,7 @@
  *   (canal, faixa_preco, comissao, tarifa_fixa, frete)
  */
 import { escolherRegraPorPreco } from "./faixaTarifa";
+import { regrasTarifacaoDoCanal } from "./canalBase";
 
 export interface RegraTarifacao {
   canal: string;
@@ -37,7 +38,7 @@ export function ehMercadoLivre(canal: string): boolean {
 /**
  * Resolve a regra de tarifação aplicável ao canal para um preço de venda (PDV).
  * Idêntica à `obterRegraCanalDaTabela` da calculadora:
- *  - casamento tolerante do nome do canal (Magalu/Magazine, TikTok/TikTok Shop...)
+ *  - casamento do nome do canal: regra própria, senão a do canal de mesmo nome-base (TikTok GCA = TikTok Shop; Magalu = Magazine Luiza)
  *  - faixas "de X a Y", "X em diante", "99999" ou valor único: cada faixa vale do seu início até o início da próxima
  *  - sem regra cadastrada => comissão padrão (14%, ou 19% se "premium")
  */
@@ -48,14 +49,8 @@ export function obterRegraCanal(
 ): { comissao: number; tarifa_fixa: number; frete: number; origem: "tabela" | "padrao" } {
   const cLower = String(canalNome || "").toLowerCase();
 
-  const regrasDoCanal = (regras || []).filter((r) => {
-    const rCanal = String(r.canal || "").toLowerCase();
-    if (!rCanal) return false;
-    if (rCanal === cLower) return true;
-    if ((cLower.includes("magalu") || cLower.includes("magazine")) && (rCanal.includes("magalu") || rCanal.includes("magazine"))) return true;
-    if (cLower.includes("tiktok") && rCanal.includes("tiktok")) return true;
-    return rCanal.includes(cLower) || cLower.includes(rCanal);
-  });
+  // regra do próprio nome; senão a do canal de mesmo nome-base (TikTok GCA → TikTok Shop); senão o casamento tolerante (lib/canalBase.ts)
+  const regrasDoCanal = regrasTarifacaoDoCanal(regras || [], canalNome);
 
   if (regrasDoCanal.length === 0) {
     return { comissao: cLower.includes("premium") ? 19 : 14, tarifa_fixa: 0, frete: 0, origem: "padrao" };

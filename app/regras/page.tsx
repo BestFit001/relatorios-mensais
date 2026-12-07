@@ -5,6 +5,7 @@ import { supabase } from "../../lib/supabase";
 import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
 import * as XLSX from "xlsx";
+import { canalBaseDe, ehContaGca, chaveDoCanal, regrasTarifacaoDoCanal, nomeNormalizado } from "../../lib/canalBase";
 import { chaveMeta, lerMetasDaPlanilha, montarModelo, type LeituraMetas } from "../../lib/metasPlanilha";
 
 const MESES_OPCOES = [
@@ -104,6 +105,8 @@ export default function RegrasPage() {
   const [responsavelCanal, setResponsavelCanal] = useState('Equipe Best Fit');
   const [logoUrl, setLogoUrl] = useState('');
   const [formulaApuracao, setFormulaApuracao] = useState('PDV - (PDV * 12%)');
+  // Quando o canal (ex.: TikTok GCA) não tem fórmula/colunas próprias, o editor mostra as do canal-base e, se nada for alterado, continua herdando
+  const [herdadoDe, setHerdadoDe] = useState<{ base: string; formula: string | null; colunas: any | null } | null>(null);
   // Armazenagem no Full: o prazo varia de canal para canal
   const [diasAlertaArm, setDiasAlertaArm] = useState('90');
   const [diasCobrancaArm, setDiasCobrancaArm] = useState('120');
@@ -140,7 +143,23 @@ export default function RegrasPage() {
   const [novoFrete, setNovoFrete] = useState("0.00");
   const [salvandoTarifa, setSalvandoTarifa] = useState(false);
 
-  const canaisTarifacao = ["Amazon", "Centauro", "Magalu", "Netshoes", "Shein", "Shopee", "Site", "TikTok Shop", "Clube Hebraica", "Clube Paineiras"];
+  // Canais que podem ter regra de tarifação: os de sempre + TODOS os canais cadastrados (inclui as contas da GCA e canais novos).
+  // O Mercado Livre não entra: a comissão dele vem do anúncio (MLB), não desta tabela.
+  const canaisTarifacao = (() => {
+    const lista: string[] = ["Amazon", "Centauro", "Magalu", "Netshoes", "Shein", "Shopee", "Site", "TikTok Shop", "Clube Hebraica", "Clube Paineiras"];
+    regrasCanaisAds.forEach((c: any) => {
+      const nome = String(c.canal || "").trim();
+      if (!nome || chaveDoCanal(nome).startsWith("mercado livre")) return;
+      if (!lista.some((x) => nomeNormalizado(x) === nomeNormalizado(nome))) lista.push(nome);
+    });
+    return lista;
+  })();
+  // Canais que ainda não têm regra própria e usam a de outro canal pelo nome (ex.: TikTok GCA → TikTok Shop)
+  const heranças = canaisTarifacao
+    .filter((c) => !regrasTarifacao.some((r) => nomeNormalizado(r.canal) === nomeNormalizado(c)))
+    .map((c) => ({ canal: c, usa: Array.from(new Set(regrasTarifacaoDoCanal(regrasTarifacao, c).map((r: any) => String(r.canal)))) }))
+    .filter((h) => h.usa.length > 0 && h.usa.every((u) => nomeNormalizado(u) !== nomeNormalizado(h.canal)))
+    .filter((h) => ehContaGca(h.canal) || canalBaseDe(h.canal, canaisTarifacao));
 
   useEffect(() => {
     const usuarioLogado = localStorage.getItem("usuario_logado");
@@ -190,7 +209,15 @@ export default function RegrasPage() {
     }
 
     const { data: canaisConfig } = await supabase.from('config_regras_canais').select('*').order('id');
-    if (canaisConfig) setRegrasCanaisAds(canaisConfig);
+    if (canaisConfig) {
+      setRegrasCanaisAds(canaisConfig);
+      // Todo canal cadastrado (inclusive as contas GCA) aparece para configurar, mesmo que a lista salva seja antiga
+      setCanais((atual) => {
+        const vistos = new Set(atual.map((c) => nomeNormalizado(c)));
+        const extras = canaisConfig.map((c: any) => String(c.canal || '').trim()).filter((c: string) => c && !vistos.has(nomeNormalizado(c)));
+        return extras.length ? [...atual, ...Array.from(new Set(extras))] : atual;
+      });
+    }
 
     const { data: tarifacaoData } = await supabase.from('config_regras_tarifacao').select('*').order('id');
     if (tarifacaoData) setRegrasTarifacao(tarifacaoData);
@@ -230,6 +257,24 @@ export default function RegrasPage() {
       setColunasFoco({ idPedido: 'A', sku: 'B', precoVenda: 'P', quantidade: 'O', repasseDireto: '', cupom: '' });
     }
 
+    // Herança pelo nome: o que este canal não tem de próprio vem do canal-base
+    setHerdadoDe(null);
+    const { data: todasCfg } = await supabase.from('config_regras_canais').select('canal, formula_excel, col_id_pedido, col_sku, col_pdv, col_quantidade, col_repasse, col_estado, col_cupom');
+    const baseNome = canalBaseDe(canal, (todasCfg || []).map((x: any) => x.canal));
+    const base: any = baseNome ? (todasCfg || []).find((x: any) => x.canal === baseNome) : null;
+    if (base) {
+      const semFormula = !String(regraDb?.formula_excel ?? '').trim();
+      const semColunas = !regraDb || (!regraDb.col_id_pedido && !regraDb.col_sku && !regraDb.col_pdv && !regraDb.col_quantidade);
+      const formulaBase = semFormula && String(base.formula_excel ?? '').trim() ? String(base.formula_excel) : null;
+      const colunasBase = semColunas && (base.col_pdv || base.col_sku) ? {
+        idPedido: base.col_id_pedido || 'A', sku: base.col_sku || 'B', precoVenda: base.col_pdv || 'P', quantidade: base.col_quantidade || 'O',
+        repasseDireto: base.col_repasse || base.col_estado || '', cupom: base.col_cupom || '',
+      } : null;
+      if (formulaBase) setFormulaApuracao(formulaBase);
+      if (colunasBase) setColunasFoco(colunasBase);
+      if (formulaBase || colunasBase) setHerdadoDe({ base: baseNome as string, formula: formulaBase, colunas: colunasBase });
+    }
+
     const { data: metaDb } = await supabase
       .from('tb_metas')
       .select('*')
@@ -262,18 +307,20 @@ export default function RegrasPage() {
       const cobrancaArm = Math.max(1, parseInt(diasCobrancaArm, 10) || 120);
       if (alertaArm >= cobrancaArm) throw new Error("Armazenagem: o aviso (dias) precisa ser menor que o início da cobrança.");
 
+      const herdaFormula = !!herdadoDe?.formula && formulaApuracao === herdadoDe.formula;
+      const herdaColunas = !!herdadoDe?.colunas && JSON.stringify(colunasFoco) === JSON.stringify(herdadoDe.colunas);
       const registroRegra: any = {
         canal: canalSelecionado,
-        formula_excel: formulaApuracao,
+        formula_excel: herdaFormula ? null : formulaApuracao,
         responsavel: responsavelCanal,
         logo_url: logoUrl,
-        col_id_pedido: colunasFoco.idPedido.toUpperCase(),
-        col_sku: colunasFoco.sku.toUpperCase(),
-        col_repasse: repasseCol,
-        col_estado: repasseCol,
-        col_pdv: colunasFoco.precoVenda.toUpperCase(),
-        col_quantidade: colunasFoco.quantidade.toUpperCase(),
-        col_cupom: (colunasFoco.cupom || '').toUpperCase().trim() || null,
+        col_id_pedido: herdaColunas ? null : colunasFoco.idPedido.toUpperCase(),
+        col_sku: herdaColunas ? null : colunasFoco.sku.toUpperCase(),
+        col_repasse: herdaColunas ? null : repasseCol,
+        col_estado: herdaColunas ? null : repasseCol,
+        col_pdv: herdaColunas ? null : colunasFoco.precoVenda.toUpperCase(),
+        col_quantidade: herdaColunas ? null : colunasFoco.quantidade.toUpperCase(),
+        col_cupom: herdaColunas ? null : ((colunasFoco.cupom || '').toUpperCase().trim() || null),
         dias_alerta_armazenagem: alertaArm,
         dias_cobranca_armazenagem: cobrancaArm,
         rec_vendas_min: Math.max(0, parseInt(recVendasMin, 10) || 0),
@@ -577,6 +624,11 @@ export default function RegrasPage() {
                 <h2 className="text-lg font-extrabold text-indigo-400">Configurando Canal: {canalSelecionado}</h2>
                 <span className="text-xs text-slate-400 bg-slate-950 px-3 py-1 rounded-lg border border-slate-800">Parâmetros de Apuração</span>
               </div>
+              {herdadoDe && (
+                <p data-herdado-de className="text-[11px] text-sky-200 bg-sky-950/40 border border-sky-900 rounded-xl p-3">
+                  {herdadoDe.formula && herdadoDe.colunas ? "A fórmula e as colunas" : herdadoDe.formula ? "A fórmula" : "As colunas"} abaixo vêm de <b>{herdadoDe.base}</b> (mesmo canal pelo nome). Se você não mudar, {canalSelecionado} continua acompanhando {herdadoDe.base}; se mudar e salvar, passa a ter {herdadoDe.formula && herdadoDe.colunas ? "os próprios" : "o próprio"} valor.
+                </p>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-2">
@@ -822,6 +874,13 @@ export default function RegrasPage() {
                 <h2 className="text-lg font-bold mb-1 text-white">Regras de Tarifação por Canal</h2>
                 <p className="text-xs text-slate-400">Defina comissão, tarifa fixa e frete por faixa de preço para os marketplaces.</p>
               </div>
+
+              {heranças.length > 0 && (
+                <div data-herancas-tarifacao className="text-[11px] text-sky-200 bg-sky-950/40 border border-sky-900 rounded-xl p-3 space-y-0.5">
+                  <p className="font-bold">Canais que usam a regra de outro canal (pelo nome):</p>
+                  {heranças.map((h) => <p key={h.canal}>• <b>{h.canal}</b> usa a regra de <b>{h.usa.join(" / ")}</b>. Para ter regra própria, cadastre uma abaixo com o nome dele.</p>)}
+                </div>
+              )}
 
               <form onSubmit={adicionarRegraTarifacao} className="bg-slate-950 p-6 rounded-xl border border-slate-800 grid grid-cols-1 sm:grid-cols-6 gap-4 items-end">
                 <div>
