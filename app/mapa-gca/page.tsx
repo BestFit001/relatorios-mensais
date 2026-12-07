@@ -253,6 +253,16 @@ export default function MapaGcaPage() {
   const variacoes = useMemo(() => produtos.filter((p) => p.tipo_variacao === "V").length, [produtos]);
   const ultimoEstoque = useMemo(() => produtos.reduce((m, p) => ((p.estoque_em || "") > m ? p.estoque_em! : m), ""), [produtos]);
   const ultimaLeitura = useMemo(() => produtos.reduce((m, p) => ((p.detalhado_em || "") > m ? p.detalhado_em! : m), ""), [produtos]);
+  // Estoque automático: ao abrir a página, se a última leitura tem mais de 6 h (ou nunca houve), a leitura começa sozinha.
+  const autoEstoque = useRef(false);
+  useEffect(() => {
+    if (autoEstoque.current || carregando || !status?.conectado || produtos.length === 0 || lendoEstoque || sincronizando) return;
+    const velho = !ultimoEstoque || Date.now() - new Date(ultimoEstoque).getTime() > 6 * 3600e3;
+    autoEstoque.current = true;
+    if (velho) atualizarEstoque();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregando, status, produtos.length, ultimoEstoque, lendoEstoque, sincronizando]);
+
   const contagemCanais = useMemo(() => {
     const m = new Map<string, number>();
     produtos.forEach((p) => (p.canais || []).forEach((c) => m.set(c, (m.get(c) || 0) + 1)));

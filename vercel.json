@@ -11,6 +11,74 @@
     {
       "path": "/api/cron/tiny-v3-renovar",
       "schedule": "15 8 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "1 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "2 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "3 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "4 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "5 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "6 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "7 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "8 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "9 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "10 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "11 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "12 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "13 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "14 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-estoque",
+      "schedule": "15 10 * * *"
+    },
+    {
+      "path": "/api/cron/gca-notas",
+      "schedule": "30 10 * * *"
     }
   ]
 }
