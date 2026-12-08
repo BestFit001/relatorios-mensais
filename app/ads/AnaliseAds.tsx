@@ -6,7 +6,7 @@ import { supabase } from "../../lib/supabase";
 import { listarCampanhasSalvas, slugCanal, type CampanhaSalva } from "../../lib/adsImportDb";
 import { carregarCfgML } from "../../lib/adsMlDb";
 import { CFG_ML_PADRAO, type Acao, type CfgRecomendacao } from "../../lib/adsMl";
-import { analisarCampanhas, porAcaoDe, totaisAnalise, type ItemAnalise } from "../../lib/adsAnalise";
+import { analisarCampanhas, campanhaManual, porAcaoDe, totaisAnalise, type ItemAnalise } from "../../lib/adsAnalise";
 import SeletorCampanhaML from "./SeletorCampanhaML";
 import { NUM, PCT, R$, ROAS, ROI, ROTULO_ACAO } from "./fmtML";
 import { FiltroAcoes, PaginacaoAnalise as Paginacao, Selo, card, cor } from "./pecasAnalise";
@@ -28,9 +28,24 @@ export default function AnaliseAds({ canal, mes }: { canal: string; mes: string 
   useEffect(() => {
     let ativo = true;
     setCampanhas(null); setCampanha("todas"); setAcao("todas"); setPag(1);
-    Promise.all([listarCampanhasSalvas(supabase, slug, mes), carregarCfgML(supabase, slug)]).then(([c, g]) => { if (ativo) { setCampanhas(c); setCfg(g); } });
+    const lerManuais = async () => {
+      const linhas: any[] = [];
+      for (let de = 0; de < 20000; de += 1000) {
+        const { data } = await supabase.from("ads_campanhas_lancamentos").select("*").ilike("canal", canal).eq("mes_referencia", mes).order("id").range(de, de + 999);
+        if (!data?.length) break;
+        linhas.push(...data);
+        if (data.length < 1000) break;
+      }
+      return linhas;
+    };
+    Promise.all([listarCampanhasSalvas(supabase, slug, mes), carregarCfgML(supabase, slug), lerManuais().catch(() => [] as any[])]).then(([c, g, l]) => {
+      if (!ativo) return;
+      const daPlanilha = new Set(c.flatMap((x) => x.ids || []));   // essas linhas já estão nas campanhas importadas
+      const manual = campanhaManual(l.filter((x) => !daPlanilha.has(x.id)), mes);
+      setCampanhas(manual ? [...c, manual] : c); setCfg(g);
+    });
     return () => { ativo = false; };
-  }, [slug, mes]);
+  }, [slug, canal, mes]);
 
   const todos = useMemo(() => analisarCampanhas(campanhas || [], cfg), [campanhas, cfg]);
   const opcoes = useMemo(() => { const m = new Map<string, string>(); todos.forEach((i) => m.set(i.campanhaId, limpar(i.campanhaNome) || "Sem nome")); return Array.from(m.entries()); }, [todos]);
@@ -45,7 +60,7 @@ export default function AnaliseAds({ canal, mes }: { canal: string; mes: string 
   }, [base, busca, acao, ordem]);
 
   if (campanhas === null) return <div className="text-sm text-slate-500 p-6">Carregando…</div>;
-  if (!todos.length) return <div data-sem-dados-analise className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 text-center text-sm text-slate-500">Nenhuma campanha de {canal} com investimento em {mes}. Envie a planilha na sub-aba Campanhas.</div>;
+  if (!todos.length) return <div data-sem-dados-analise className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 text-center text-sm text-slate-500">Nenhum anúncio de {canal} com investimento em {mes}. Importe a planilha ou faça um lançamento manual na sub-aba Campanhas.</div>;
   const nomeCamp = campanha === "todas" ? "" : opcoes.find(([k]) => k === campanha)?.[1] || "";
   const inicio = (pag - 1) * porPagina;
 
@@ -88,7 +103,7 @@ export default function AnaliseAds({ canal, mes }: { canal: string; mes: string 
               {lista.slice(inicio, inicio + porPagina).map((i) => (
                 <React.Fragment key={i.chave}>
                   <tr data-anuncio-ads={i.idProduto} onClick={() => setAberto(aberto === i.chave ? null : i.chave)} className="hover:bg-slate-800/40 cursor-pointer">
-                    <td className="p-3"><div className="font-bold text-slate-100 whitespace-normal max-w-[340px] line-clamp-2">{i.produto || i.idProduto}</div><div className="text-[10px] text-slate-500">{i.idProduto}{opcoes.length > 1 && ` · campanha ${limpar(i.campanhaNome)}`}{i.semCusto && <span className="ml-2 text-amber-400 font-bold">custo em falta</span>}</div></td>
+                    <td className="p-3"><div className="font-bold text-slate-100 whitespace-normal max-w-[340px] line-clamp-2">{i.produto || i.idProduto}</div><div className="text-[10px] text-slate-500">{i.idProduto}{opcoes.length > 1 && ` · ${i.campanhaId === "manual" ? "" : "campanha "}${limpar(i.campanhaNome)}`}{i.semCusto && <span className="ml-2 text-amber-400 font-bold">custo em falta</span>}</div></td>
                     <td className="p-3 text-right">{R$(i.investimento)}</td>
                     <td className="p-3 text-right">{R$(i.receita)}</td>
                     <td className="p-3 text-right">{ROAS(i.roas)}</td>

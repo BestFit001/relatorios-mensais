@@ -48,3 +48,18 @@ export const porAcaoDe = (itens: ItemAnalise[]): Record<Acao, { n: number; liqui
   itens.forEach((i) => { m[i.acao].n++; m[i.acao].liquidez += i.liquidez; });
   return m;
 };
+
+export const ID_CAMPANHA_MANUAL = "manual";
+
+/** Lançamentos feitos à mão (tabela ads_campanhas_lancamentos, fora os que vieram de planilha) viram uma "campanha" à parte para entrar na análise. */
+export function campanhaManual(linhas: any[], mes: string): CampanhaSalva | null {
+  if (!linhas.length) return null;
+  const n = (v: any) => Number(v) || 0;
+  const produtos = linhas.map((l): ProdutoCalculado => ({
+    idProduto: String(l.identificador_anuncio || ""), produto: String(l.nome_anuncio || ""), skus: l.sku ? [String(l.sku)] : [], sku: String(l.sku || ""),
+    pedidos: n(l.unidades_vendidas), receita: n(l.retorno_bruto), pdv: 0, investimento: n(l.investimento), custoAfiliado: 0, custoUnit: n(l.unidades_vendidas) > 0 ? n(l.custo_produto) / n(l.unidades_vendidas) : 0,
+    custoProduto: n(l.custo_produto), imposto: n(l.imposto), tarifa: n(l.tarifa), embalagem: n(l.embalagem), frete: n(l.frete), margemRs: n(l.margem_liquida_rs), margemPct: n(l.margem_liquida_pct),
+    status: n(l.custo_produto) > 0 || n(l.retorno_bruto) <= 0 ? "ok" : "sem_custo",
+  } as unknown as ProdutoCalculado));
+  return { id: ID_CAMPANHA_MANUAL, nome: "Lançamentos manuais", arquivo: "", importadoEm: "", mes, ids: linhas.map((l) => l.id), ignoradas: 0, produtos };
+}
