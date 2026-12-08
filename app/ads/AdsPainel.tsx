@@ -1,6 +1,5 @@
 "use client";
 import { metricaDoMes, metricasDoBanco } from "@/lib/custosLives";
-import { calcularRoi } from "../../lib/roi";
 import React, { useState, useEffect } from "react";
 import ProjecaoAds, { type LivesProjecao } from "./ProjecaoAds";
 import Link from "next/link";
@@ -366,9 +365,9 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
 
       const repAds = totFatAtual > 0 ? (fatAdsAtual / totFatAtual) * 100 : 0;
 
-      // ROI = (retorno − investimento) ÷ investimento, com o faturamento dos anúncios como retorno
-      const roiAtual = calcularRoi(fatAdsAtual, invAtual);
-      const roiAnt = calcularRoi(fatAdsAnt, invAnt);
+      // ROI = o que sobrou de lucro (margem líquida, já depois de custo, imposto, tarifa, frete e do próprio anúncio) para cada R$ 1 investido em anúncios
+      const roiAtual = invAtual > 0 ? (margemRsAtual / invAtual) * 100 : null;
+      const roiAnt = invAnt > 0 ? (margemRsAnt / invAnt) * 100 : null;
 
       return {
         canal, fatAdsBase, margemBase, fatAdsAtual, fatAdsAnt, diffAds, roasAtual, roasAnt, invAtual, invAnt, roiAtual, roiAnt,
@@ -1193,7 +1192,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                       <th className="p-3 text-right">Investido (Atual)</th>
                       <th className="p-3 text-right">ROAS Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">ROAS Anterior</th>}
-                      <th className="p-3 text-right" title="(Fat. Ads − investido) ÷ investido">ROI Atual</th>
+                      <th className="p-3 text-right" title="Margem líquida ÷ investido em anúncios">ROI Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">ROI Anterior</th>}
                       <th className="p-3 text-right">TACOS Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">TACOS Anterior</th>}
@@ -1243,7 +1242,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                       const soma = (f: (d: any) => number) => dadosComparativo.reduce((t, d) => t + (f(d) || 0), 0);
                       const invA = soma(d => d.invAtual), invP = soma(d => d.invAnt), fatA = soma(d => d.fatAdsAtual), fatP = soma(d => d.fatAdsAnt);
                       const mA = soma(d => d.margemRsAtual), mP = soma(d => d.margemRsAnt);
-                      const roiA = calcularRoi(fatA, invA), roiP = calcularRoi(fatP, invP);
+                      const roiA = invA > 0 ? (mA / invA) * 100 : null, roiP = invP > 0 ? (mP / invP) * 100 : null;
                       return (
                         <tr className="bg-slate-900 border-t-2 border-slate-700 font-bold" data-roi-total>
                           <td className="p-3 text-white">Todos os canais</td>
@@ -1270,7 +1269,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                 </table>
               </div>
             )}
-            <p className="px-5 pb-4 text-[10px] text-slate-500" data-roi-legenda>ROI = (faturamento dos anúncios − investido) ÷ investido. ROAS = faturamento dos anúncios ÷ investido.</p>
+            <p className="px-5 pb-4 text-[10px] text-slate-500" data-roi-legenda>ROI = margem líquida ÷ investido em anúncios (a margem já vem depois de custo do produto, imposto, tarifa, embalagem, frete e do próprio anúncio). ROAS = faturamento dos anúncios ÷ investido.</p>
           </div>
         )}
 

@@ -3,7 +3,6 @@
 // a aba de devoluções e o que já está no Ads (no ML, o relatório de patrocinados; nos demais, as campanhas lançadas), e indica o que vale
 // colocar no Adsense segundo as regras de Configurações do canal.
 import React, { useEffect, useMemo, useState } from "react";
-import { calcularRoi } from "../../lib/roi";
 import { supabase } from "../../lib/supabase";
 import { slugCanal } from "../../lib/adsImportDb";
 import { carregarBaseSugestoes, carregarCfgSug, carregarLancamentosCanal, ehMercadoLivre } from "../../lib/adsMlDb";
@@ -74,9 +73,9 @@ export default function SugestoesAds({ canal }: { canal: string }) {
         const ids = Array.from(new Set(hit.map((l) => String(l.identificador_anuncio || l.sku)))).filter(Boolean);
         if (ids.length) mlbsPorSku.set(k, ids);
       });
-      const agr = new Map<string, { inv: number; bruto: number }>();
-      lanc.forEach((l) => { const id = String(l.identificador_anuncio || l.sku); const a = agr.get(id) || { inv: 0, bruto: 0 }; a.inv += Number(l.investimento) || 0; a.bruto += Number(l.retorno_bruto) || 0; agr.set(id, a); });
-      agr.forEach((a, id) => ads.set(id, { status: "ativo", roi: calcularRoi(a.bruto, a.inv) }));
+      const agr = new Map<string, { inv: number; liq: number }>();
+      lanc.forEach((l) => { const id = String(l.identificador_anuncio || l.sku); const a = agr.get(id) || { inv: 0, liq: 0 }; a.inv += Number(l.investimento) || 0; a.liq += Number(l.margem_liquida_rs) || 0; agr.set(id, a); });
+      agr.forEach((a, id) => ads.set(id, { status: "ativo", roi: a.inv > 0 ? (a.liq / a.inv) * 100 : null }));
     }
     return calcularSugestoes(base.vendas, base.cancelados, base.devolucoes, canal, mes, custos, mlbsPorSku, ads, cfg);
   }, [base, ctx, analise, lanc, ml, canal, mes, cfg]);

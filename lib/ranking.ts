@@ -233,7 +233,7 @@ export function metricasAds(t: Totais, adsDaEmpresa: number): MetricasAds {
   return {
     ads: t.ads, participacao: adsDaEmpresa > 0 ? (t.ads / adsDaEmpresa) * 100 : NaN, faturado: t.faturado,
     roas: razao(t.faturado, t.ads), tacos: t.faturado > 0 && t.ads > 0 ? (t.ads / t.faturado) * 100 : NaN,
-    lucro: t.lucro, lucroAposAds: t.lucro - t.ads, roi: t.ads > 0 ? ((t.faturado - t.ads) / t.ads) * 100 : NaN,
+    lucro: t.lucro, lucroAposAds: t.lucro - t.ads, roi: t.ads > 0 ? ((t.lucro - t.ads) / t.ads) * 100 : NaN,
     pedidos: t.pedidos, adsPorPedido: razao(t.ads, t.pedidos),
   };
 }
@@ -245,7 +245,7 @@ export const LINHAS_ADS: { id: keyof MetricasAds; rotulo: string; formato: Forma
   { id: "tacos", rotulo: "Ads ÷ faturamento", formato: "pct", dica: "Quanto do faturamento foi gasto em Ads (quanto menor, melhor)", melhor: "min" },
   { id: "lucro", rotulo: "Lucro líquido", formato: "moeda", dica: "Lucro antes de descontar o investimento em Ads", melhor: "max" },
   { id: "lucroAposAds", rotulo: "Lucro após Ads", formato: "moeda", dica: "Lucro líquido − investimento em Ads", melhor: "max" },
-  { id: "roi", rotulo: "ROI dos Ads", formato: "pct", dica: "(Faturamento − Ads) ÷ Ads", melhor: "max" },
+  { id: "roi", rotulo: "ROI dos Ads", formato: "pct", dica: "(Lucro líquido − Ads) ÷ Ads: quanto sobra de lucro para cada R$ 1 investido", melhor: "max" },
   { id: "pedidos", rotulo: "Pedidos", formato: "num", dica: "Pedidos faturados no período", melhor: null },
   { id: "adsPorPedido", rotulo: "Ads por pedido", formato: "moeda", dica: "Investimento ÷ pedidos (quanto menor, melhor)", melhor: "min" },
 ];

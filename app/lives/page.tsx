@@ -471,9 +471,9 @@ export default function RelatorioLivesPage() {
   // mesma conta da aba "Custo da colaboradora" (lib/livesResumo)
   const { totalVenda, totalTarifas, totalRebate, totalRepasse, totalCusto, totalImposto, totalComissaoVendedora, totalLiquidez, mediaLucroPdvGeral } =
     resumirLives(dadosProcessados, custoLivesAtivo);
-  // Lives: ROAS = valor das vendas ÷ custo de Ads das lives; ROI = (valor das vendas − custo de Ads das lives) ÷ custo de Ads das lives
+  // Lives: ROAS = valor das vendas ÷ custo de Ads das lives; ROI = liquidez (já depois do custo das lives) ÷ custo de Ads das lives
   const roasLives = custoAplicavel ? calcularRoas(totalVenda, custoLivesAtivo) : null;
-  const roiLives = custoAplicavel ? calcularRoi(totalVenda, custoLivesAtivo) : null;
+  const roiLives = custoAplicavel ? calcularRoi(totalLiquidez, custoLivesAtivo) : null;
 
   const compactoMap = new Map<string, { sku: string; nome: string; qtd: number; venda: number; tarifas: number; rebate: number; pdv: number; repasse: number; custo: number; comissaoVendedora: number; liquidez: number; percentualLucroPdv: number }>();
   dadosProcessados.forEach(item => {
@@ -1001,7 +1001,7 @@ export default function RelatorioLivesPage() {
                 <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{formatarRoas(roasLives)}</span>
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
-                <span className="block text-[10px] font-bold text-slate-400 uppercase" title="(Valor das vendas − custo de Ads das lives) ÷ custo de Ads das lives">ROI</span>
+                <span className="block text-[10px] font-bold text-slate-400 uppercase" title="Liquidez (depois do custo das lives) ÷ custo de Ads das lives">ROI</span>
                 <span className={`text-sm font-black font-mono mt-1 block ${(roiLives ?? 0) < 0 ? "text-rose-400" : "text-indigo-300"}`}>{formatarRoi(roiLives)}</span>
               </div>
               <div className="bg-emerald-950/40 border-emerald-800/60 p-3.5 rounded-2xl border shadow-xl" title="Repasse - CMV - Impostos - Comissão - Custo de lives">

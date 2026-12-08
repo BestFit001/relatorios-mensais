@@ -303,7 +303,7 @@ export function totalizar(ps: ProdutoCalculado[]): TotaisCampanha {
   }
   t.margemPct = t.receita > 0 ? t.margemRs / t.receita : 0;
   t.roas = t.investimento > 0 ? t.receita / t.investimento : 0;                // ROAS = receita bruta ÷ investimento
-  t.roi = t.investimento > 0 ? ((t.receita - t.investimento) / t.investimento) * 100 : 0;   // ROI = (receita − investimento) ÷ investimento
+  t.roi = t.investimento > 0 ? (t.margemRs / t.investimento) * 100 : 0;        // ROI = margem líquida (já depois do anúncio) ÷ investimento
   return t;
 }
 
