@@ -2,6 +2,7 @@
 // Mercado Livre > Atual vs anterior: compara o relatório em vigor com o anterior, anúncio a anúncio (investimento, retorno, liquidez).
 // Por campanha: compara cada campanha em vigor com o envio anterior DELA; campanhas novas entram na lista sem desequilibrar os totais.
 import React, { useMemo, useState } from "react";
+import { calcularRoi } from "../../lib/roi";
 import { useDadosML } from "./useDadosML";
 import { CHAVE_LEGADO, chaveCampanha, pecasDoResumo, type AnaliseAnuncio, type ResumoAnuncio } from "../../lib/adsMl";
 import SeletorCampanhaML from "./SeletorCampanhaML";
@@ -66,7 +67,7 @@ export default function ComparativoAdsML({ canal }: { canal: string }) {
   // quadro por campanha (independente do filtro): antes × agora de cada uma; o Geral soma só as que têm os dois lados
   const porCamp = useMemo(() => {
     if (!analise || !anterior || escopo.legado) return [] as { chave: string; nome: string; status: "comparada" | "sem-anterior" | "sem-novo-envio"; ant: Tot | null; atu: Tot | null }[];
-    const tot = (inv: number, rec: number, liq: number): Tot => ({ inv, rec, liq, roi: inv > 0 ? (liq / inv) * 100 : null });
+    const tot = (inv: number, rec: number, liq: number): Tot => ({ inv, rec, liq, roi: calcularRoi(rec, inv) });
     const dosAnt = (k: string) => { const l = anterior.anuncios.filter((a) => (a.c || CHAVE_LEGADO) === k); return tot(l.reduce((n, x) => n + x.inv, 0), l.reduce((n, x) => n + x.rec, 0), l.reduce((n, x) => n + x.liq, 0)); };
     const dosAtu = (k: string) => { const l = analise.anuncios.filter((a) => chaveCampanha(a.campanha) === k); return tot(l.reduce((n, x) => n + x.investimento, 0), l.reduce((n, x) => n + x.receitaTotal, 0), l.reduce((n, x) => n + x.liquidez, 0)); };
     const chavesAnt = new Set(pecasDoResumo(anterior).map((p) => p.chave));
@@ -89,8 +90,8 @@ export default function ComparativoAdsML({ canal }: { canal: string }) {
   const soma = <T,>(l: T[], f: (x: T) => number) => l.reduce((n, x) => n + f(x), 0);
   const aInv = soma(antEsc, (x) => x.inv), aRec = soma(antEsc, (x) => x.rec), aLiq = soma(antEsc, (x) => x.liq);
   const tInv = soma(atuEsc, (x) => x.investimento), tRec = soma(atuEsc, (x) => x.receitaTotal), tLiq = soma(atuEsc, (x) => x.liquidez);
-  const a = { inv: aInv, rec: aRec, liq: aLiq, roas: aInv > 0 ? aRec / aInv : 0, roi: aInv > 0 ? (aLiq / aInv) * 100 : null as number | null };
-  const t = { investimento: tInv, receita: tRec, liquidez: tLiq, roas: tInv > 0 ? tRec / tInv : 0, roi: tInv > 0 ? (tLiq / tInv) * 100 : null as number | null };
+  const a = { inv: aInv, rec: aRec, liq: aLiq, roas: aInv > 0 ? aRec / aInv : 0, roi: calcularRoi(aRec, aInv) as number | null };
+  const t = { investimento: tInv, receita: tRec, liquidez: tLiq, roas: tInv > 0 ? tRec / tInv : 0, roi: calcularRoi(tRec, tInv) as number | null };
   const dRoi = (t.roi ?? 0) - (a.roi ?? 0);
   const quad = (titulo: string, ant: string, atu: string, delta: string, c: string) => (
     <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">

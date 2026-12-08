@@ -235,7 +235,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
             {card("Retorno", R$(t.receita), `${R$(t.receitaDir)} diretas · ${R$(t.receitaInd)} indiretas`)}
             {card("ROAS", ROAS(t.roas), "retorno ÷ investimento")}
             {card("Liquidez", R$(t.liquidez), "após custo, taxas e anúncio", t.liquidez >= 0 ? "text-emerald-400" : "text-rose-400")}
-            {card("ROI", PCT(t.roi), "liquidez ÷ investimento", (t.roi ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400")}
+            {card("ROI", PCT(t.roi), "(retorno − invest.) ÷ invest.", (t.roi ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400")}
             {card("Vendas s/ patrocínio", String(sel === "todas" ? analise.haloTot.mlbs : indiretos.size), `${NUM(sel === "todas" ? analise.haloTot.un : indUn)} un. puxadas pelos anúncios`)}
           </div>
           {(t.semCusto > 0 || t.semCadastro > 0) && <p className="text-[11px] text-amber-300 mt-3" data-aviso-custo>⚠ {t.semCadastro > 0 ? `${t.semCadastro} anúncio(s) com MLB que não está no cadastro de anúncios do ML (usei comissão de 14% e frete padrão). ` : ""}{t.semCusto > 0 ? `${t.semCusto} anúncio(s) com SKU sem custo cadastrado: a liquidez deles está maior que a real.` : ""}</p>}

@@ -148,14 +148,14 @@ export default function AnaliseAdsML({ canal, visao }: Props) {
       {!vendas && <div className="text-[11px] text-amber-300 bg-amber-950/20 border border-amber-900/40 rounded-xl p-3">Sem a planilha de vendas, a liquidez usa só as vendas que a planilha de patrocinados informa. Envie a de vendas na sub-aba Campanhas para cruzar com os produtos vendidos sem patrocínio.</div>}
       <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl">
         <h2 className="text-lg font-bold text-white">📈 Análise dos anúncios — {mes}{campanhas.length > 1 && <span data-titulo-analise-camp className="text-slate-400 font-semibold"> · {campanha === "todas" ? `Geral (soma das ${campanhas.length} campanhas)` : nomeCamp}</span>}</h2>
-        <p className="text-xs text-slate-400 mt-1 mb-5 max-w-3xl">Liquidez = retorno atribuído ao anúncio (diretas + indiretas) − custo do SKU − imposto − tarifa − frete − embalagem − investimento. ROI = liquidez ÷ investimento. ROAS = retorno ÷ investimento. Período {dataBR(pads.periodo.ini)} a {dataBR(pads.periodo.fim)}.</p>
+        <p className="text-xs text-slate-400 mt-1 mb-5 max-w-3xl">Liquidez = retorno atribuído ao anúncio (diretas + indiretas) − custo do SKU − imposto − tarifa − frete − embalagem − investimento. ROI = (retorno − investimento) ÷ investimento. ROAS = retorno ÷ investimento. Período {dataBR(pads.periodo.ini)} a {dataBR(pads.periodo.fim)}.</p>
         {campanhas.length > 1 && <div className="mb-4"><SeletorCampanhaML attr={{ "data-filtro-campanha-ml": "" }} valor={campanha} onChange={(v) => { setCampanha(v); setAcao("todas"); setPag(1); }} opcoes={campanhas.map(([k, n]) => ({ chave: k, nome: n }))} /></div>}
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-3" data-cards-ml>
           {card("Investimento", R$(t.investimento), `${base.length} anúncios`)}
           {card("Retorno", R$(t.receita), `${NUM(t.unidades)} unidades`)}
           {card("ROAS", ROAS(t.roas), `ACOS ${PCT(t.acos)}`)}
           {card("Liquidez", R$(t.liquidez), undefined, cor(t.liquidez))}
-          {card("ROI", PCT(t.roi), "liquidez ÷ investimento", cor(t.roi ?? 0))}
+          {card("ROI", PCT(t.roi), "(retorno − invest.) ÷ invest.", cor(t.roi ?? 0))}
           {card("Diretas × indiretas", `${R$(t.receitaDir)}`, `${R$(t.receitaInd)} indiretas`)}
         </div>
         <div className="flex flex-wrap gap-2 mt-5" data-acoes-ml>

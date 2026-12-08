@@ -5,6 +5,7 @@
 // A liquidez de cada anúncio usa a mesma lógica de margem do ML no app (custo do SKU, comissão do MLB, frete, 8% de imposto, embalagem)
 // menos o investimento. O SKU de cada MLB vem do cadastro de anúncios (ml_anuncios_regras): vale o primeiro SKU ligado ao MLB que tenha custo.
 // Tabela de frete do ML (mesma usada nos lançamentos do app, vai até 30 kg).
+import { calcularRoi } from "./roi";
 const matrizFretes = [
   { atePeso: 0.3, faixas: { "78.99": 8.15, "99.99": 12.95, "119.99": 14.95, "149.99": 16.95, "199.99": 19.05, "200": 21.65 } },
   { atePeso: 0.5, faixas: { "78.99": 8.25, "99.99": 13.85, "119.99": 16.15, "149.99": 18.15, "199.99": 20.45, "200": 23.25 } },
@@ -205,12 +206,13 @@ export type Acao = "escalar" | "manter" | "revisar" | "retirar" | "reativar" | "
 export type ItemVendido = { mlb: string; titulo: string; direta: boolean; un: number; rec: number; sku: string; custoUn: number; semCusto: boolean; semCadastro: boolean; patrocinado: boolean; conta: Conta };
 export type AnaliseAnuncio = AnuncioPat & {
   unidades: number; receitaTotal: number;           // atribuídas ao anúncio (diretas + indiretas)
-  roas: number; acos: number | null; roi: number | null; margemPct: number | null;   // roi = liquidez ÷ investimento (em %)
+  roas: number; acos: number | null; roi: number | null; margemPct: number | null;   // roi = (retorno − investimento) ÷ investimento (em %)
   conta: Conta; liquidez: number; liquidezDireta: number; liquidezIndireta: number;
   itens: ItemVendido[]; semVendas: boolean; semCruzamento: boolean;
   semCusto: boolean; acao: Acao; motivo: string;
 };
 
+// `roi` aqui é o lucro sobre o investido (liquidez ÷ investimento × 100), que é o que decide a ação; o ROI mostrado nas telas é (retorno − investimento) ÷ investimento.
 export function recomendar(a: { status: string; investimento: number; receitaTotal: number; liquidez: number; roi: number | null; roas: number; unidades: number }, cfg: CfgRecomendacao): { acao: Acao; motivo: string } {
   const R = (v: number) => "R$ " + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const ativo = norm(a.status) === "ativo";
@@ -223,12 +225,12 @@ export function recomendar(a: { status: string; investimento: number; receitaTot
     const roi = a.roi ?? 0;
     if (a.investimento < cfg.invMinimo) return { acao: "aguardar", motivo: `Liquidez de ${R(a.liquidez)}, mas com só ${R(a.investimento)} investidos: aguarde mais dados.` };
     return roi <= -50
-      ? { acao: "retirar", motivo: `Perde ${R(-a.liquidez)} depois de custo, taxas e anúncio (ROI ${roi.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%).` }
+      ? { acao: "retirar", motivo: `Perde ${R(-a.liquidez)} depois de custo, taxas e anúncio (lucro de ${roi.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}% sobre o investido).` }
       : { acao: "revisar", motivo: `Quase empata (${R(a.liquidez)}): ajuste lance, preço ou orçamento antes de decidir.` };
   }
   if (!ativo) return { acao: "reativar", motivo: `Deu ${R(a.liquidez)} de liquidez e hoje está ${norm(a.status)}: vale reativar.` };
-  if ((a.roi ?? 0) >= cfg.roiEscalar) return { acao: "escalar", motivo: `ROI de ${(a.roi ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%: pode aumentar o investimento.` };
-  return { acao: "manter", motivo: `Liquidez positiva de ${R(a.liquidez)} (ROI ${(a.roi ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%).` };
+  if ((a.roi ?? 0) >= cfg.roiEscalar) return { acao: "escalar", motivo: `Lucro de ${(a.roi ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}% sobre o investido: pode aumentar o investimento.` };
+  return { acao: "manter", motivo: `Liquidez positiva de ${R(a.liquidez)} (lucro de ${(a.roi ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}% sobre o investido).` };
 }
 
 export type Halo = { mlb: string; titulo: string; un: number; rec: number; sku: string; semCusto: boolean; semCadastro: boolean; conta: Conta; patrocinadores: { mlb: string; titulo: string; un: number; rec: number }[] };
@@ -250,7 +252,7 @@ export function totaisAnuncios(lista: AnaliseAnuncio[]): AnaliseML["tot"] {
     semCusto: t.semCusto + (a.semCusto ? 1 : 0), semCadastro: t.semCadastro + (a.itens.some((i) => i.semCadastro) ? 1 : 0), semVendaMlb: 0,
   }), { investimento: 0, receita: 0, receitaDir: 0, receitaInd: 0, unidades: 0, liquidez: 0, roas: 0, roi: null as number | null, acos: null as number | null, semCusto: 0, semCadastro: 0, semVendaMlb: 0 });
   tot.roas = tot.investimento > 0 ? tot.receita / tot.investimento : 0;
-  tot.roi = tot.investimento > 0 ? (tot.liquidez / tot.investimento) * 100 : null;
+  tot.roi = calcularRoi(tot.receita, tot.investimento);
   tot.acos = tot.receita > 0 ? (tot.investimento / tot.receita) * 100 : null;
   tot.semVendaMlb = lista.filter((a) => a.semVendas).length;
   return tot;
@@ -293,9 +295,10 @@ export function analisarML(anuncios: AnuncioPat[], vendas: VendaPat[] | null, ct
     const liquidez = conta.lucroAntesAds - a.investimento;
     const liqDir = itens.filter((i) => i.direta).reduce((t, i) => t + i.conta.lucroAntesAds, 0) - a.investimento;
     const liqInd = itens.filter((i) => !i.direta).reduce((t, i) => t + i.conta.lucroAntesAds, 0);
-    const roi = a.investimento > 0 ? (liquidez / a.investimento) * 100 : null;
+    const roi = calcularRoi(receitaTotal, a.investimento);                              // ROI mostrado: (retorno − investimento) ÷ investimento
+    const lucroSobreInvestido = a.investimento > 0 ? (liquidez / a.investimento) * 100 : null;   // decide a ação
     const roas = a.investimento > 0 ? receitaTotal / a.investimento : 0;
-    const rec = recomendar({ status: a.status, investimento: a.investimento, receitaTotal, liquidez, roi, roas, unidades }, cfg);
+    const rec = recomendar({ status: a.status, investimento: a.investimento, receitaTotal, liquidez, roi: lucroSobreInvestido, roas, unidades }, cfg);
     return {
       ...a, unidades, receitaTotal, roas, acos: receitaTotal > 0 ? (a.investimento / receitaTotal) * 100 : null, roi, margemPct: receitaTotal > 0 ? (liquidez / receitaTotal) * 100 : null,
       conta, liquidez, liquidezDireta: liqDir, liquidezIndireta: liqInd, itens, semVendas: itens.length === 0, semCruzamento: !comVendas,
@@ -367,7 +370,7 @@ function construirResumo(pecas: PecaResumo[], anuncios: ResumoAnuncio[]): Resumo
   return {
     mes: recente.mes, arquivo: pecas.length > 1 ? `${pecas.length} campanhas` : recente.arquivo, importadoEm: recente.importadoEm,
     periodo: { ini: inis.length ? inis.sort()[0] : null, fim: fins.length ? fins.sort().reverse()[0] : null }, comVendas: pecas.every((p) => p.comVendas),
-    tot: { inv: r2(inv), rec: r2(rec), liq: r2(liq), roi: inv > 0 ? Number(((liq / inv) * 100).toFixed(2)) : null, roas: inv > 0 ? Number((rec / inv).toFixed(4)) : 0, un: anuncios.reduce((t, x) => t + x.un, 0), haloUn: pecas.reduce((t, p) => t + p.haloUn, 0), haloRec: r2(pecas.reduce((t, p) => t + p.haloRec, 0)) },
+    tot: { inv: r2(inv), rec: r2(rec), liq: r2(liq), roi: inv > 0 ? Number((((rec - inv) / inv) * 100).toFixed(2)) : null, roas: inv > 0 ? Number((rec / inv).toFixed(4)) : 0, un: anuncios.reduce((t, x) => t + x.un, 0), haloUn: pecas.reduce((t, p) => t + p.haloUn, 0), haloRec: r2(pecas.reduce((t, p) => t + p.haloRec, 0)) },
     anuncios, pecas,
   };
 }
