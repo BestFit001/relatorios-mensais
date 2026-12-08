@@ -30,6 +30,8 @@ export interface ResumoCanal {
   /** pedidos distintos faturados no mês (linhas sem número de pedido, como as das lojas físicas, contam uma a uma) */
   pedidos: number;
   unidades: number;
+  /** pedidos do mês com frete Flex lançado (aba de pedidos PLP); Full/Coleta não são registrados no banco */
+  pedidosFlex: number;
   /** faturamento bruto ÷ pedidos */
   ticketMedio: number;
   /** investimento em Ads do canal no mês (aba Adsense) */
@@ -430,9 +432,9 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
     const canalAds = adsMap.get(normalizarTexto(channelName)) || 0;
     const cmvVendasCanal = chSales.reduce((sum: number, s: any) => sum + s.custoCMV, 0) - estCmvCanc;
     const cmvCanalTotal = Math.max(0, cmvVendasCanal - devCmvTotal);
-    const flexCanal = flexRows
-      .filter((f) => (periodo ? dentro(f.data) : f.mes === mesRefFormatos.iso) && f.canal === channelName && !pedidosCancelados.has(f.ped))
-      .reduce((sum, f) => sum + f.valor, 0);
+    const flexLinhasCanal = flexRows
+      .filter((f) => (periodo ? dentro(f.data) : f.mes === mesRefFormatos.iso) && f.canal === channelName && !pedidosCancelados.has(f.ped));
+    const flexCanal = flexLinhasCanal.reduce((sum, f) => sum + f.valor, 0);
     // Margem bruta como na planilha Dash antiga: (venda − devolução − CMV + cupom da plataforma) ÷ (venda − devolução).
     // Lojas físicas: o repasse informado é o lucro. Mesma conta do Dashboard e do Painel Executivo.
     const cupomCanal = Math.max(0, chSales.reduce((sum: number, s: any) => sum + parseCurrency(s.cupom), 0) - estCupomCanc);
@@ -478,7 +480,7 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
       isCurrentMonth,
       isFisico: isChannelFisico(channelName),
       logoUrl: channelLogos[channelName] || ruleObj.logo_url || null,
-      pedidos: pedidosTotal, unidades,
+      pedidos: pedidosTotal, unidades, pedidosFlex: flexLinhasCanal.length,
       ticketMedio: pedidosTotal > 0 ? faturadoBrutoPuro / pedidosTotal : 0,
       adsGasto: canalAds, devolucoesValor: devPdvBruto, canceladosValor: cancelamentosMes,
       topProdutos: Array.from(porSku.values()).sort((a, b) => b.faturamento - a.faturamento).slice(0, opcoes?.produtosLimite ?? 10),

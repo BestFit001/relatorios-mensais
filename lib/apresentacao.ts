@@ -10,14 +10,22 @@ export interface BlocoMetricas { id: string; tipo: "metricas"; itens: { rotulo: 
 export interface BlocoTexto { id: string; tipo: "texto"; titulo: string; texto: string; cor: CorTexto; tamanho: TamanhoTexto; centralizar: boolean }
 export interface BlocoImagens { id: string; tipo: "imagens"; urls: string[] }
 /** Tabela simples (cabeçalho + linhas); `total` marca a última linha em destaque. Primeira coluna à esquerda, as demais à direita. */
-export interface BlocoTabela { id: string; tipo: "tabela"; colunas: string[]; linhas: string[][]; destacarUltima: boolean }
+export interface BlocoTabela { id: string; tipo: "tabela"; colunas: string[]; linhas: string[][]; destacarUltima: boolean; titulo?: string }
 export type FormatoGrafico = "moeda" | "numero" | "pct";
 export interface SerieGrafico { nome: string; valores: number[]; cor: string }
 /** Gráfico de barras agrupadas ou linhas: `rotulos` no eixo X (ex.: meses) e uma ou mais séries (ex.: Meta × Realizado). */
-export interface BlocoGrafico { id: string; tipo: "grafico"; titulo: string; estilo: "barras" | "linha"; formato: FormatoGrafico; rotulos: string[]; series: SerieGrafico[] }
+export interface BlocoGrafico { id: string; tipo: "grafico"; titulo: string; estilo: "barras" | "linha" | "horizontal"; formato: FormatoGrafico; rotulos: string[]; series: SerieGrafico[] }
 /** Barra de progresso (ex.: budget anual atingido até agora). `atual` e `meta` em número; `texto` aparece sob a barra. */
 export interface BlocoProgresso { id: string; tipo: "progresso"; rotulo: string; atual: number; meta: number; formato: FormatoGrafico; texto: string }
-export type Bloco = BlocoMetricas | BlocoTexto | BlocoImagens | BlocoTabela | BlocoGrafico | BlocoProgresso;
+/**
+ * Cartão (tema moderno): serve para um indicador (rótulo + número grande + variação), para o destaque escuro ("estratégia de maior efeito")
+ * e para o produto que mais vendeu (título + detalhe + etiquetas + texto). Tudo opcional; texto entre [colchetes] aparece em vermelho (a preencher).
+ */
+export interface BlocoCartao { id: string; tipo: "cartao"; rotulo: string; titulo: string; valor: string; chip: string; tom: "pos" | "neg" | "neutro"; detalhe: string; tags: string[]; texto: string; escuro: boolean }
+export interface ItemLista { titulo: string; detalhe: string }
+/** Lista de itens com título e detalhe, numerada ou com marcadores (estratégias do mês, oportunidades observadas). */
+export interface BlocoLista { id: string; tipo: "lista"; titulo: string; itens: ItemLista[]; numerada: boolean }
+export type Bloco = BlocoMetricas | BlocoTexto | BlocoImagens | BlocoTabela | BlocoGrafico | BlocoProgresso | BlocoCartao | BlocoLista;
 
 /**
  * Formatação livre de um elemento do slide (título, subtítulo ou bloco). Tudo opcional: o que não estiver preenchido segue o padrão do modelo.
@@ -53,6 +61,7 @@ export interface Slide {
   blocos: Bloco[];
   imagem?: string;   // só no layout "imagem" (página inteira, ex.: páginas de um PDF)
   posicoes?: Posicoes;   // quando existe, o slide é de posicionamento livre (elementos arrastados); senão, layout automático
+  tema?: "moderno";      // visual moderno da apresentação gerada (cartões, cabeçalho novo); sem isso, o visual clássico
   estilos?: Estilos;     // formatação (fonte, tamanho, cor...) por elemento: "titulo", "subtitulo" ou id do bloco
 }
 
@@ -71,6 +80,8 @@ export const novoBloco = (tipo: Bloco["tipo"]): Bloco => {
   if (tipo === "texto") return { id: novoId(), tipo, titulo: "", texto: "", cor: "normal", tamanho: "m", centralizar: false };
   if (tipo === "tabela") return { id: novoId(), tipo, colunas: ["CANAL", "VALOR"], linhas: [["", ""], ["", ""]], destacarUltima: false };
   if (tipo === "grafico") return { id: novoId(), tipo, titulo: "", estilo: "barras", formato: "moeda", rotulos: ["Jan", "Fev", "Mar"], series: [{ nome: "Meta", valores: [0, 0, 0], cor: "#b8b8b8" }, { nome: "Realizado", valores: [0, 0, 0], cor: "#111111" }] };
+  if (tipo === "cartao") return { id: novoId(), tipo, rotulo: "Indicador", titulo: "", valor: "0", chip: "", tom: "neutro", detalhe: "", tags: [], texto: "", escuro: false };
+  if (tipo === "lista") return { id: novoId(), tipo, titulo: "Lista", itens: [{ titulo: "", detalhe: "" }], numerada: true };
   if (tipo === "progresso") return { id: novoId(), tipo, rotulo: "BUDGET ANUAL", atual: 0, meta: 0, formato: "moeda", texto: "" };
   return { id: novoId(), tipo: "imagens", urls: [] };
 };
@@ -100,6 +111,7 @@ export const duplicarSlide = (s: Slide): Slide => {
 export const posPadrao = (tipo: Bloco["tipo"], quantos: number): Pos =>
   tipo === "imagens" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 560, h: 400 }
     : tipo === "tabela" || tipo === "grafico" || tipo === "progresso" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 1500 }
+    : tipo === "cartao" || tipo === "lista" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 560, h: 300 }
     : { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 1100 };
 
 export interface Medidas { el: Record<string, Caixa>; img: Record<string, Caixa[]> }
@@ -192,13 +204,19 @@ export function normalizarSlides(bruto: unknown): Slide[] {
     imagem: s.imagem ? String(s.imagem) : undefined,
     posicoes: normalizarPosicoes(s.posicoes),
     estilos: normalizarEstilos(s.estilos),
-    blocos: (Array.isArray(s.blocos) ? s.blocos : []).filter((b: any) => b && ["metricas", "texto", "imagens", "tabela", "grafico", "progresso"].includes(b.tipo)).map((b: any) => {
+    ...(s.tema === "moderno" ? { tema: "moderno" as const } : {}),
+    blocos: (Array.isArray(s.blocos) ? s.blocos : []).filter((b: any) => b && ["metricas", "texto", "imagens", "tabela", "grafico", "progresso", "cartao", "lista"].includes(b.tipo)).map((b: any) => {
       const base = { id: String(b.id || novoId()) };
       if (b.tipo === "metricas") return { ...base, tipo: "metricas", itens: (Array.isArray(b.itens) ? b.itens : []).map((i: any) => ({ rotulo: String(i?.rotulo ?? ""), valor: String(i?.valor ?? "") })) } as Bloco;
       if (b.tipo === "texto") return { ...base, tipo: "texto", titulo: String(b.titulo ?? ""), texto: String(b.texto ?? ""), cor: ["normal", "vermelho", "cinza"].includes(b.cor) ? b.cor : "normal", tamanho: ["p", "m", "g"].includes(b.tamanho) ? b.tamanho : "m", centralizar: Boolean(b.centralizar) } as Bloco;
-      if (b.tipo === "tabela") return { ...base, tipo: "tabela", colunas: (Array.isArray(b.colunas) ? b.colunas : []).map(String), linhas: (Array.isArray(b.linhas) ? b.linhas : []).map((l: any) => (Array.isArray(l) ? l : []).map((c: any) => String(c ?? ""))), destacarUltima: !!b.destacarUltima } as Bloco;
+      if (b.tipo === "tabela") return { ...base, tipo: "tabela", colunas: (Array.isArray(b.colunas) ? b.colunas : []).map(String), linhas: (Array.isArray(b.linhas) ? b.linhas : []).map((l: any) => (Array.isArray(l) ? l : []).map((c: any) => String(c ?? ""))), destacarUltima: !!b.destacarUltima, ...(b.titulo ? { titulo: String(b.titulo) } : {}) } as Bloco;
+      if (b.tipo === "cartao") return {
+        ...base, tipo: "cartao", rotulo: String(b.rotulo ?? ""), titulo: String(b.titulo ?? ""), valor: String(b.valor ?? ""), chip: String(b.chip ?? ""),
+        tom: ["pos", "neg", "neutro"].includes(b.tom) ? b.tom : "neutro", detalhe: String(b.detalhe ?? ""), tags: (Array.isArray(b.tags) ? b.tags : []).map(String), texto: String(b.texto ?? ""), escuro: !!b.escuro,
+      } as Bloco;
+      if (b.tipo === "lista") return { ...base, tipo: "lista", titulo: String(b.titulo ?? ""), numerada: b.numerada !== false, itens: (Array.isArray(b.itens) ? b.itens : []).map((i: any) => ({ titulo: String(i?.titulo ?? ""), detalhe: String(i?.detalhe ?? "") })) } as Bloco;
       if (b.tipo === "grafico") return {
-        ...base, tipo: "grafico", titulo: String(b.titulo ?? ""), estilo: b.estilo === "linha" ? "linha" : "barras",
+        ...base, tipo: "grafico", titulo: String(b.titulo ?? ""), estilo: b.estilo === "linha" ? "linha" : b.estilo === "horizontal" ? "horizontal" : "barras",
         formato: ["moeda", "numero", "pct"].includes(b.formato) ? b.formato : "moeda", rotulos: (Array.isArray(b.rotulos) ? b.rotulos : []).map(String),
         series: (Array.isArray(b.series) ? b.series : []).map((x: any) => ({ nome: String(x?.nome ?? ""), cor: String(x?.cor || "#111111"), valores: (Array.isArray(x?.valores) ? x.valores : []).map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0)) })),
       } as Bloco;

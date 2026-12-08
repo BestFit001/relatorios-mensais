@@ -53,6 +53,7 @@ export default function ApresentacaoTimePage() {
   const [nomeNova, setNomeNova] = useState("");
   const [painelMes, setPainelMes] = useState(false);
   const [mesGerar, setMesGerar] = useState(mesAnteriorIso);
+  const [descritivo, setDescritivo] = useState("");
   const [emTela, setEmTela] = useState(false);
   const palcoRef = useRef<HTMLDivElement>(null);
   const pseudoTelaRef = useRef(false);
@@ -141,21 +142,36 @@ export default function ApresentacaoTimePage() {
       setOcupado("Lendo vendas, metas e Ads do banco…");
       const [tabelas, lanc] = await Promise.all([
         Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
-        buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs")
-          .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[])),
+        buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs, nome_anuncio, sku")
+          .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs")
+            .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]))),
       ]);
       const db: Record<string, any[]> = {};
       tabelas.forEach(([t, linhas]) => { db[t] = linhas; });
       db.ads_campanhas_lancamentos = lanc;
       setOcupado("Montando os slides…");
       await new Promise((r) => setTimeout(r, 30));   // deixa a mensagem aparecer antes do cálculo pesado
-      const r = montarReuniaoMensal(db, mesGerar);
+      let r = montarReuniaoMensal(db, mesGerar);
+      const avisosIA: string[] = [];
+      if (descritivo.trim()) {
+        setOcupado("A IA está lendo o descritivo e escrevendo as estratégias de cada canal…");
+        try {
+          const resp = await fetch("/api/apresentacao-ia", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ descritivo, fatos: r.fatos }) });
+          const j = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(j?.erro || `erro ${resp.status}`);
+          r = montarReuniaoMensal(db, mesGerar, undefined, j.textos);
+          if (!j.util) avisosIA.push("O descritivo não trouxe ações que a IA pudesse ligar aos canais: os textos ficaram em vermelho para escrever.");
+        } catch (e: any) {
+          avisosIA.push("A IA não conseguiu escrever os textos (" + (e?.message || String(e)) + "). A apresentação saiu só com os números; os textos estão em vermelho para escrever.");
+        }
+        try { localStorage.setItem("apresentacao-descritivo-" + mesGerar, descritivo); } catch { /* ignora */ }
+      }
       const id = await criar(`Reunião mensal – ${r.mesRotulo}`, r.slides);
       if (id === null) { setOcupado(null); return; }
       await abrir(id);
       setPainelMes(false);
       setSubAba("editar");
-      setAviso({ tipo: r.avisos.length ? "info" : "ok", linhas: [`Apresentação de ${r.mesRotulo} criada com ${r.slides.length} slides (${r.canais} canais).`, "Tudo é editável: clique num item do slide para mover, redimensionar e formatar (fonte, tamanho, cor). Os textos em vermelho são para você escrever.", ...r.avisos] });
+      setAviso({ tipo: r.avisos.length || avisosIA.length ? "info" : "ok", linhas: [`Apresentação de ${r.mesRotulo} criada com ${r.slides.length} slides (${r.canais} canais).`, "Tudo é editável: clique num item do slide para mover, redimensionar e formatar (fonte, tamanho, cor). Os textos em vermelho são para você escrever.", ...avisosIA, ...r.avisos] });
     } catch (e: any) {
       setAviso({ tipo: "erro", linhas: ["Não consegui gerar a apresentação: " + (e?.message || String(e))] });
     }
@@ -414,13 +430,22 @@ export default function ApresentacaoTimePage() {
         </div>
 
         {painelMes && (
-          <div className="flex flex-wrap items-end gap-3 bg-slate-900 border border-emerald-900/60 rounded-2xl p-4" data-painel-mes>
-            <div>
-              <label className={rotuloCls}>Mês da reunião</label>
-              <input type="month" value={mesGerar} onChange={(e) => setMesGerar(e.target.value)} data-mes-gerar className={campo + " !w-auto font-bold"} />
+          <div className="bg-slate-900 border border-emerald-900/60 rounded-2xl p-4 space-y-4" data-painel-mes>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className={rotuloCls}>Mês da reunião</label>
+                <input type="month" value={mesGerar} onChange={(e) => { setMesGerar(e.target.value); try { setDescritivo(localStorage.getItem("apresentacao-descritivo-" + e.target.value) || ""); } catch { /* ignora */ } }} data-mes-gerar className={campo + " !w-auto font-bold"} />
+              </div>
+              <p className="text-[11px] text-slate-400 flex-1 min-w-[260px]">Cria uma apresentação nova no padrão da reunião mensal, em visual moderno: budget anual, resultado do mês e acumulado, quadro de todos os canais e 3 slides por canal (resultado, estratégias, Ads e oportunidades), com os números do próprio aplicativo. Depois é só editar: texto, números, fonte, cor e posição de tudo.</p>
             </div>
-            <button type="button" onClick={gerarDoMes} disabled={!!ocupado} data-confirmar-gerar className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">Gerar {/^\d{4}-\d{2}$/.test(mesGerar) ? rotuloDoMes(mesGerar) : ""}</button>
-            <p className="text-[11px] text-slate-400 flex-1 min-w-[260px]">Cria uma apresentação nova no padrão da reunião mensal (budget anual, resultado do mês e acumulado, quadro por canal, 3 slides por canal, devoluções), com os números do próprio aplicativo. Depois é só editar: textos, números, fonte, cor e posição de cada item. A apresentação atual não é alterada.</p>
+            <div>
+              <label className={rotuloCls}>Descritivo do mês (opcional)</label>
+              <textarea value={descritivo} onChange={(e) => setDescritivo(e.target.value.slice(0, 12000))} rows={7} data-descritivo
+                placeholder={"Conte o que foi feito no mês, por canal ou tudo junto. Exemplos:\nMercado Livre 1.0: Black Friday com desconto escalonado (pico de R$ 96 mil na semana); migramos 40 SKUs para o Full, conversão subiu de 4,1% para 5,3%; garrafa térmica 1L foi o campeão por causa da promoção.\nShopee: campanha 11.11 com cupom de frete grátis, 4 lives no mês...\nDevoluções: vamos revisar a descrição de tamanho das mochilas.\nPróximos passos: validar o budget de campanhas de dezembro."}
+                className={campo + " resize-y leading-relaxed"} />
+              <p className="text-[11px] text-slate-500 mt-1">A IA lê este texto e preenche as estratégias, o maior efeito, o motivo do produto campeão e as oportunidades de cada canal. Os números vêm sempre do banco, nunca da IA: o que o texto não disser fica em vermelho para você escrever. Deixe vazio para gerar só com os números.</p>
+            </div>
+            <button type="button" onClick={gerarDoMes} disabled={!!ocupado} data-confirmar-gerar className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">Gerar {/^\d{4}-\d{2}$/.test(mesGerar) ? rotuloDoMes(mesGerar) : "apresentação"}{descritivo.trim() ? " com IA" : ""}</button>
           </div>
         )}
 
@@ -596,7 +621,7 @@ export default function ApresentacaoTimePage() {
                           <p className="text-[11px] text-slate-500">Clique num item do slide (título, subtítulo, métricas, tabela, gráfico, texto…) para mudar fonte, tamanho, cor e alinhamento. Arraste para mover e puxe o quadradinho do canto para redimensionar.</p>
                         ) : (
                           <>
-                            <p className="text-[11px] text-indigo-300 font-bold">Selecionado: {selId === "titulo" ? "Título" : selId === "subtitulo" ? "Subtítulo" : (() => { const b = atual.blocos.find((x) => x.id === selId); return b ? ({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso" } as Record<string, string>)[b.tipo] : "item"; })()}</p>
+                            <p className="text-[11px] text-indigo-300 font-bold">Selecionado: {selId === "titulo" ? "Título" : selId === "subtitulo" ? "Subtítulo" : (() => { const b = atual.blocos.find((x) => x.id === selId); return b ? ({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso", cartao: "Cartão", lista: "Lista" } as Record<string, string>)[b.tipo] : "item"; })()}</p>
                             <div>
                               <label className={rotuloCls}>Fonte</label>
                               <select value={estiloSel.fonte || ""} onChange={(e) => mudarEstilo({ fonte: e.target.value || undefined })} data-fonte className={campo + " cursor-pointer"} style={{ fontFamily: estiloSel.fonte || undefined }}>
@@ -638,7 +663,7 @@ export default function ApresentacaoTimePage() {
                         {atual.blocos.map((b, bi) => (
                           <div key={b.id} onClick={() => setSelId(b.id)} className={`bg-slate-950 border rounded-xl p-3 space-y-2 ${selId === b.id ? "border-indigo-500" : "border-slate-800"}`} data-bloco={b.tipo}>
                             <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-black text-indigo-300 uppercase">{({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso" } as Record<string, string>)[b.tipo]}</span>
+                              <span className="text-[10px] font-black text-indigo-300 uppercase">{({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso", cartao: "Cartão", lista: "Lista" } as Record<string, string>)[b.tipo]}</span>
                               <div className="flex gap-1">
                                 <button type="button" className={btnPeq} disabled={bi === 0} onClick={() => moverBloco(bi, -1)}>▲</button>
                                 <button type="button" className={btnPeq} disabled={bi === atual.blocos.length - 1} onClick={() => moverBloco(bi, 1)}>▼</button>
@@ -681,6 +706,7 @@ export default function ApresentacaoTimePage() {
 
                             {b.tipo === "tabela" && (
                               <div className="space-y-2">
+                                <input type="text" value={b.titulo || ""} placeholder="Título da tabela (visual moderno, opcional)" onChange={(e) => mudarBloco(bi, { titulo: e.target.value })} className={campo + " font-bold"} />
                                 <div className="overflow-x-auto">
                                   <table className="text-[11px] border-separate border-spacing-1">
                                     <thead>
@@ -722,7 +748,7 @@ export default function ApresentacaoTimePage() {
                               <div className="space-y-2">
                                 <input type="text" value={b.titulo} placeholder="Título do gráfico (opcional)" onChange={(e) => mudarBloco(bi, { titulo: e.target.value })} className={campo + " font-bold"} />
                                 <div className="grid grid-cols-2 gap-1.5">
-                                  <select value={b.estilo} onChange={(e) => mudarBloco(bi, { estilo: e.target.value as "barras" | "linha" })} className={campo + " cursor-pointer"}><option value="barras">Barras</option><option value="linha">Linhas</option></select>
+                                  <select value={b.estilo} onChange={(e) => mudarBloco(bi, { estilo: e.target.value as "barras" | "linha" | "horizontal" })} className={campo + " cursor-pointer"}><option value="barras">Barras</option><option value="linha">Linhas</option><option value="horizontal">Barras horizontais</option></select>
                                   <select value={b.formato} onChange={(e) => mudarBloco(bi, { formato: e.target.value as FormatoGrafico })} className={campo + " cursor-pointer"}><option value="moeda">Valores em R$</option><option value="numero">Número</option><option value="pct">Percentual</option></select>
                                 </div>
                                 <div className="overflow-x-auto">
@@ -763,6 +789,39 @@ export default function ApresentacaoTimePage() {
                               </div>
                             )}
 
+                            {b.tipo === "cartao" && (
+                              <div className="space-y-1.5" data-ed-cartao>
+                                <input type="text" value={b.rotulo} placeholder="Rótulo (ex.: Faturamento bruto)" onChange={(e) => mudarBloco(bi, { rotulo: e.target.value })} className={campo} />
+                                <input type="text" value={b.titulo} placeholder="Título (opcional)" onChange={(e) => mudarBloco(bi, { titulo: e.target.value })} className={campo + " font-bold"} />
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <input type="text" value={b.valor} placeholder="Número grande" onChange={(e) => mudarBloco(bi, { valor: e.target.value })} className={campo + " font-bold"} />
+                                  <input type="text" value={b.chip} placeholder="Etiqueta ao lado (ex.: Alta)" onChange={(e) => mudarBloco(bi, { chip: e.target.value })} className={campo} />
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <select value={b.tom} onChange={(e) => mudarBloco(bi, { tom: e.target.value as "pos" | "neg" | "neutro" })} className={campo + " cursor-pointer"}><option value="neutro">Etiqueta neutra</option><option value="pos">Etiqueta verde (alta)</option><option value="neg">Etiqueta vermelha (queda)</option></select>
+                                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer"><input type="checkbox" checked={b.escuro} onChange={(e) => mudarBloco(bi, { escuro: e.target.checked })} /> Fundo preto (destaque)</label>
+                                </div>
+                                <input type="text" value={b.detalhe} placeholder="Linha de detalhe (opcional)" onChange={(e) => mudarBloco(bi, { detalhe: e.target.value })} className={campo} />
+                                <input type="text" key={`t${b.tags.join("|")}`} defaultValue={b.tags.join(", ")} placeholder="Etiquetas com contorno, separadas por vírgula (opcional)" onBlur={(e) => mudarBloco(bi, { tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} className={campo} />
+                                <textarea value={b.texto} rows={3} placeholder="Texto (opcional). Entre [colchetes] aparece em vermelho, para preencher" onChange={(e) => mudarBloco(bi, { texto: e.target.value })} className={campo + " resize-y"} />
+                              </div>
+                            )}
+                            {b.tipo === "lista" && (
+                              <div className="space-y-1.5" data-ed-lista>
+                                <input type="text" value={b.titulo} placeholder="Título da lista" onChange={(e) => mudarBloco(bi, { titulo: e.target.value })} className={campo + " font-bold"} />
+                                <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer"><input type="checkbox" checked={b.numerada} onChange={(e) => mudarBloco(bi, { numerada: e.target.checked })} /> Numerada</label>
+                                {b.itens.map((it, ii) => (
+                                  <div key={ii} className="flex items-start gap-1.5">
+                                    <div className="flex-1 space-y-1">
+                                      <input type="text" value={it.titulo} placeholder={`Item ${ii + 1}`} onChange={(e) => mudarBloco(bi, { itens: b.itens.map((x, k) => (k === ii ? { ...x, titulo: e.target.value } : x)) })} className={campo + " font-bold"} />
+                                      <input type="text" value={it.detalhe} placeholder="Detalhe / resultado (opcional)" onChange={(e) => mudarBloco(bi, { itens: b.itens.map((x, k) => (k === ii ? { ...x, detalhe: e.target.value } : x)) })} className={campo} />
+                                    </div>
+                                    <button type="button" className={btnPeq} title="Remover item" onClick={() => mudarBloco(bi, { itens: b.itens.filter((_, k) => k !== ii) })}>✕</button>
+                                  </div>
+                                ))}
+                                <button type="button" className={btnPeq} data-lista-add onClick={() => mudarBloco(bi, { itens: [...b.itens, { titulo: "", detalhe: "" }] })}>＋ Item</button>
+                              </div>
+                            )}
                             {b.tipo === "progresso" && (
                               <div className="space-y-1.5">
                                 <input type="text" value={b.rotulo} placeholder="Rótulo" onChange={(e) => mudarBloco(bi, { rotulo: e.target.value })} className={campo + " font-bold"} />
@@ -800,6 +859,8 @@ export default function ApresentacaoTimePage() {
                           <button type="button" className={btnPeq} data-add-bloco="tabela" onClick={() => adicionarBloco("tabela")}>＋ Tabela</button>
                           <button type="button" className={btnPeq} data-add-bloco="grafico" onClick={() => adicionarBloco("grafico")}>＋ Gráfico</button>
                           <button type="button" className={btnPeq} data-add-bloco="progresso" onClick={() => adicionarBloco("progresso")}>＋ Barra de progresso</button>
+                          <button type="button" className={btnPeq} data-add-bloco="cartao" onClick={() => adicionarBloco("cartao")}>＋ Cartão</button>
+                          <button type="button" className={btnPeq} data-add-bloco="lista" onClick={() => adicionarBloco("lista")}>＋ Lista</button>
                         </div>
                       </div>
                     )}
