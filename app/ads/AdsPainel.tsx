@@ -13,6 +13,7 @@ import { calcularResumoCanais, TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { carregarAjustes, chaveCanalAjuste, salvarAjuste } from "../../lib/adsAjustes";
 import CampoAutoManual from "./CampoAutoManual";
 import ImportarAds from "./ImportarAds";
+import AnaliseAds from "./AnaliseAds";
 import ConfigAds from "./ConfigAds";
 import ComparativoAds from "./ComparativoAds";
 import ImportarAdsML from "./ImportarAdsML";
@@ -113,7 +114,7 @@ const mesAnteriorBR = () => { const d = new Date(); d.setDate(1); d.setMonth(d.g
  *  - "canal": a página de UM canal (/ads/<canal>): importação de planilhas, lançamentos manuais, sugestões e Configurações do canal
  */
 export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal"; canalSlug?: string }) {
-  const [subAba, setSubAba] = useState<"campanhas" | "dashboard" | "budget" | "sugestoes" | "config" | "comparativo" | "analise_ml" | "halo_ml" | "projecao">(modo === "global" ? "dashboard" : "campanhas");
+  const [subAba, setSubAba] = useState<"campanhas" | "dashboard" | "budget" | "sugestoes" | "config" | "comparativo" | "analise" | "analise_ml" | "halo_ml" | "projecao">(modo === "global" ? "dashboard" : "campanhas");
   const [canalNaoEncontrado, setCanalNaoEncontrado] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
@@ -796,7 +797,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
         <div className="flex flex-wrap gap-3 mb-6" data-abas-ads>
           {([
             ...(modo === "canal" && canalSelecionado && ehMercadoLivre(canalSelecionado) ? [["campanhas", "📋 Campanhas"] as const, ["analise_ml", "📈 Análise dos anúncios"] as const, ["halo_ml", "🔗 Vendas sem patrocínio"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
-            ...(modo === "canal" && canalSelecionado && !ehMercadoLivre(canalSelecionado) ? [["campanhas", "📋 Campanhas"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
+            ...(modo === "canal" && canalSelecionado && !ehMercadoLivre(canalSelecionado) ? [["campanhas", "📋 Campanhas"] as const, ["analise", "📈 Análise dos anúncios"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
             ...(modo === "global" ? [["dashboard", "📊 Análise global"] as const, ["budget", "⚖️ Disponibilizado x Usado"] as const, ["projecao", "📈 Projeção mensal"] as const] : []),
           ]).map(([id, rotulo]) => (
             <button
@@ -819,12 +820,13 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
         )}
 
         {modo === "canal" && subAba === "analise_ml" && canalSelecionado && ehMercadoLivre(canalSelecionado) && <AnaliseAdsML key={canalSelecionado} canal={canalSelecionado} visao="anuncios" />}
+        {modo === "canal" && subAba === "analise" && canalSelecionado && !ehMercadoLivre(canalSelecionado) && <AnaliseAds key={canalSelecionado + mesSelecionado} canal={canalSelecionado} mes={mesSelecionado === "TODOS" ? mesesCompetencia[1] : mesSelecionado} />}
         {modo === "canal" && subAba === "halo_ml" && canalSelecionado && ehMercadoLivre(canalSelecionado) && <AnaliseAdsML key={canalSelecionado} canal={canalSelecionado} visao="halo" />}
 
         {modo === "canal" && subAba === "comparativo" && canalSelecionado && !ehMercadoLivre(canalSelecionado) && <ComparativoAds key={canalSelecionado} canal={canalSelecionado} />}
         {modo === "canal" && subAba === "comparativo" && canalSelecionado && ehMercadoLivre(canalSelecionado) && <ComparativoAdsML key={canalSelecionado} canal={canalSelecionado} />}
 
-        {modo === "canal" && subAba === "config" && canalSelecionado && (ehMercadoLivre(canalSelecionado) ? <ConfigAdsML key={canalSelecionado} canal={canalSelecionado} /> : <ConfigAds key={canalSelecionado} canal={canalSelecionado} />)}
+        {modo === "canal" && subAba === "config" && canalSelecionado && (ehMercadoLivre(canalSelecionado) ? <ConfigAdsML key={canalSelecionado} canal={canalSelecionado} /> : <div className="space-y-6"><ConfigAdsML key={"rec" + canalSelecionado} canal={canalSelecionado} ml={false} /><ConfigAds key={canalSelecionado} canal={canalSelecionado} /></div>)}
 
         {/* ===================== ABA 1: CAMPANHAS ===================== */}
         {modo === "canal" && subAba === "campanhas" && (

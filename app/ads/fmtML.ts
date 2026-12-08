@@ -2,6 +2,7 @@ import type { Acao } from "../../lib/adsMl";
 export const R$ = (v: number) => (v < 0 ? "-R$ " : "R$ ") + Math.abs(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const NUM = (v: number) => (v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
 export const PCT = (v: number | null) => (v === null || v === undefined ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%");
+export { formatarRoi as ROI } from "../../lib/roi";
 export const ROAS = (v: number) => (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "x";
 export const quando = (iso?: string) => (iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
 export const dataBR = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");

@@ -7,7 +7,7 @@ import { CFG_ML_PADRAO, IMPOSTO_ML, EMBALAGEM_ML_UN, type CfgRecomendacao } from
 import { carregarCfgML, salvarCfgML } from "../../lib/adsMlDb";
 import RegrasSugestoesAds from "./RegrasSugestoesAds";
 
-export default function ConfigAdsML({ canal }: { canal: string }) {
+export default function ConfigAdsML({ canal, ml = true }: { canal: string; ml?: boolean }) {
   const slug = slugCanal(canal);
   const [invMinimo, setInvMinimo] = useState(String(CFG_ML_PADRAO.invMinimo));
   const [roiEscalar, setRoiEscalar] = useState(String(CFG_ML_PADRAO.roiEscalar));
@@ -43,16 +43,16 @@ export default function ConfigAdsML({ canal }: { canal: string }) {
       <button type="button" data-salvar-cfg-ml onClick={salvar} className="bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-6 rounded-xl text-xs uppercase tracking-wider cursor-pointer">Salvar</button>
       {msg && <span data-msg-cfg-ml className={`ml-4 text-xs font-bold ${msg.ok ? "text-emerald-400" : "text-rose-400"}`}>{msg.texto}</span>}
 
-      <RegrasSugestoesAds canal={canal} separador />
+      {ml && <RegrasSugestoesAds canal={canal} separador />}
 
       <div className="mt-8 text-xs text-slate-400 space-y-2">
         <h3 className="text-sm font-bold text-white">Como o app decide</h3>
         <p><strong className="text-rose-300">Retirar do Ads:</strong> gastou e não vendeu, ou a liquidez é negativa com ROI de -50% ou pior.</p>
         <p><strong className="text-amber-300">Revisar:</strong> liquidez levemente negativa (ROI acima de -50%): ajuste lance, preço ou orçamento.</p>
         <p><strong className="text-emerald-300">Escalar / Manter:</strong> liquidez positiva; escalar quando o ROI passa do valor acima.</p>
-        <p><strong className="text-violet-300">Reativar:</strong> deu lucro mas o anúncio está pausado ou desativado.</p>
+        {ml && <p><strong className="text-violet-300">Reativar:</strong> deu lucro mas o anúncio está pausado ou desativado.</p>}
         <p><strong className="text-slate-300">Aguardar:</strong> investimento abaixo do mínimo.</p>
-        <p className="pt-2 text-slate-500">A liquidez usa o custo do SKU ligado ao MLB no cadastro de anúncios do ML, a comissão do MLB, o frete pela tabela do ML, {(IMPOSTO_ML * 100).toLocaleString("pt-BR")}% de imposto e R$ {EMBALAGEM_ML_UN.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} de embalagem por unidade — a mesma conta dos lançamentos manuais do canal.</p>
+        {ml ? (        <p className="pt-2 text-slate-500">A liquidez usa o custo do SKU ligado ao MLB no cadastro de anúncios do ML, a comissão do MLB, o frete pela tabela do ML, {(IMPOSTO_ML * 100).toLocaleString("pt-BR")}% de imposto e R$ {EMBALAGEM_ML_UN.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} de embalagem por unidade — a mesma conta dos lançamentos manuais do canal.</p>) : <p className="pt-2 text-slate-500">A liquidez usa o custo do SKU, o imposto, a tarifa, o frete e a embalagem das regras do canal, descontado o investimento.</p>}
       </div>
     </div>
   );
