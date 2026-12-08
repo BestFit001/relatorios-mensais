@@ -8,6 +8,7 @@ import { escolherRegraPorPreco } from "../../../lib/faixaTarifa";
 import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, lerPercentual, lerUnidades, type MarcaInfo } from "../../../lib/precificacaoMarcas";
+import { anuncioMlDe, pdvComoMlPremium, skuValidoMl, type AnuncioMl } from "../../../lib/pdvMlPremium";
 import { carregarConfigPromoTiny, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
 
 // A Amazon só aceita até 500 SKUs por arquivo de Desconto no preço
@@ -75,6 +76,9 @@ export default function PromocoesAmazonPage() {
   const [skusNaAmazon, setSkusNaAmazon] = useState<Set<string>>(new Set());   // SKUs marcados na Amazon no Mapa de Cadastros
   const [soCadastrados, setSoCadastrados] = useState(true);
   const [cfgMarcas, setCfgMarcas] = useCfgMarcas("amazon");
+  // Preço da Amazon pela fórmula do ML Premium (o ML compara os preços dos dois canais, então não podem divergir)
+  const [comoMl, setComoMl] = useState(false);
+  const [anunciosMl, setAnunciosMl] = useState<Map<string, AnuncioMl[]>>(new Map());   // SKU -> anúncios do Mercado Livre 1 (comissão, peso e medidas)
 
   useEffect(() => {
     const usuarioLogado = localStorage.getItem("usuario_logado");
@@ -115,6 +119,25 @@ export default function PromocoesAmazonPage() {
       setMarcaMap(mMap);
       setSkuOriginal(oMap);
       setMarcasLista(listarMarcas(allCustos));
+
+      // anúncios do Mercado Livre (conta 1, a mesma que a Calculadora usa para o "Mercado Livre 1 Premium")
+      const aMl = new Map<string, AnuncioMl[]>();
+      from = 0; keep = true;
+      while (keep) {
+        const { data } = await supabase.from("ml_anuncios_regras").select("*").range(from, from + step - 1);
+        if (data && data.length > 0) {
+          data.forEach((m: any) => {
+            if (String(m.canal || "") === "Mercado Livre 2") return;
+            const k = normalizarSku(m.sku);
+            if (!k || !skuValidoMl(k)) return;
+            const l = aMl.get(k); const a = anuncioMlDe(m);
+            if (l) l.push(a); else aMl.set(k, [a]);
+          });
+          from += step;
+          if (data.length < step) keep = false;
+        } else keep = false;
+      }
+      setAnunciosMl(aMl);
 
       const { data: tarifacaoData } = await supabase.from("config_regras_tarifacao").select("*");
       if (tarifacaoData) setRegrasTarifacao(tarifacaoData);
@@ -226,18 +249,24 @@ export default function PromocoesAmazonPage() {
         else if (item.sku.length > 40) { item.status = "INAPTO"; item.motivo = "SKU com mais de 40 caracteres (limite da Amazon)"; }
 
         if (item.status === "APTO") {
-          const margemDec = ap.margemPct / 100;
           let pdv = custo * 1.5;
           let inviavel = false;
-          for (let iter = 0; iter < 15; iter++) {
-            const regra = obterRegraAmazon(pdv);
-            const comissaoVal = parseNumeroBruto(regra.comissao ?? 14);
-            const comissaoDec = comissaoVal > 1 ? comissaoVal / 100 : comissaoVal;
-            const tarifaFixa = parseNumeroBruto(regra.tarifa_fixa ?? 0);
-            const frete = parseNumeroBruto(regra.frete ?? 0);
-            const denominador = 1 - (comissaoDec + imposto + margemDec);
-            if (denominador <= 0) { inviavel = true; break; }
-            pdv = (custo + tarifaFixa + embalagem + frete) / denominador;
+          if (comoMl) {
+            // mesma conta do ML Premium: o preço da Amazon fica igual ao do ML para o mesmo lucro
+            const r = pdvComoMlPremium(anunciosMl.get(chave) || [], custo, ap.margemPct);
+            pdv = r.pdv; inviavel = r.inviavel;
+          } else {
+            const margemDec = ap.margemPct / 100;
+            for (let iter = 0; iter < 15; iter++) {
+              const regra = obterRegraAmazon(pdv);
+              const comissaoVal = parseNumeroBruto(regra.comissao ?? 14);
+              const comissaoDec = comissaoVal > 1 ? comissaoVal / 100 : comissaoVal;
+              const tarifaFixa = parseNumeroBruto(regra.tarifa_fixa ?? 0);
+              const frete = parseNumeroBruto(regra.frete ?? 0);
+              const denominador = 1 - (comissaoDec + imposto + margemDec);
+              if (denominador <= 0) { inviavel = true; break; }
+              pdv = (custo + tarifaFixa + embalagem + frete) / denominador;
+            }
           }
           if (inviavel || !(pdv > 0)) { item.status = "INAPTO"; item.motivo = "Lucro inviável (comissão + imposto + lucro ≥ 100%)"; }
           else {
@@ -257,7 +286,7 @@ export default function PromocoesAmazonPage() {
       setItens(resultado);
       setProcessado(true);
       const aptos = resultado.filter((r) => r.status === "APTO").length;
-      alert(`✅ Processamento Amazon concluído!\n• Aptos: ${aptos}\n• Inaptos: ${resultado.length - aptos}`);
+      alert(`✅ Processamento Amazon concluído!${comoMl ? "\n• Preços pela fórmula do Mercado Livre Premium" : ""}\n• Aptos: ${aptos}\n• Inaptos: ${resultado.length - aptos}`);
     } catch (err: any) {
       alert("Erro ao processar: " + err.message);
     }
@@ -358,6 +387,16 @@ export default function PromocoesAmazonPage() {
                   {!dadosEstoqueRaw && <p className="mt-1 text-[10px] text-amber-400">Obrigatório: só o que tem estoque entra na promoção.</p>}
                 </div>
               </div>
+
+              <label className="flex items-start gap-2.5 bg-slate-950 border border-orange-900/50 rounded-xl p-3 cursor-pointer" data-amazon-formula-ml>
+                <input type="checkbox" checked={comoMl} onChange={(e) => { setComoMl(e.target.checked); setProcessado(false); }} data-amazon-formula-ml-check className="w-4 h-4 accent-orange-500 mt-0.5" />
+                <span className="text-xs font-bold text-orange-300">Precificar Amazon com a fórmula do Mercado Livre Premium
+                  <span className="block text-[11px] font-normal text-slate-400 mt-0.5">
+                    O Mercado Livre compara os preços dos dois canais. Com isto, o preço de cada SKU sai igual ao que o ML Premium teria para o mesmo lucro desejado (comissão do anúncio ou 19%, tarifa fixa abaixo de R$ 79, frete por peso e medidas, imposto de 9%), em vez da tabela de tarifação da Amazon.
+                    {comoMl && anunciosMl.size === 0 && <span className="block text-amber-400 font-bold mt-1">Nenhum anúncio do ML na base: os SKUs usarão a comissão padrão de 19% e o frete padrão (2 kg).</span>}
+                  </span>
+                </span>
+              </label>
 
               <PrecificacaoPorMarca cfg={cfgMarcas} onChange={setCfgMarcas} marcas={marcasLista} comUnidades rotuloPadrao="o lucro e as unidades padrão acima" />
 
