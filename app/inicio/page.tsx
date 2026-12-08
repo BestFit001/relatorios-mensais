@@ -1069,7 +1069,7 @@ export default function InicioPage() {
 
         {abaInicio === "acompanhamento" && (
           <div className="flex flex-wrap gap-2 mb-6" data-subabas-acompanhamento>
-            {([["notificacoes", "🔔 Notificações", totalPendentes], ["canais", "🧭 Canais e devoluções", null], ["prejuizo", "⚠️ Vendas no prejuízo", null], ["margem", "💰 Margem líquida", null], ["vendas", "📈 Dashboard de vendas", null], ["estoque", "📦 Estoque parado", null]] as const).map(([k, nome, n]) => (
+            {([["notificacoes", "🔔 Notificações", totalPendentes], ["emergencias", "🚨 Emergências", null], ["canais", "🧭 Canais e devoluções", null], ["prejuizo", "⚠️ Vendas no prejuízo", null], ["margem", "💰 Margem líquida", null], ["vendas", "📈 Dashboard de vendas", null], ["estoque", "📦 Estoque parado", null]] as const).map(([k, nome, n]) => (
               <button key={k} type="button" data-subaba-acomp={k} onClick={() => setSubAcomp(k)}
                 className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-all ${subAcomp === k ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>
                 {nome}{n !== null ? ` (${carregando ? "…" : n})` : ""}

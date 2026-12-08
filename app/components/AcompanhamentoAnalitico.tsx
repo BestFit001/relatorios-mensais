@@ -1,7 +1,7 @@
 "use client";
 // Análises do Acompanhamento (tela inicial): canais (devolução e vendas no prejuízo), margem líquida, dashboard de vendas e estoque parado.
 // Os números vêm de lib/acompanhamento.ts, que parte das mesmas linhas de venda da Curva ABC (lib/vendasLinhas).
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { buscarTudo } from "../../lib/buscarTudo";
 import { carregarPaiManual } from "../../lib/skuPaiDb";
@@ -10,11 +10,11 @@ import { montarCustosMap, montarLinhasBase, normalizarSkuLinha, normalizarTextoL
 import { herdarConfigDosCanais } from "../../lib/canalBase";
 import {
   AMOSTRA_MIN_DEV, DIAS_ESTOQUE_PARADO, LIMITE_DEV_ATENCAO, LIMITE_DEV_CRITICO, PRESETS_PERIODO, SEM_MODALIDADE,
-  analisarCanais, analisarDashboard, analisarEstoqueParado, analisarMargens, listarVendasNoPrejuizo, mapaEstoque, periodoDoPreset,
+  analisarCanais, analisarDashboard, analisarEmergencias, analisarEstoqueParado, analisarMargens, listarVendasNoPrejuizo, mapaEstoque, periodoDoPreset,
   type PresetPeriodo, type ResumoCanalAnalise, type SkuParado,
 } from "../../lib/acompanhamento";
 
-export type SubAnalitica = "canais" | "prejuizo" | "margem" | "vendas" | "estoque";
+export type SubAnalitica = "emergencias" | "canais" | "prejuizo" | "margem" | "vendas" | "estoque";
 
 const moedaBR = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moedaCurta = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
@@ -58,6 +58,9 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
   const [preset, setPreset] = useState<PresetPeriodo>("30d");
   const [canal, setCanal] = useState("TODOS");
   const [descontarImposto, setDescontarImposto] = useState(false);
+  // Emergências olha o que está acontecendo agora: na primeira vez que a sub-aba abre, o período começa nos últimos 7 dias
+  const emergenciaAberta = useRef(false);
+  useEffect(() => { if (sub === "emergencias" && !emergenciaAberta.current) { emergenciaAberta.current = true; setPreset("7d"); } }, [sub]);
 
   // dinheiro escondido quando o usuário usa "Ocultar informações"
   const $ = (v: number) => (ocultar ? "R$ ••••" : moedaBR(v));
@@ -154,7 +157,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
             <option value="TODOS">{canaisPermitidos ? "Todos os meus canais" : "Todos os canais"}</option>
             {canaisDisponiveis.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
-          {(sub === "canais" || sub === "prejuizo" || sub === "margem") && (
+          {(sub === "emergencias" || sub === "canais" || sub === "prejuizo" || sub === "margem") && (
             <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer" title="Desconta do lucro o imposto global configurado na aba Regras">
               <input type="checkbox" data-descontar-imposto checked={descontarImposto} onChange={(e) => setDescontarImposto(e.target.checked)} className="accent-indigo-500" />
               Descontar imposto ({pctBR(dados.impostoPct, 1)})
@@ -169,6 +172,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
 
       {semPermissao && <div className="p-4 rounded-xl border border-dashed border-slate-700 text-xs text-slate-400">Você ainda não tem canais atribuídos. Peça ao administrador para marcar os seus canais.</div>}
 
+      {!semPermissao && sub === "emergencias" && <PainelEmergencias base={base} carrinho={carrinho} $={$} $c={$c} />}
       {!semPermissao && sub === "canais" && <PainelCanais base={base} $={$} $c={$c} />}
       {!semPermissao && sub === "prejuizo" && <PainelPrejuizo base={base} carrinho={carrinho} alternar={alternarCarrinho} $={$} $c={$c} />}
       {!semPermissao && sub === "margem" && <PainelMargem base={base} $={$} $c={$c} />}
@@ -284,6 +288,89 @@ function PainelCanais({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4" data-cards-canais>
         {canais.map((r) => <CartaoCanal key={r.canal} r={r} $={$} />)}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================================================================
+// EMERGÊNCIAS: produtos vendidos no prejuízo
+// =====================================================================================================================
+function PainelEmergencias({ base, carrinho, $, $c }: { base: any; carrinho: Map<string, MarcaCarrinho>; $: Moeda; $c: Moeda }) {
+  const [verTodos, setVerTodos] = useState(false);
+  const [soCriticos, setSoCriticos] = useState(false);
+  const [busca, setBusca] = useState("");
+
+  // pedidos marcados como "em carrinho" não são prejuízo de verdade: ficam fora, como na sub-aba Vendas no prejuízo
+  const todos = useMemo(() => analisarEmergencias({ ...base, linhas: base.linhas.filter((l: any) => !carrinho.has(l.chave)) }), [base, carrinho]);
+  const lista = useMemo(() => {
+    const q = normalizarTextoLinha(busca);
+    return todos.filter((p) => (!soCriticos || p.nivel === "critico") && (!q || normalizarTextoLinha(`${p.sku} ${p.titulo} ${p.canal} ${p.marca}`).includes(q)));
+  }, [todos, soCriticos, busca]);
+  const criticos = todos.filter((p) => p.nivel === "critico").length;
+  const prejuizo = todos.reduce((a, p) => a + p.prejuizoValor, 0);
+  const unidades = todos.reduce((a, p) => a + p.qtdPrejuizo, 0);
+  const maxPrej = Math.max(...todos.map((p) => p.prejuizoValor), 0);
+  const visiveis = verTodos ? lista : lista.slice(0, 20);
+
+  return (
+    <div className="space-y-5" data-painel-emergencias>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4" data-kpis-emergencias>
+        <Kpi titulo="Produtos em emergência" valor={inteiro(todos.length)} cor={todos.length > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="produto + canal com pelo menos uma venda no prejuízo no período" />
+        <Kpi titulo="Críticos" valor={inteiro(criticos)} cor={criticos > 0 ? "text-rose-400" : "text-emerald-400"} detalhe="somando todas as vendas do produto no canal, ele perde dinheiro" />
+        <Kpi titulo="Prejuízo somado" valor={$c(prejuizo)} cor={prejuizo > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="das vendas negativas, antes das devoluções" />
+        <Kpi titulo="Unidades no prejuízo" valor={inteiro(unidades)} detalhe="unidades vendidas abaixo do custo total" />
+      </div>
+
+      <div className={`${caixa} p-5 space-y-4`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="text-sm font-black text-white">🚨 Produtos vendidos no prejuízo</h3>
+          <input data-emergencia-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar SKU, produto, marca ou canal" className="ml-auto bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none w-64" />
+          <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer">
+            <input type="checkbox" data-so-criticos checked={soCriticos} onChange={(e) => setSoCriticos(e.target.checked)} className="accent-indigo-500" />
+            Só os críticos
+          </label>
+        </div>
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Cada linha é um produto em um canal. <strong className="text-rose-300">Crítico</strong>: somando todas as vendas dele no canal, o resultado é negativo (o preço está abaixo do que cobre custo, comissão e frete).
+          {" "}<strong className="text-amber-300">Atenção</strong>: no geral ele dá lucro, mas parte das vendas perdeu (promoção, frete alto ou cupom). O <strong className="text-slate-200">preço para empatar</strong> é uma estimativa que mantém a proporção de comissão e tarifa; confira na Calculadora antes de mexer no anúncio.
+          Vendas sem custo cadastrado ficam de fora, e pedidos marcados como “em carrinho” não entram.
+        </p>
+
+        {todos.length === 0 ? (
+          <p className="text-xs text-emerald-400 font-bold" data-sem-emergencia>✅ Nenhum produto vendido no prejuízo neste período.</p>
+        ) : lista.length === 0 ? (
+          <p className="text-xs text-slate-400">Nenhum produto encontrado com esse filtro.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left whitespace-nowrap" data-tabela-emergencias>
+              <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
+                <th className="py-2 pr-3">Nível</th><th className="py-2 pr-3">Produto</th><th className="py-2 pr-3">Canal</th>
+                <th className="py-2 pr-3 text-right">No prejuízo</th><th className="py-2 pr-3 text-right">Preço médio</th><th className="py-2 pr-3 text-right">Repasse médio</th><th className="py-2 pr-3 text-right">Custo</th><th className="py-2 pr-3 text-right">Frete/tarifa</th>
+                <th className="py-2 pr-3 text-right">Preço p/ empatar</th><th className="py-2 pr-3 text-right">Última venda ruim</th><th className="py-2 pr-3 text-right">Prejuízo</th><th className="py-2 w-32"></th>
+              </tr></thead>
+              <tbody>
+                {visiveis.map((p) => (
+                  <tr key={p.chave} data-linha-emergencia data-nivel={p.nivel} className="border-b border-slate-800/60">
+                    <td className="py-2 pr-3"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${p.nivel === "critico" ? "text-rose-300 border-rose-700 bg-rose-950/40" : "text-amber-200 border-amber-700 bg-amber-950/40"}`}>{p.nivel === "critico" ? "Crítico" : "Atenção"}</span></td>
+                    <td className="py-2 pr-3 max-w-[22rem] truncate" title={p.titulo}><span className="font-mono text-indigo-300 mr-2">{p.sku}</span><span className="text-slate-200">{p.titulo}</span>{p.repasseEstimado && <span className="ml-2 text-[9px] font-bold text-amber-300 border border-amber-700 rounded px-1" title="Em alguma venda a planilha veio sem o repasse e foi usada a estimativa de 16%">repasse estimado</span>}</td>
+                    <td className="py-2 pr-3 text-slate-300">{p.canal}</td>
+                    <td className="py-2 pr-3 text-right text-slate-200" title={`${inteiro(p.qtdPrejuizo)} de ${inteiro(p.qtd)} unidade(s) vendida(s) · ${inteiro(p.pedidos)} pedido(s)`}>{inteiro(p.qtdPrejuizo)} de {inteiro(p.qtd)} <span className="text-slate-500">({pctBR(p.pctPrejuizo, 0)})</span></td>
+                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.precoMedio)}</td>
+                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.repasseMedio)}</td>
+                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.cmvUnit)}</td>
+                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.extraUnit)}</td>
+                    <td className="py-2 pr-3 text-right font-bold text-emerald-300">{p.precoEquilibrio === null ? <span className="text-slate-500" title="Mesmo subindo o preço, a comissão e o imposto consomem tudo">—</span> : $(p.precoEquilibrio)}</td>
+                    <td className="py-2 pr-3 text-right text-slate-400">{dataBR(p.ultimaVendaPrejuizo)}</td>
+                    <td className="py-2 pr-3 text-right font-black text-rose-400">{$(p.prejuizoValor)}</td>
+                    <td className="py-2"><Barra valor={p.prejuizoValor} max={maxPrej} cor={p.nivel === "critico" ? "bg-rose-500" : "bg-amber-400"} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {lista.length > 20 && <button type="button" onClick={() => setVerTodos((v) => !v)} className="mt-3 text-[11px] text-slate-400 underline hover:text-white cursor-pointer">{verTodos ? "mostrar só os 20 piores" : `ver todos os ${lista.length}`}</button>}
+          </div>
+        )}
       </div>
     </div>
   );

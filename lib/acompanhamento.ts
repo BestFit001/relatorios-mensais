@@ -200,6 +200,62 @@ export function listarVendasNoPrejuizo(o: OpcoesAnalise): VendaPrejuizo[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// 1b) EMERGÊNCIAS: produtos (SKU em um canal) vendidos no prejuízo
+// ---------------------------------------------------------------------------------------------------------------------
+export interface ProdutoEmergencia {
+  chave: string; skuNorm: string; sku: string; titulo: string; marca: string; canal: string;
+  /** unidades vendidas (só as com custo cadastrado) e quantas delas deram prejuízo */
+  qtd: number; qtdPrejuizo: number; pctPrejuizo: number;
+  /** soma do prejuízo das vendas negativas (valor positivo) e resultado de TODAS as vendas do produto no canal */
+  prejuizoValor: number; resultadoTotal: number;
+  /** médias por unidade vendida */
+  precoMedio: number; repasseMedio: number; cmvUnit: number; extraUnit: number;
+  /** preço que empataria, mantendo a mesma proporção de comissão/tarifa sobre o preço; null se nem assim fecha */
+  precoEquilibrio: number | null;
+  ultimaVendaPrejuizo: string;
+  /** crítico = o produto, somando todas as vendas dele no canal, está perdendo dinheiro; atenção = só parte das vendas perde */
+  nivel: "critico" | "atencao";
+  pedidos: number; repasseEstimado: boolean;
+}
+
+/** Produtos com venda no prejuízo no período, do que mais perde para o que menos perde. Linhas sem custo cadastrado ficam de fora (não dá para saber). */
+export function analisarEmergencias(o: OpcoesAnalise): ProdutoEmergencia[] {
+  const imposto = imp(o);
+  type Acc = { chave: string; skuNorm: string; sku: string; titulo: string; marca: string; canal: string; qtd: number; qtdPrej: number; prej: number; res: number; preco: number; repasse: number; cmv: number; extra: number; ultima: string; peds: Set<string>; estimado: boolean };
+  const m = new Map<string, Acc>();
+  for (const l of linhasDoPeriodo(o)) {
+    const r = resultadoDaLinha(l, o.custosMap, imposto);
+    if (r.semCusto) continue;
+    const k = `${l.skuNorm}|${normalizarTextoLinha(l.canal)}`;
+    const info = o.custosMap[l.skuNorm];
+    let a = m.get(k);
+    if (!a) { a = { chave: k, skuNorm: l.skuNorm, sku: String(l.sku ?? "").trim(), titulo: info?.titulo || l.tituloVenda || "Produto não cadastrado", marca: info?.marca || "SEM MARCA", canal: l.canal, qtd: 0, qtdPrej: 0, prej: 0, res: 0, preco: 0, repasse: 0, cmv: 0, extra: 0, ultima: "", peds: new Set(), estimado: false }; m.set(k, a); }
+    a.qtd += l.qtd; a.preco += l.preco; a.repasse += l.repasse; a.cmv += r.cmv; a.extra += l.extra; a.res += r.resultado;
+    if (r.resultado < 0) {
+      a.qtdPrej += l.qtd; a.prej += -r.resultado; a.peds.add(l.chave);
+      if (l.data > a.ultima) a.ultima = l.data;
+      if (l.repasseEstimado) a.estimado = true;
+    }
+  }
+  const out: ProdutoEmergencia[] = [];
+  for (const a of m.values()) {
+    if (a.qtdPrej <= 0) continue;
+    const q = a.qtd || 1;
+    const proporcao = a.preco > 0 ? a.repasse / a.preco : 0;
+    const folga = proporcao - imposto / 100;
+    out.push({
+      chave: a.chave, skuNorm: a.skuNorm, sku: a.sku, titulo: a.titulo, marca: a.marca, canal: a.canal,
+      qtd: a.qtd, qtdPrejuizo: a.qtdPrej, pctPrejuizo: a.qtd > 0 ? (a.qtdPrej / a.qtd) * 100 : 0,
+      prejuizoValor: a.prej, resultadoTotal: a.res,
+      precoMedio: a.preco / q, repasseMedio: a.repasse / q, cmvUnit: a.cmv / q, extraUnit: a.extra / q,
+      precoEquilibrio: folga > 0.01 ? (a.cmv / q + a.extra / q) / folga : null,
+      ultimaVendaPrejuizo: a.ultima, nivel: a.res < 0 ? "critico" : "atencao", pedidos: a.peds.size, repasseEstimado: a.estimado,
+    });
+  }
+  return out.sort((x, y) => (x.nivel === y.nivel ? y.prejuizoValor - x.prejuizoValor : x.nivel === "critico" ? -1 : 1));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // 2) MARGEM LÍQUIDA por produto (SKU) e por marca
 // ---------------------------------------------------------------------------------------------------------------------
 export interface ProdutoMargem {
