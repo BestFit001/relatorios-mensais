@@ -9,14 +9,18 @@ export interface LinhaEntrada {
   serie: string;
   situacao: number | null;
   situacaoNome: string;
-  /** data de emissão da nota (AAAA-MM-DD, como o Tiny devolve) */
+  /** data de emissão da nota pelo fornecedor (AAAA-MM-DD) */
   dataEmissao: string;
-  /** data em que a nota foi incluída no Tiny, quando o detalhe da nota traz (campo dataInclusao) */
+  /** data em que a nota foi lançada (incluída) no Tiny: é a "data de entrada" (campo dataInclusao, só vem ao abrir a nota) */
   dataInclusao: string;
   /** nome do emitente/fornecedor (a API chama de "cliente" na nota) */
   fornecedor: string;
+  idItem: string;
   idProduto: string;
+  /** código do produto na nota (o do fornecedor, não o SKU da Best Fit) */
   codigo: string;
+  /** EAN/GTIN do item (só dígitos); vem de GET /notas/{id}/itens/{idItem} */
+  gtin: string;
   descricao: string;
   unidade: string;
   quantidade: number | null;
@@ -29,6 +33,7 @@ const numero = (v: any): number | null => {
   const n = typeof v === "number" ? v : Number(String(v).replace(",", "."));
   return Number.isFinite(n) ? n : null;
 };
+const soDigitos = (v: any) => txt(v).replace(/\D/g, "");
 const soData = (v: any) => { const t = txt(v); return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : t; };
 
 /** Notas que não entram no estoque de verdade: cancelada (3), rejeitada (5) e denegada (10). */
@@ -42,7 +47,7 @@ export function linhasDaNota(n: any): LinhaEntrada[] {
   return itens.filter((i) => i && typeof i === "object").map((i) => ({
     notaId: txt(n?.id), numero: txt(n?.numero), serie: txt(n?.serie), situacao: sit, situacaoNome: sit !== null ? SITUACOES_NOTA[sit] || `Situação ${sit}` : "—",
     dataEmissao: soData(n?.dataEmissao), dataInclusao: soData(n?.dataInclusao), fornecedor: txt(n?.cliente?.nome || n?.cliente?.fantasia),
-    idProduto: txt(i.idProduto), codigo: txt(i.codigo), descricao: txt(i.descricao), unidade: txt(i.unidade),
+    idItem: txt(i.idItem ?? i.id), idProduto: txt(i.idProduto), codigo: txt(i.codigo), gtin: soDigitos(i.gtin), descricao: txt(i.descricao), unidade: txt(i.unidade),
     quantidade: numero(i.quantidade), valorUnitario: numero(i.valorUnitario),
   }));
 }
@@ -68,3 +73,25 @@ export function acumularEntradas(atual: LinhaEntrada[], novas: LinhaEntrada[], l
   }
   return saida;
 }
+
+/** EAN comparável: só dígitos e sem zeros à esquerda (o mesmo código aparece como 13 ou 14 dígitos conforme o cadastro). Vazio e zeros = sem EAN. */
+export const normalizarEan = (v: any): string => { const d = soDigitos(v).replace(/^0+/, ""); return d.length >= 8 ? d : ""; };
+
+export interface ProdutoComEan { id: string; sku: string; nome: string; gtin?: string | null }
+
+/** Produtos cadastrados (por EAN) que correspondem a um EAN da nota. Vários resultados = EAN repetido no cadastro. */
+export function acharPorEan<T extends ProdutoComEan>(ean: string, indice: Map<string, T[]>): T[] {
+  const k = normalizarEan(ean);
+  return k ? indice.get(k) || [] : [];
+}
+
+/** Índice EAN -> produtos, uma vez só (a lista de produtos tem milhares de linhas). */
+export function indicePorEan<T extends ProdutoComEan>(produtos: T[]): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const p of produtos) { const k = normalizarEan(p.gtin); if (!k) continue; const l = m.get(k); if (l) l.push(p); else m.set(k, [p]); }
+  return m;
+}
+
+/** Data de entrada mostrada: a de lançamento no Tiny; sem ela, a de emissão da nota (marcada como tal na tela). */
+export const dataDeEntrada = (l: Pick<LinhaEntrada, "dataInclusao" | "dataEmissao">): { data: string; daEmissao: boolean } =>
+  l.dataInclusao ? { data: l.dataInclusao, daEmissao: false } : { data: l.dataEmissao, daEmissao: true };

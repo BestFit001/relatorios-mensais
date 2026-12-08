@@ -12,7 +12,7 @@ import Navbar from "./Navbar";
 import Paginacao from "./Paginacao";
 import { paginar } from "../../lib/cadastroCanais";
 import { CONTAS, mesAtual, nomeDoMes, type ContaTiny } from "../../lib/contasTiny";
-import { acumularEntradas, chaveProdutoEntrada, notaContaEntrada, type LinhaEntrada } from "../../lib/tinyEntradas";
+import { acharPorEan, acumularEntradas, chaveProdutoEntrada, dataDeEntrada, indicePorEan, normalizarEan, notaContaEntrada, type LinhaEntrada } from "../../lib/tinyEntradas";
 
 const OPCOES_PAGINA = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const TAMANHO_PADRAO = 20;
@@ -67,8 +67,10 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   // Histórico de entrada (só no Mapa Best): teste que puxa as notas de entrada até achar 5 produtos
   const [entLinhas, setEntLinhas] = useState<LinhaEntrada[] | null>(null);
   const [entRodando, setEntRodando] = useState(false);
-  const [entLog, setEntLog] = useState<{ notasLidas: number; semItens: number; detalhes: number; campos: string[]; camposDetalhe: string[]; parou: string } | null>(null);
+  const [entLog, setEntLog] = useState<{ notasLidas: number; detalhes: number; itensLidos: number; camposNota: string[]; camposItem: string[]; parou: string; filtroIgnorado: boolean } | null>(null);
   const [entMsg, setEntMsg] = useState("");
+  /** EAN -> produtos achados direto no Tiny (quando o cadastro guardado no app ainda não tem o EAN) */
+  const [entEanTiny, setEntEanTiny] = useState<Record<string, { id: string; sku: string; nome: string }[]>>({});
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -79,7 +81,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
 
   const carregar = useCallback(async () => {
     const [prods, cans] = await Promise.all([
-      buscarTudo(info.tabelas.produtos, "id,sku,nome,situacao,tipo_variacao,id_pai,preco,preco_custo,unidade,mapeamentos,canais,detalhado_em,atualizado_em,estoque_saldo,estoque_reservado,estoque_em"),
+      buscarTudo(info.tabelas.produtos, "id,sku,nome,situacao,tipo_variacao,id_pai,preco,preco_custo,unidade,mapeamentos,canais,detalhado_em,atualizado_em,estoque_saldo,estoque_reservado,estoque_em,gtin"),
       supabase.from(info.tabelas.canais).select("id,nome"),
     ]);
     setProdutos(prods as ProdutoGca[]);
@@ -106,7 +108,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   async function sincronizar() {
     cancelar.current = false; setSincronizando(true); setAviso(null);
     const tarefa = iniciarTarefa(`Lendo a ${info.nome} no Tiny`, "Listando os produtos…");
-    let lidos = 0;
+    let lidos = 0, comGtin = 0;
     try {
       for (const sit of ["A", "I"]) {
         let offset: number | null = 0;
@@ -116,7 +118,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
             for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); }
             continue;
           }
-          lidos += r.lidos || 0;
+          lidos += r.lidos || 0; comGtin += r.comGtin || 0;
           atualizarTarefa(tarefa, { detalhe: `Listando produtos ${sit === "A" ? "ativos" : "inativos"} (${lidos} lidos)` });
           offset = r.proximo ?? null;
           if (offset !== null) await dormir(300);
@@ -124,7 +126,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
       }
       await carregar();
       if (cancelar.current) { concluirTarefa(tarefa, "Interrompido"); setAviso({ ok: true, texto: `Leitura interrompida; ${lidos} produto(s) lidos.` }); }
-      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `Leitura concluída: ${lidos} produto(s) da ${info.nome}.` }); }
+      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `Leitura concluída: ${lidos} produto(s) da ${info.nome}.${lidos > 0 ? (comGtin > 0 ? ` ${comGtin} com EAN guardado.` : " O Tiny não devolveu o EAN dos produtos nesta lista.") : ""}` }); }
     } catch (e: any) {
       falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) });
       if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
@@ -132,61 +134,92 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
     } finally { setSincronizando(false); }
   }
 
+  /** Produtos do cadastro por EAN (para achar o SKU da Best Fit a partir do EAN da nota). */
+  const indiceEan = useMemo(() => indicePorEan(produtos), [produtos]);
+  const comEan = useMemo(() => produtos.filter((p) => normalizarEan(p.gtin)).length, [produtos]);
+  /** Produto cadastrado que corresponde a uma linha de entrada: primeiro pelo EAN; sem EAN na nota, pelo vínculo do Tiny (idProduto). */
+  const acharProduto = useCallback((l: LinhaEntrada) => {
+    const porEan = acharPorEan(l.gtin, indiceEan);
+    if (porEan.length) return { itens: porEan, como: "ean" as const };
+    const noTiny = entEanTiny[normalizarEan(l.gtin)];
+    if (noTiny?.length) return { itens: noTiny, como: "tiny" as const };
+    const vinculo = l.idProduto ? produtos.filter((p) => p.id === l.idProduto) : [];
+    return vinculo.length ? { itens: vinculo, como: "vinculo" as const } : { itens: [], como: "nenhum" as const };
+  }, [indiceEan, produtos, entEanTiny]);
+
   /**
    * Histórico de entrada, TESTE: lê as notas de entrada do Tiny da mais nova para a mais antiga e PARA quando achou 5 produtos
-   * (ou depois de 5 páginas / 30 leituras de nota, o que vier primeiro). Só mostra na tela; nada é gravado.
+   * (ou depois de 5 páginas / 30 notas abertas, o que vier primeiro). Cada nota é aberta (é lá que vem a data em que foi lançada no Tiny)
+   * e o EAN de cada produto achado é lido no item da nota. Só mostra na tela; nada é gravado.
    */
   async function testarEntradas() {
     const LIMITE_PRODUTOS = 5, MAX_PAGINAS = 5, MAX_DETALHES = 30;
     cancelar.current = false; setEntRodando(true); setEntLinhas([]); setEntLog(null); setAviso(null);
     let linhas: LinhaEntrada[] = [];
-    let notasLidas = 0, semItens = 0, detalhes = 0, campos: string[] = [], camposDetalhe: string[] = [], parou = "";
+    let notasLidas = 0, detalhes = 0, itensLidos = 0, camposNota: string[] = [], camposItem: string[] = [], parou = "";
     const esperarLimite = async (r: any) => { for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { setEntMsg(`O Tiny pediu uma pausa; retomando em ${s}s`); await dormir(1000); } };
+    /** uma chamada ao Tiny com o espaçamento do plano (30 por minuto) e a pausa quando ele pede */
+    const ler = async (corpo: any, msg: string) => {
+      for (;;) {
+        setEntMsg(msg); await dormir(2100);
+        const r = await chamar(corpo);
+        if (r.limite) { await esperarLimite(r); if (cancelar.current) return null; continue; }
+        return r;
+      }
+    };
     const distintos = () => new Set(linhas.map(chaveProdutoEntrada)).size;
+    const buscadosNoTiny: Record<string, { id: string; sku: string; nome: string }[]> = {};
+    let filtroIgnorado = false;
+    setEntEanTiny({});
     try {
       let offset: number | null = 0, pagina = 0;
       while (offset !== null && !parou) {
         if (cancelar.current) { parou = "interrompido por você"; break; }
         if (pagina >= MAX_PAGINAS) { parou = `limite do teste (${MAX_PAGINAS} páginas de notas)`; break; }
-        setEntMsg(`Lendo notas de entrada (página ${pagina + 1})… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
-        const r: any = await chamar({ acao: "entradas_pagina", offset });
-        if (r.limite) { await esperarLimite(r); continue; }
+        const r: any = await ler({ acao: "entradas_pagina", offset }, `Lendo a lista de notas de entrada (página ${pagina + 1})… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
+        if (!r) { parou = "interrompido por você"; break; }
         pagina++;
-        if (!campos.length) campos = r.campos || [];
         for (const nota of r.notas as any[]) {
-          if (distintos() >= LIMITE_PRODUTOS) { parou = `achei ${LIMITE_PRODUTOS} produtos`; break; }
+          if (distintos() >= LIMITE_PRODUTOS) break;
           if (!notaContaEntrada(nota)) continue;
-          notasLidas++;
-          let achadas: LinhaEntrada[] = nota.linhas || [];
-          if (!nota.temItens) {
-            semItens++;
-            if (detalhes >= MAX_DETALHES) { parou = `limite do teste (${MAX_DETALHES} leituras de nota)`; break; }
-            let d: any;
-            for (;;) {
-              setEntMsg(`Lendo a nota ${nota.numero || nota.id} no Tiny… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
-              await dormir(2100);
-              d = await chamar({ acao: "entrada_detalhe", id: nota.id });
-              if (d.limite) { await esperarLimite(d); if (cancelar.current) break; continue; }
-              break;
-            }
-            if (cancelar.current) { parou = "interrompido por você"; break; }
-            detalhes++;
-            if (!camposDetalhe.length) camposDetalhe = d.campos || [];
-            achadas = d.linhas || [];
-          }
-          linhas = acumularEntradas(linhas, achadas, LIMITE_PRODUTOS);
+          if (detalhes >= MAX_DETALHES) { parou = `limite do teste (${MAX_DETALHES} notas abertas)`; break; }
+          const d = await ler({ acao: "entrada_detalhe", id: nota.id }, `Abrindo a nota ${nota.numero || nota.id}… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
+          if (!d) { parou = "interrompido por você"; break; }
+          detalhes++; notasLidas++;
+          if (!camposNota.length) camposNota = d.campos || [];
+          const antes = linhas.length;
+          linhas = acumularEntradas(linhas, d.linhas || [], LIMITE_PRODUTOS);
           setEntLinhas(linhas);
+          // EAN: só dos itens que entraram no teste
+          for (let i = antes; i < linhas.length; i++) {
+            if (!linhas[i].idItem) continue;
+            const it = await ler({ acao: "entrada_item", nota: nota.id, item: linhas[i].idItem }, `Lendo o EAN de ${linhas[i].descricao.slice(0, 40)}…`);
+            if (!it) { parou = "interrompido por você"; break; }
+            itensLidos++;
+            if (!camposItem.length) camposItem = it.campos || [];
+            linhas = linhas.map((x, k) => (k === i ? { ...x, gtin: it.gtin || it.gtinEmbalagem || "" } : x));
+            setEntLinhas(linhas);
+            // EAN que o cadastro guardado no app não conhece: procura direto no Tiny
+            const ean = normalizarEan(linhas[i].gtin);
+            if (ean && !acharPorEan(ean, indiceEan).length && !(ean in buscadosNoTiny)) {
+              const pe = await ler({ acao: "produto_por_ean", ean: linhas[i].gtin }, `Procurando o EAN ${linhas[i].gtin} no Tiny…`);
+              if (!pe) { parou = "interrompido por você"; break; }
+              buscadosNoTiny[ean] = pe.produtos || [];
+              if (pe.ignorado) filtroIgnorado = true;
+              setEntEanTiny({ ...buscadosNoTiny });
+            }
+          }
+          if (parou) break;
         }
         if (!parou && distintos() >= LIMITE_PRODUTOS) parou = `achei ${LIMITE_PRODUTOS} produtos`;
         offset = r.proximo ?? null;
-        if (offset !== null && !parou) await dormir(2100);
       }
       if (!parou) parou = "acabaram as notas de entrada";
-      setEntLog({ notasLidas, semItens, detalhes, campos, camposDetalhe, parou });
+      setEntLog({ notasLidas, detalhes, itensLidos, camposNota, camposItem, parou, filtroIgnorado });
       setEntLinhas(linhas);
     } catch (e: any) {
       setAviso({ ok: false, texto: String(e?.message || e) });
-      setEntLog({ notasLidas, semItens, detalhes, campos, camposDetalhe, parou: "erro: " + String(e?.message || e) });
+      setEntLog({ notasLidas, detalhes, itensLidos, camposNota, camposItem, parou: "erro: " + String(e?.message || e), filtroIgnorado });
       if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
     } finally { setEntRodando(false); setEntMsg(""); }
   }
@@ -447,45 +480,56 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
         {aba === "entradas" && conta === "best" && (
           <div data-painel-entradas className="space-y-4">
             <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800 space-y-3">
-              <p className="text-xs text-slate-300">Mostra, para cada produto, <strong className="text-white">quando entrou, em qual nota fiscal e quanta quantidade</strong>, lendo as notas de <strong className="text-white">entrada</strong> da Best Fit no Tiny. O teste lê da nota mais nova para a mais antiga e <strong className="text-white">para sozinho ao achar 5 produtos</strong>, só para ver se o Tiny entrega esses dados. Nada é gravado no app.</p>
+              <p className="text-xs text-slate-300">Mostra, para cada produto, <strong className="text-white">quando entrou, em qual nota fiscal e quanta quantidade</strong>, lendo as notas de <strong className="text-white">entrada</strong> da Best Fit no Tiny. A <strong className="text-white">data de entrada é a data em que a nota foi lançada no Tiny</strong> (não a emissão do fornecedor). O produto é achado pelo <strong className="text-white">EAN</strong> do item da nota, comparado com o EAN dos seus produtos, e o SKU vem do seu cadastro. O teste lê da nota mais nova para a mais antiga e <strong className="text-white">para sozinho ao achar 5 produtos</strong>. Nada é gravado.</p>
               <div className="flex flex-wrap items-center gap-3">
                 <button data-testar-entradas onClick={testarEntradas} disabled={entRodando || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{entRodando ? "Testando…" : "Testar com 5 produtos"}</button>
                 {entRodando && <button data-parar-entradas onClick={() => { cancelar.current = true; }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Parar</button>}
                 {!prontoParaLer && <p className="text-[11px] text-amber-300">Conecte a {info.nome} primeiro (aba Produtos).</p>}
                 {entRodando && <p data-entradas-andamento className="text-[11px] text-slate-400">{entMsg}</p>}
               </div>
+              <p data-entradas-eans className={`text-[11px] ${comEan > 0 ? "text-slate-500" : "text-amber-300"}`}>
+                {comEan > 0 ? `Produtos com EAN guardado: ${comEan.toLocaleString("pt-BR")} de ${produtos.length.toLocaleString("pt-BR")}.` : "Nenhum produto tem EAN guardado ainda: na aba Produtos, clique em “Atualizar da Best Fit” para guardar o EAN de cada um. Enquanto isso, o teste procura cada EAN direto no Tiny."}
+              </p>
             </div>
 
             {entLinhas && entLinhas.length > 0 && (
               <div className="bg-slate-900/90 rounded-2xl border border-slate-800 overflow-x-auto">
                 <table className="w-full text-xs" data-tabela-entradas>
                   <thead><tr className="text-left text-[10px] uppercase text-slate-400 border-b border-slate-800">
-                    <th className="p-3">Produto</th><th className="p-3">SKU</th><th className="p-3">Data da entrada</th><th className="p-3">Nota</th><th className="p-3">Situação</th><th className="p-3 text-right">Quantidade</th><th className="p-3">Fornecedor</th>
+                    <th className="p-3">Produto</th><th className="p-3">SKU</th><th className="p-3">EAN</th><th className="p-3">Data de entrada</th><th className="p-3">Nota</th><th className="p-3 text-right">Quantidade</th><th className="p-3">Fornecedor</th>
                   </tr></thead>
                   <tbody>
-                    {entLinhas.map((l, i) => (
-                      <tr key={`${l.notaId}-${i}`} data-entrada={l.codigo} className="border-b border-slate-800/60 align-top">
-                        <td className="p-3 text-slate-200">{l.descricao || "—"}</td>
-                        <td className="p-3 font-mono text-slate-300">{l.codigo || "—"}</td>
-                        <td className="p-3 text-slate-300 whitespace-nowrap">{l.dataEmissao ? l.dataEmissao.slice(0, 10).split("-").reverse().join("/") : "—"}{l.dataInclusao && l.dataInclusao !== l.dataEmissao && <span className="block text-[10px] text-slate-500">no Tiny em {l.dataInclusao.slice(0, 10).split("-").reverse().join("/")}</span>}</td>
-                        <td className="p-3 font-mono text-slate-200">{l.numero || "—"}{l.serie ? <span className="text-slate-500"> / {l.serie}</span> : null}</td>
-                        <td className="p-3 text-slate-400">{l.situacaoNome}</td>
-                        <td className="p-3 text-right font-bold text-white whitespace-nowrap">{l.quantidade === null ? "—" : `${l.quantidade.toLocaleString("pt-BR")}${l.unidade ? " " + l.unidade : ""}`}</td>
-                        <td className="p-3 text-slate-400">{l.fornecedor || "—"}</td>
-                      </tr>
-                    ))}
+                    {entLinhas.map((l, i) => {
+                      const ach = acharProduto(l); const ent = dataDeEntrada(l);
+                      return (
+                        <tr key={`${l.notaId}-${i}`} data-entrada={ach.itens.map((p) => p.sku).join("+") || l.codigo} className="border-b border-slate-800/60 align-top">
+                          <td className="p-3 text-slate-200">{ach.itens[0]?.nome || l.descricao || "—"}{ach.itens.length > 0 && l.descricao && <span className="block text-[10px] text-slate-500">na nota: {l.descricao}</span>}</td>
+                          <td className="p-3 font-mono">
+                            {ach.itens.length > 0
+                              ? <><span className="text-emerald-300 font-bold">{ach.itens.map((p) => p.sku || "sem SKU").join(", ")}</span>{ach.itens.length > 1 && <span className="block text-[10px] text-amber-300">EAN repetido no cadastro</span>}{ach.como === "vinculo" && <span className="block text-[10px] text-slate-500">pelo vínculo do Tiny (sem EAN)</span>}{ach.como === "tiny" && <span className="block text-[10px] text-slate-500">achado direto no Tiny pelo EAN</span>}</>
+                              : <><span className="text-amber-300">não encontrado</span>{l.codigo && <span className="block text-[10px] text-slate-500">cód. do fornecedor: {l.codigo}</span>}</>}
+                          </td>
+                          <td className="p-3 font-mono text-slate-300">{l.gtin || (entRodando ? "lendo…" : "—")}</td>
+                          <td className="p-3 text-slate-300 whitespace-nowrap">{ent.data ? ent.data.slice(0, 10).split("-").reverse().join("/") : "—"}{ent.daEmissao && ent.data && <span className="block text-[10px] text-amber-300">data de emissão (o Tiny não informou o lançamento)</span>}{!ent.daEmissao && l.dataEmissao && l.dataEmissao !== l.dataInclusao && <span className="block text-[10px] text-slate-500">emitida em {l.dataEmissao.slice(0, 10).split("-").reverse().join("/")}</span>}</td>
+                          <td className="p-3 font-mono text-slate-200">{l.numero || "—"}{l.serie ? <span className="text-slate-500"> / {l.serie}</span> : null}</td>
+                          <td className="p-3 text-right font-bold text-white whitespace-nowrap">{l.quantidade === null ? "—" : `${l.quantidade.toLocaleString("pt-BR")}${l.unidade ? " " + l.unidade : ""}`}</td>
+                          <td className="p-3 text-slate-400">{l.fornecedor || "—"}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
 
-            {entLog && (
+            {entLog && entLinhas && (
               <div data-entradas-resultado className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 space-y-2 text-[11px] text-slate-400">
-                <p className="text-sm font-bold text-white">{entLinhas && entLinhas.length > 0 ? `Funcionou: ${new Set(entLinhas.map(chaveProdutoEntrada)).size} produto(s) e ${entLinhas.length} linha(s) de entrada.` : "Não apareceu nenhum produto com entrada."}</p>
-                <p>Parou porque: {entLog.parou}. Notas de entrada lidas: {entLog.notasLidas}{entLog.semItens > 0 ? ` (${entLog.semItens} vieram sem itens na lista; ${entLog.detalhes} lidas uma a uma)` : " (os itens já vieram na própria lista)"}.</p>
-                {entLog.campos.length > 0 && <p className="break-words"><span className="text-slate-500">Campos da lista de notas:</span> {entLog.campos.join(", ")}</p>}
-                {entLog.camposDetalhe.length > 0 && <p className="break-words"><span className="text-slate-500">Campos da nota aberta:</span> {entLog.camposDetalhe.join(", ")}</p>}
-                <p className="text-slate-500">A “data da entrada” mostrada é a data de emissão da nota. A API do Tiny não tem um campo separado de data de entrada; quando a nota aberta traz a data em que foi incluída no Tiny, ela aparece embaixo, em cinza.</p>
+                <p className="text-sm font-bold text-white">{entLinhas.length > 0 ? `${new Set(entLinhas.map(chaveProdutoEntrada)).size} produto(s), ${entLinhas.length} linha(s) de entrada. SKU achado pelo EAN em ${entLinhas.filter((l) => acharProduto(l).como === "ean").length} delas.` : "Não apareceu nenhum produto com entrada."}</p>
+                <p>Parou porque: {entLog.parou}. Notas abertas: {entLog.detalhes}; itens lidos para pegar o EAN: {entLog.itensLidos}.</p>
+                {entLinhas.some((l) => l.gtin === "") && entLog.itensLidos > 0 && <p className="text-amber-300">Alguns itens vieram sem EAN na nota (o fornecedor não informou); esses não dá para achar pelo EAN.</p>}
+                {entLog.filtroIgnorado && <p className="text-amber-300">O Tiny não aceitou filtrar produtos por EAN. O SKU só será achado depois de guardar o EAN dos produtos (aba Produtos, “Atualizar da Best Fit”).</p>}
+                {entLog.camposNota.length > 0 && <p className="break-words"><span className="text-slate-500">Campos da nota aberta:</span> {entLog.camposNota.join(", ")}</p>}
+                {entLog.camposItem.length > 0 && <p className="break-words"><span className="text-slate-500">Campos do item:</span> {entLog.camposItem.join(", ")}</p>}
               </div>
             )}
           </div>

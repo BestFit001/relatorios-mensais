@@ -7,6 +7,8 @@ export interface ProdutoGca {
   preco: number | null; preco_custo: number | null; unidade: string | null;
   mapeamentos: any; canais: string[]; detalhado_em: string | null; atualizado_em: string;
   estoque_saldo: number | null; estoque_reservado: number | null; estoque_em: string | null;
+  /** EAN/GTIN do cadastro no Tiny (só dígitos); vem na leitura dos produtos */
+  gtin?: string | null;
 }
 
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
@@ -24,6 +26,7 @@ export function linhaDoProdutoV3(p: any) {
   return {
     id, sku: txt(p.sku), nome: txt(p.descricao), situacao: txt(p.situacao) || null, tipo_variacao: txt(p.tipoVariacao) || null,
     preco: num(p.precos?.preco), preco_custo: num(p.precos?.precoCusto), unidade: txt(p.unidade) || null,
+    gtin: txt(p.gtin).replace(/\D/g, "") || null,
     detalhado_em: agora, atualizado_em: agora,
   };
 }

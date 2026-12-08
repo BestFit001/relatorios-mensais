@@ -75,7 +75,7 @@ export async function POST(req: Request) {
         if (error) return json({ erro: "Não consegui gravar os produtos: " + error.message }, 500);
       }
       const total = Number(r.json?.paginacao?.total) || 0;
-      return json({ situacao, offset, lidos: linhas.length, total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+      return json({ situacao, offset, lidos: linhas.length, comGtin: linhas.filter((l) => l.gtin).length, total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
     }
 
     // Sonda só de leitura: testa se alguma rota da v3 (documentada ou não) devolve os anúncios. Devolve apenas status e NOMES de campos, nunca dados.
@@ -203,6 +203,44 @@ export async function POST(req: Request) {
       const notas = itens.map((n) => ({ id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), situacao: n?.situacao ?? null, temItens: Array.isArray(n?.itens) && n.itens.length > 0, linhas: linhasDaNota(n) })).filter((n) => n.id);
       const total = Number(r.json?.paginacao?.total) || 0;
       return json({ offset, notas, total, campos: caminhos(itens[0]), proximo: itens.length === limite && offset + itens.length < total ? offset + itens.length : null });
+    }
+
+    // Histórico de entrada (teste): lê UM item de uma nota (é aqui que vem o EAN/GTIN do item).
+    if (acao === "entrada_item") {
+      const nota = String(c?.nota || ""), item = String(c?.item || "");
+      if (!/^\d{1,15}$/.test(nota) || !/^\d{1,15}$/.test(item)) return json({ erro: "Item inválido." }, 400);
+      const r = await chamarV3(`/notas/${nota}/itens/${item}`, {}, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
+        return json({ erro: `O Tiny recusou a leitura do item (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      return json({ gtin: String(r.json?.gtin ?? "").replace(/\D/g, ""), gtinEmbalagem: String(r.json?.gtinEmbalagem ?? "").replace(/\D/g, ""), campos: caminhos(r.json) });
+    }
+
+    // Histórico de entrada (teste): acha no Tiny o produto de um EAN que o cadastro guardado no app ainda não tem.
+    // Pede GET /produtos?gtin=...; como não dá para ter certeza de que o filtro foi aplicado, cada candidato é aberto e só vale se o GTIN dele for IGUAL ao pedido.
+    if (acao === "produto_por_ean") {
+      const ean = String(c?.ean || "").replace(/\D/g, "");
+      if (ean.length < 8 || ean.length > 14) return json({ erro: "EAN inválido." }, 400);
+      const r = await chamarV3("/produtos", { gtin: ean, limit: 5 }, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
+        return json({ erro: `O Tiny recusou a busca por EAN (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
+      const total = Number(r.json?.paginacao?.total) || itens.length;
+      if (total > 5) return json({ ignorado: true, produtos: [] });   // o Tiny ignorou o filtro e devolveu o catálogo
+      const norm = (v: any) => String(v ?? "").replace(/\D/g, "").replace(/^0+/, "");
+      const achados: { id: string; sku: string; nome: string }[] = [];
+      for (const it of itens.slice(0, 3)) {
+        if (norm(it?.gtin) === norm(ean) && norm(ean)) { achados.push({ id: String(it.id), sku: String(it.sku ?? ""), nome: String(it.descricao ?? "") }); continue; }
+        await pausa(2100);
+        const d = await chamarV3(`/produtos/${it?.id}`, {}, repo);
+        if (d.ok && norm(d.json?.gtin) === norm(ean) && norm(ean)) achados.push({ id: String(d.json?.id ?? it.id), sku: String(d.json?.sku ?? it.sku ?? ""), nome: String(d.json?.descricao ?? it.descricao ?? "") });
+      }
+      return json({ ignorado: false, produtos: achados });
     }
 
     // Histórico de entrada (teste): lê UMA nota pelo detalhe (itens, data de inclusão, emitente).
