@@ -237,7 +237,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
     finally { setConsultandoNotas(false); }
   }
 
-  /** Lê o estoque de cada produto no Tiny (um por chamada; ~30 por minuto) e atualiza a tela. O servidor também faz isso sozinho. */
+  /** Lê o estoque no Tiny (a lista vem de 100 em 100; o que faltar, um por chamada) e atualiza a tela. O servidor também faz isso sozinho. */
   async function atualizarEstoque() {
     cancelar.current = false; setLendoEstoque(true); setAviso(null);
     const tarefa = iniciarTarefa(`Lendo o estoque da ${info.nome}`, "Consultando o Tiny…");
