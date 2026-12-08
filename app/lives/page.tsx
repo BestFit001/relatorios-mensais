@@ -18,6 +18,7 @@ import { metricaDoMes, metricasDoBanco, type MetricaLive } from "@/lib/custosLiv
 import { acessoTotal } from "@/lib/perfis";
 import { colunaParaIndice, normalizarSkuLive as normalizarSku, parseNumeroBruto, formatarDataCurta, PADRAO_COL_MODAL, PADRAO_COL_VENDEDOR, PADRAO_TEXTO_LIVE } from "@/lib/livesVendas";
 import { herdarConfigDosCanais } from "../../lib/canalBase";
+import { calcularRoi, formatarRoi } from "../../lib/roi";
 
 function parseDataParaTimestamp(dataStr: any): number | null {
   if (!dataStr) return null;
@@ -341,7 +342,7 @@ export default function RelatorioLivesPage() {
         if (ins.error) throw new Error(ins.error.message);
 
         setCustosLiveBrutos((ant) => [...ant.filter((m) => m.mes !== mesDestino), { mes: mesDestino, custoTotal: custoTotalLives, roiMedio: roiMedioCalc }]);
-        alert(`✅ Métricas de ${rotuloMes} carregadas! Custo Total: R$ ${custoTotalLives.toFixed(2)} | ROI Médio: ${roiMedioCalc.toFixed(2)}x`);
+        alert(`✅ Custo de ${rotuloMes} carregado! Custo Total: R$ ${custoTotalLives.toFixed(2)}`);
       } catch (err: any) {
         alert("Erro ao ler/salvar planilha de métricas: " + err.message);
       }
@@ -460,7 +461,6 @@ export default function RelatorioLivesPage() {
   const custoLivesMes = datasFiltradas ? null : metricaDoMes(custosLiveBrutos, filtroMes);
   const custoAplicavel = !!custoLivesMes?.tem;
   const custoLivesAtivo = custoAplicavel ? custoLivesMes!.custo : 0;
-  const roiLivesAtivo = custoAplicavel ? custoLivesMes!.roi : 0;
   const notaSemCusto = datasFiltradas ? "com datas livres o custo não se aplica: filtre por mês"
     : filtroMes ? (custoLivesMes?.soSemMes ? "planilha de Ads antiga, sem mês: suba de novo neste mês" : "sem planilha de Ads neste mês: suba a planilha aqui")
     : "suba a planilha de Ads para registrar o custo";
@@ -471,6 +471,8 @@ export default function RelatorioLivesPage() {
   // mesma conta da aba "Custo da colaboradora" (lib/livesResumo)
   const { totalVenda, totalTarifas, totalRebate, totalRepasse, totalCusto, totalImposto, totalComissaoVendedora, totalLiquidez, mediaLucroPdvGeral } =
     resumirLives(dadosProcessados, custoLivesAtivo);
+  // ROI das lives = valor bruto das vendas ÷ custo de Ads das lives (a coluna ROI da planilha não é usada)
+  const roiLivesAtivo = custoAplicavel ? calcularRoi(totalVenda, custoLivesAtivo) : null;
 
   const compactoMap = new Map<string, { sku: string; nome: string; qtd: number; venda: number; tarifas: number; rebate: number; pdv: number; repasse: number; custo: number; comissaoVendedora: number; liquidez: number; percentualLucroPdv: number }>();
   dadosProcessados.forEach(item => {
@@ -994,8 +996,8 @@ export default function RelatorioLivesPage() {
                 )}
               </div>
               <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl">
-                <span className="block text-[10px] font-bold text-slate-400 uppercase">ROI Médio</span>
-                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{custoAplicavel ? `${roiLivesAtivo.toFixed(2)}x` : "—"}</span>
+                <span className="block text-[10px] font-bold text-slate-400 uppercase" title="Valor das vendas ÷ custo de Ads das lives">ROI</span>
+                <span className="text-sm font-black font-mono text-indigo-300 mt-1 block">{custoAplicavel ? formatarRoi(roiLivesAtivo) : "—"}</span>
               </div>
               <div className="bg-emerald-950/40 border-emerald-800/60 p-3.5 rounded-2xl border shadow-xl" title="Repasse - CMV - Impostos - Comissão - Custo de lives">
                 <span className="block text-[10px] font-bold text-emerald-300 uppercase">Liquidez</span>

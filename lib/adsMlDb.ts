@@ -28,7 +28,7 @@ export async function carregarCfgML(supabase: any, slug: string): Promise<CfgRec
   return mesclarCfgML(paraJson(await lerChave(supabase, kCfg(slug))));
 }
 export async function salvarCfgML(supabase: any, slug: string, cfg: CfgRecomendacao): Promise<string | null> {
-  const erro = await gravarChave(supabase, kCfg(slug), JSON.stringify(mesclarCfgML(cfg)));
+  const erro = await gravarChave(supabase, kCfg(slug), JSON.stringify({ ...mesclarCfgML({ ...cfg, roiEscalarBruto: cfg.roiEscalar, roiRetirarBruto: cfg.roiRetirar }), versaoRoi: "bruto" }));
   return erro ? "Não consegui salvar as configurações: " + erro : null;
 }
 export async function carregarCfgSug(supabase: any, slug: string): Promise<CfgSugestoes> {

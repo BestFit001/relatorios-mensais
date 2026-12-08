@@ -9,7 +9,7 @@ import { campanhasDoAtual, excluirAtualML, excluirCampanhaML, planejarPads, regi
 import { chaveCampanha, totaisAnuncios } from "../../lib/adsMl";
 import SeletorCampanhaML from "./SeletorCampanhaML";
 import { useDadosML } from "./useDadosML";
-import { NUM, R$, ROAS, PCT, dataBR, quando } from "./fmtML";
+import { NUM, R$, ROAS, ROI, dataBR, quando } from "./fmtML";
 
 type Props = { canal: string; mes: string; setMes: (m: string) => void; meses: string[]; onMudou?: () => void };   // mes: só o de reserva, quando o arquivo não informa o período
 
@@ -200,7 +200,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
                     <td className="p-3 text-right">{R$(porCamp.get(c.chave)?.investimento || 0)}</td>
                     <td className="p-3 text-right">{R$(porCamp.get(c.chave)?.receita || 0)}</td>
                     <td className={`p-3 text-right font-bold ${(porCamp.get(c.chave)?.liquidez || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(porCamp.get(c.chave)?.liquidez || 0)}</td>
-                    <td className="p-3 text-right">{PCT(porCamp.get(c.chave)?.roi ?? null)}</td>
+                    <td className="p-3 text-right">{ROI(porCamp.get(c.chave)?.roi ?? null)}</td>
                     <td className="p-3 text-slate-400">{quando(c.importadoEm)}</td>
                     <td className="p-3 text-right"><button type="button" data-apagar-camp-ml={c.chave} disabled={salvando} onClick={() => apagarCampanha(c.chave, c.nome)} className="text-[11px] font-bold text-rose-400 hover:text-rose-300 cursor-pointer">🗑️ apagar</button></td>
                   </tr>
@@ -213,7 +213,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
                     <td className="p-3 text-right">{camps.reduce((n, c) => n + c.n, 0)}</td>
                     <td className="p-3 text-right">{R$(geral.investimento)}</td><td className="p-3 text-right">{R$(geral.receita)}</td>
                     <td className={`p-3 text-right ${geral.liquidez >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(geral.liquidez)}</td>
-                    <td className="p-3 text-right">{PCT(geral.roi)}</td><td className="p-3"></td><td className="p-3"></td>
+                    <td className="p-3 text-right">{ROI(geral.roi)}</td><td className="p-3"></td><td className="p-3"></td>
                   </tr>
                 </tfoot>
               )}
@@ -235,7 +235,7 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
             {card("Retorno", R$(t.receita), `${R$(t.receitaDir)} diretas · ${R$(t.receitaInd)} indiretas`)}
             {card("ROAS", ROAS(t.roas), "retorno ÷ investimento")}
             {card("Liquidez", R$(t.liquidez), "após custo, taxas e anúncio", t.liquidez >= 0 ? "text-emerald-400" : "text-rose-400")}
-            {card("ROI", PCT(t.roi), "liquidez ÷ investimento", (t.roi ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400")}
+            {card("ROI", ROI(t.roi), "valor bruto ÷ investimento", (t.roi ?? 0) >= 1 ? "text-emerald-400" : "text-rose-400")}
             {card("Vendas s/ patrocínio", String(sel === "todas" ? analise.haloTot.mlbs : indiretos.size), `${NUM(sel === "todas" ? analise.haloTot.un : indUn)} un. puxadas pelos anúncios`)}
           </div>
           {(t.semCusto > 0 || t.semCadastro > 0) && <p className="text-[11px] text-amber-300 mt-3" data-aviso-custo>⚠ {t.semCadastro > 0 ? `${t.semCadastro} anúncio(s) com MLB que não está no cadastro de anúncios do ML (usei comissão de 14% e frete padrão). ` : ""}{t.semCusto > 0 ? `${t.semCusto} anúncio(s) com SKU sem custo cadastrado: a liquidez deles está maior que a real.` : ""}</p>}

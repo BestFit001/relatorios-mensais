@@ -19,7 +19,7 @@ const CAMPOS_CAMPANHA: Campo[] = [
   { chave: "custoAfiliado", rotulo: "Custo de afiliados", dica: "Opcional." },
   { chave: "pedidos", rotulo: "Pedidos (unidades)", dica: "Vendas atribuídas ao anúncio.", obrigatorio: true },
   { chave: "receita", rotulo: "Receita bruta", dica: "Faturamento atribuído ao anúncio.", obrigatorio: true },
-  { chave: "roi", rotulo: "ROI", dica: "Opcional: sem ele o app calcula receita ÷ custo." },
+  { chave: "roi", rotulo: "ROI", dica: "Não é usada: o ROI do app é sempre a receita bruta ÷ custo." },
   { chave: "pdv", rotulo: "PDV (preço de venda)", dica: "Opcional: sem ele o app usa receita ÷ pedidos." },
 ];
 const CAMPOS_CATALOGO: Campo[] = [

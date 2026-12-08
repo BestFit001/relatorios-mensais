@@ -3,6 +3,7 @@
 // anúncio, busca o custo e calcula a margem líquida por produto (com paginação). As colunas vêm da aba Configurações.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { formatarRoi } from "../../lib/roi";
 import { supabase } from "../../lib/supabase";
 import {
   calcularProdutos, consolidarProdutos, numeroBR, padraoDoCanal, lerCampanha, lerCatalogo, mesDoNomeDoArquivo, recalcularProduto, totalizar,
@@ -335,12 +336,12 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
                     <tr key={r.id} data-geral-linha={r.id} onClick={() => setSelecionada(r.id)} className="hover:bg-slate-800/40 cursor-pointer" title="Abrir só esta campanha">
                       <td className="p-3 font-bold text-slate-100">{rotuloCampanha({ id: r.id, nome: r.nome })}</td>
                       <td className="p-3 text-right">{r.t.produtos}</td><td className="p-3 text-right">{NUM(r.t.pedidos)}</td><td className="p-3 text-right">{R$(r.t.receita)}</td><td className="p-3 text-right">{R$(r.t.investimento)}</td>
-                      <td className="p-3 text-right">{NUM(r.t.roi)}x</td><td className={`p-3 text-right font-bold ${r.t.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(r.t.margemRs)}</td>
+                      <td className="p-3 text-right">{formatarRoi(r.t.roi)}</td><td className={`p-3 text-right font-bold ${r.t.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(r.t.margemRs)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot className="bg-slate-950 border-t border-slate-700 font-bold text-slate-100">
-                  <tr><td className="p-3">Geral (soma)</td><td className="p-3 text-right">{totais.produtos}</td><td className="p-3 text-right">{NUM(totais.pedidos)}</td><td className="p-3 text-right">{R$(totais.receita)}</td><td className="p-3 text-right">{R$(totais.investimento)}</td><td className="p-3 text-right">{NUM(totais.roi)}x</td><td className={`p-3 text-right ${totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(totais.margemRs)}</td></tr>
+                  <tr><td className="p-3">Geral (soma)</td><td className="p-3 text-right">{totais.produtos}</td><td className="p-3 text-right">{NUM(totais.pedidos)}</td><td className="p-3 text-right">{R$(totais.receita)}</td><td className="p-3 text-right">{R$(totais.investimento)}</td><td className="p-3 text-right">{formatarRoi(totais.roi)}</td><td className={`p-3 text-right ${totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(totais.margemRs)}</td></tr>
                 </tfoot>
               </table>
             </div>
@@ -348,7 +349,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-6" data-resumo-campanha>
             {card("Investimento", R$(totais.investimento), cfg.incluirAfiliado ? "custo + afiliados" : "só o custo do anúncio (sem afiliados)")}
             {card("Receita bruta", R$(totais.receita))}
-            {card("ROI", NUM(totais.roi) + "x", "receita ÷ investimento")}
+            {card("ROI", formatarRoi(totais.roi), "receita bruta ÷ investimento")}
             {card("Margem líquida", R$(totais.margemRs), PCT(totais.margemPct) + " da receita", totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400")}
             {card("Pedidos", NUM(totais.pedidos))}
             {card("Produtos", String(totais.produtos), totais.semCusto + totais.semAnuncio > 0 ? `${totais.semCusto + totais.semAnuncio} com custo/SKU em falta` : "todos com custo", totais.semCusto + totais.semAnuncio > 0 ? "text-amber-300" : "text-white")}
@@ -396,7 +397,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
                         <td className="p-3 text-right">{R$(p.receita)}</td>
                         <td className="p-3 text-right text-slate-400">{R$(p.pdv)}</td>
                         <td className="p-3 text-right">{R$(p.investimento)}</td>
-                        <td className="p-3 text-right">{NUM(p.roiPlataforma)}x</td>
+                        <td className="p-3 text-right">{formatarRoi(p.roiPlataforma)}</td>
                         <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
                           {p.semCustoBase || p.custoManual ? (
                             <input data-custo-manual={k} inputMode="decimal" placeholder="informar" title={p.custoManual ? "Custo informado à mão" : "Sem custo na base: informe o custo unitário"}

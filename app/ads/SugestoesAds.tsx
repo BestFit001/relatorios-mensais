@@ -9,7 +9,8 @@ import { carregarBaseSugestoes, carregarCfgSug, carregarLancamentosCanal, ehMerc
 import { normalizarSkuPai, paiPadrao } from "../../lib/skuPai";
 import { CFG_SUG_PADRAO, calcularSugestoes, normSkuSug, type AdsDoMlb, type CfgSugestoes, type Sugestao, type SituacaoSug } from "../../lib/adsMlSugestoes";
 import { useDadosML } from "./useDadosML";
-import { NUM, PCT, R$ } from "./fmtML";
+import { NUM, PCT, R$, ROI } from "./fmtML";
+import { calcularRoi } from "../../lib/roi";
 
 const MESES = [2026, 2027].flatMap((a) => Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, "0")}/${a}`));
 const mesAtual = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
@@ -73,9 +74,9 @@ export default function SugestoesAds({ canal }: { canal: string }) {
         const ids = Array.from(new Set(hit.map((l) => String(l.identificador_anuncio || l.sku)))).filter(Boolean);
         if (ids.length) mlbsPorSku.set(k, ids);
       });
-      const agr = new Map<string, { inv: number; liq: number }>();
-      lanc.forEach((l) => { const id = String(l.identificador_anuncio || l.sku); const a = agr.get(id) || { inv: 0, liq: 0 }; a.inv += Number(l.investimento) || 0; a.liq += Number(l.margem_liquida_rs) || 0; agr.set(id, a); });
-      agr.forEach((a, id) => ads.set(id, { status: "ativo", roi: a.inv > 0 ? (a.liq / a.inv) * 100 : null }));
+      const agr = new Map<string, { inv: number; bruto: number }>();
+      lanc.forEach((l) => { const id = String(l.identificador_anuncio || l.sku); const a = agr.get(id) || { inv: 0, bruto: 0 }; a.inv += Number(l.investimento) || 0; a.bruto += Number(l.retorno_bruto) || 0; agr.set(id, a); });
+      agr.forEach((a, id) => ads.set(id, { status: "ativo", roi: calcularRoi(a.bruto, a.inv) }));
     }
     return calcularSugestoes(base.vendas, base.cancelados, base.devolucoes, canal, mes, custos, mlbsPorSku, ads, cfg);
   }, [base, ctx, analise, lanc, ml, canal, mes, cfg]);
@@ -152,7 +153,7 @@ export default function SugestoesAds({ canal }: { canal: string }) {
                     {aberto === s.sku && (
                       <tr data-sug-detalhe={s.sku} className="bg-slate-950/60"><td colSpan={8} className="p-4 whitespace-normal text-[11px] text-slate-300 space-y-1">
                         {s.situacao === "recomendar" && <p className="text-emerald-300">Passou em todas as regras: vende bem, tem margem e poucas devoluções{s.adsStatus === "inativo" ? " (o anúncio patrocinado está pausado: vale reativar)" : ""}.</p>}
-                        {s.situacao === "no_ads" && <p className="text-sky-300">Já tem anúncio patrocinado ativo{s.adsRoi !== null ? ` (ROI do relatório atual: ${PCT(s.adsRoi)})` : ""}.</p>}
+                        {s.situacao === "no_ads" && <p className="text-sky-300">Já tem anúncio patrocinado ativo{s.adsRoi !== null ? ` (ROI do relatório atual: ${ROI(s.adsRoi)})` : ""}.</p>}
                         {s.motivos.map((m, i) => <p key={i} className="text-amber-300">• {m}</p>)}
                         <p className="text-slate-400">Repasse {R$(s.repasse)} − custo {R$(s.custoTotal)} ({R$(s.custoUn)} por un.) − imposto {R$(s.imposto)} = <strong className="text-slate-200">{R$(s.liquido)}</strong>. {ml ? "MLBs ligados ao SKU" : "Anúncios no Ads com este SKU"}: {s.mlbs.length ? s.mlbs.join(", ") : ml ? "nenhum no cadastro de anúncios" : "nenhum"}.</p>
                       </td></tr>

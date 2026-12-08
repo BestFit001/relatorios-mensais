@@ -9,6 +9,7 @@ import { supabase } from "../../lib/supabase";
 import { numeroBR } from "../../lib/adsImport";
 import { carregarBudgetCanal, carregarSaldoAds, definirSaldoAds, diasDeSaldoMisto, fixarReferenciaLives, gastoTotalPorCanal, projetarCompartilhado, projetarMes, registrarRecargaAds, salvarBudgetCanal, saldoAtualAds, situacaoBudget, type Projecao, type SaldoAds, type SituacaoBudget } from "../../lib/adsSaldo";
 import { ehMercadoLivre } from "../../lib/adsMlDb";
+import { formatarRoi } from "../../lib/roi";
 
 /** Dados do retorno dos anúncios do canal (da tabela de Ads): receita atribuída, margem líquida (já depois do anúncio) e investido, no mês e no anterior. */
 export type RetornoCanal = { fatAds: number; margem: number; inv: number; fatAdsAnt: number; margemAnt: number; invAnt: number };
@@ -32,18 +33,18 @@ const NUM1 = (v: number) => (v || 0).toLocaleString("pt-BR", { minimumFractionDi
 const dataCurta = (d: Date) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
 /** Valor em reais digitado à mão: "2.000" é dois mil (e não dois), "2.000,50" e "2000,5" também valem. */
 const dinheiroBR = (t: string): number => (/^\d{1,3}(\.\d{3})+$/.test(t.trim()) ? Number(t.trim().replace(/\./g, "")) : numeroBR(t));
-/** ROAS = receita ÷ investido (x). ROI = margem líquida ÷ investido (%). ROAS de equilíbrio = receita ÷ (margem antes do anúncio): abaixo dele o anúncio dá prejuízo. */
+/** ROAS = receita ÷ investido (x). ROI = valor bruto (receita dos anúncios) ÷ investido (%). ROAS de equilíbrio = receita ÷ (margem antes do anúncio): abaixo dele o anúncio dá prejuízo. */
 export function retornoDoCanal(r: RetornoCanal | null | undefined, fator: number) {
   if (!r || !(r.inv > 0)) return null;
   const antes = r.margem + r.inv;   // margem antes de descontar o anúncio
   return {
-    roas: r.fatAds / r.inv, roi: (r.margem / r.inv) * 100,
+    roas: r.fatAds / r.inv, roi: r.fatAds / r.inv,
     roasEq: antes > 0 && r.fatAds > 0 ? r.fatAds / antes : null,
     fatPrev: r.fatAds * fator, lucroPrev: r.margem * fator,
-    roasAnt: r.invAnt > 0 ? r.fatAdsAnt / r.invAnt : null, roiAnt: r.invAnt > 0 ? (r.margemAnt / r.invAnt) * 100 : null,
+    roasAnt: r.invAnt > 0 ? r.fatAdsAnt / r.invAnt : null, roiAnt: r.invAnt > 0 ? r.fatAdsAnt / r.invAnt : null,
   };
 }
-const PCT1 = (v: number) => `${v < 0 ? "-" : ""}${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+const PCT1 = formatarRoi;
 const ROASX = (v: number) => `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x`;
 const quando = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : `${dataCurta(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
@@ -209,7 +210,7 @@ export default function ProjecaoAds({ mes, canais, lives = null, solo = false }:
         {linha(l.tipo === "lives" ? "Faturamento das lives" : "Receita dos anúncios até agora", R$(l.ret!.fatAds), "data-proj-fat-ads")}
         {linha("Margem líquida (já depois do anúncio)", R$(l.ret!.margem), "data-proj-margem", l.ret!.margem >= 0 ? "text-emerald-300" : "text-rose-400")}
         {linha("ROAS (receita ÷ investido)", <>{ROASX(r.roas)}{dROAS !== null && <span className={`ml-2 text-[10px] ${dROAS >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{dROAS >= 0 ? "▲" : "▼"} {ROASX(Math.abs(dROAS))} vs mês anterior</span>}</>, "data-proj-roas", "text-indigo-300")}
-        {linha("ROI (margem ÷ investido)", <>{PCT1(r.roi)}{dROI !== null && <span className={`ml-2 text-[10px] ${dROI >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{dROI >= 0 ? "▲" : "▼"} {PCT1(Math.abs(dROI))} vs mês anterior</span>}</>, "data-proj-roi", r.roi >= 0 ? "text-emerald-300" : "text-rose-400")}
+        {linha("ROI (bruto ÷ investido)", <>{PCT1(r.roi)}{dROI !== null && <span className={`ml-2 text-[10px] ${dROI >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{dROI >= 0 ? "▲" : "▼"} {PCT1(Math.abs(dROI))} vs mês anterior</span>}</>, "data-proj-roi", r.roi >= 1 ? "text-emerald-300" : "text-rose-400")}
         {linha("ROAS de equilíbrio (abaixo dele dá prejuízo)", r.roasEq === null ? "—" : ROASX(r.roasEq), "data-proj-roas-eq", abaixo ? "text-rose-400" : "text-slate-200")}
         {l.proj.encerrado ? null : (
           <>
@@ -270,7 +271,7 @@ export default function ProjecaoAds({ mes, canais, lives = null, solo = false }:
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5" data-proj-retorno-total>
             {card("ROAS geral", retGeral ? ROASX(retGeral.roas) : "—", retGeral ? `receita dos anúncios ${R$(totRet.fat)} ÷ investido ${R$(totRet.inv)}` : "sem anúncios com investimento nos canais marcados", "text-indigo-300", "data-proj-total-roas")}
-            {card("ROI geral", retGeral ? PCT1(retGeral.roi) : "—", retGeral ? `margem líquida ${R$(totRet.margem)} ÷ investido` : "margem ÷ investido em anúncios", retGeral && retGeral.roi < 0 ? "text-rose-400" : "text-emerald-300", "data-proj-total-roi")}
+            {card("ROI geral", retGeral ? PCT1(retGeral.roi) : "—", retGeral ? `bruto ${R$(totRet.fat)} ÷ investido` : "bruto ÷ investido em anúncios", retGeral && retGeral.roi < 1 ? "text-rose-400" : "text-emerald-300", "data-proj-total-roi")}
             {card("Lucro previsto no mês", retGeral ? R$(linhas.reduce((t, l) => { const rr = retornoDoCanal(l.ret, l.proj.encerrado || !(l.proj.diasDecorridos > 0) ? 1 : l.proj.diasMes / l.proj.diasDecorridos); return t + (rr?.lucroPrev || 0); }, 0)) : "—", "margem após anúncios, no ritmo atual", "text-emerald-300", "data-proj-total-lucro-prev")}
             {card("ROAS de equilíbrio geral", retGeral && retGeral.roasEq !== null ? ROASX(retGeral.roasEq) : "—", retGeral && retGeral.roasEq !== null ? (retGeral.roas >= retGeral.roasEq ? "ROAS atual está acima do equilíbrio" : "ROAS atual está abaixo do equilíbrio") : "receita ÷ margem antes do anúncio", retGeral && retGeral.roasEq !== null && retGeral.roas < retGeral.roasEq ? "text-rose-400" : "text-slate-200", "data-proj-total-roas-eq")}
           </div>
@@ -367,7 +368,7 @@ export default function ProjecaoAds({ mes, canais, lives = null, solo = false }:
               );
             })}
           </div>
-          <p className="text-[10px] text-slate-500 mt-4" data-proj-legenda-retorno>ROAS = receita dos anúncios ÷ investido. ROI = margem líquida ÷ investido (a margem já vem depois de custo do produto, imposto, tarifa, frete e do próprio anúncio). ROAS de equilíbrio = receita ÷ (margem + investido): abaixo dele o anúncio dá prejuízo. Previsto = valor até agora ÷ dias considerados × dias do mês. As Lives entram com o faturamento delas e o custo do Adsense das lives.</p>
+          <p className="text-[10px] text-slate-500 mt-4" data-proj-legenda-retorno>ROAS = receita dos anúncios ÷ investido. ROI = valor bruto ÷ investido (o mesmo valor bruto do ROAS). ROAS de equilíbrio = receita ÷ (margem + investido): abaixo dele o anúncio dá prejuízo. Previsto = valor até agora ÷ dias considerados × dias do mês. As Lives entram com o faturamento delas e o custo do Adsense das lives.</p>
           <p className="text-[10px] text-slate-500 mt-4" data-proj-legenda>Ads previsto = gasto até agora ÷ dias considerados × dias do mês. Recarga sugerida = o que ainda falta gastar no mês − saldo atual (zero se o saldo já cobre); no TikTok o saldo é um só: a recarga total é o que falta no Shop e nas Lives menos o saldo, repartida entre os dois quadrantes pelo que cada um ainda vai gastar (a soma aparece no quadro do topo). Lives: a média e a projeção contam só segunda a sexta. Saldo atual = saldo informado + recargas − o que as planilhas novas gastaram depois dele. Mercado Livre: ultrapassou = gasto − budget do mês; previsto acima do budget = gasto projetado no ritmo atual − budget.</p>
         </>
       )}

@@ -3,6 +3,7 @@
 // produto a produto (investido, arrecadado e ROI). A visão "Geral" soma só as campanhas que têm atual e anterior.
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
+import { formatarRoi } from "../../lib/roi";
 import { padraoDoCanal, type CfgAdsCanal } from "../../lib/adsImport";
 import { apagarEnvioComparativo, carregarCfgAds, carregarComparativoCampanhas, somarSnapshots, slugCanal, type CmpCampanha, type Snapshot } from "../../lib/adsImportDb";
 
@@ -244,7 +245,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
                     <td className="p-3 font-bold text-slate-100">{rotuloCamp(r.c)}</td>
                     {cel(r.invAnt, r.invAtu, R$, null)}
                     {cel(r.recAnt, r.recAtu, R$)}
-                    {cel(r.roiAnt, r.roiAtu, (v) => NUM(v) + "x")}
+                    {cel(r.roiAnt, r.roiAtu, (v) => formatarRoi(v))}
                   </tr>
                 ))}
               </tbody>
@@ -257,7 +258,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4" data-cmp-resumo>
           {dv("Investido", R$(tot.invAnt), R$(tot.invAtu), tot.invAtu - tot.invAnt, pctVar(tot.invAnt, tot.invAtu), null)}
           {dv("Arrecadado", R$(tot.recAnt), R$(tot.recAtu), tot.recAtu - tot.recAnt, pctVar(tot.recAnt, tot.recAtu), true)}
-          {dv("ROI", NUM(roiAnt) + "x", NUM(roiAtu) + "x", roiAtu - roiAnt, pctVar(roiAnt, roiAtu), true)}
+          {dv("ROI", formatarRoi(roiAnt), formatarRoi(roiAtu), roiAtu - roiAnt, pctVar(roiAnt, roiAtu), true)}
           {dv("Pedidos", NUM(tot.pedAnt), NUM(tot.pedAtu), tot.pedAtu - tot.pedAnt, pctVar(tot.pedAnt, tot.pedAtu), true)}
         </div>
         <div className="flex flex-wrap gap-2 mb-5 text-[11px] font-bold" data-cmp-contagem>
@@ -298,7 +299,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
                   <td className="p-3"><div className="font-bold text-slate-100 whitespace-normal line-clamp-2 max-w-[340px]">{l.nome}</div><div className="text-[10px] text-slate-500">ID {l.id}</div></td>
                   {cel(l.invAnt, l.invAtu, R$, null)}
                   {cel(l.recAnt, l.recAtu, R$)}
-                  {cel(l.roiAnt, l.roiAtu, (v) => NUM(v) + "x")}
+                  {cel(l.roiAnt, l.roiAtu, (v) => formatarRoi(v))}
                   <td className={`p-3 text-right font-bold ${l.situacao === "queda" ? "text-rose-400" : l.situacao === "crescimento" ? "text-emerald-400" : "text-slate-400"}`}>{l.situacao === "novo" || l.situacao === "saiu" ? "—" : `${sinal(l.variacao)}${NUM(l.variacao)}%`}</td>
                   <td className="p-3"><span className={`px-2.5 py-1 rounded-full border text-[10px] font-bold whitespace-nowrap ${COR[l.situacao]}`}>{ROTULO[l.situacao]}</span></td>
                 </tr>

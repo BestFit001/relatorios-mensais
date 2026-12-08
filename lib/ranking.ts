@@ -75,7 +75,7 @@ export function agruparPorAnalista(resumo: ResumoCanal[], mapeamentos: { email: 
 }
 
 export type MetricaId = "faturado" | "lucro" | "margemBruta" | "liquidez" | "ticket" | "pedidos" | "unidades" | "ads" | "roas" | "progressoMeta" | "cadastros" | "cadFaltam" | "cadFeitos" | "cadExcluidos" | "crescimento";
-export type Formato = "moeda" | "pct" | "num" | "x";
+export type Formato = "moeda" | "pct" | "num" | "x" | "roi";
 export const METRICAS: { id: MetricaId; rotulo: string; formato: Formato; dica: string }[] = [
   { id: "faturado", rotulo: "Faturamento", formato: "moeda", dica: "Vendas faturadas no período, já abatidas devoluções e cancelamentos" },
   { id: "crescimento", rotulo: "Crescimento", formato: "pct", dica: "Quanto o faturamento por dia cresceu (ou caiu) em % sobre o período de comparação; sem faturamento nele, 0%" },
@@ -106,6 +106,7 @@ export function formatar(v: number, f: Formato): string {
   if (!isFinite(v)) return "—";
   if (f === "moeda") return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 });
   if (f === "pct") return v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+  if (f === "roi") return v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
   if (f === "x") return v > 0 ? v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "x" : "—";
   return Math.round(v).toLocaleString("pt-BR");
 }
@@ -233,7 +234,7 @@ export function metricasAds(t: Totais, adsDaEmpresa: number): MetricasAds {
   return {
     ads: t.ads, participacao: adsDaEmpresa > 0 ? (t.ads / adsDaEmpresa) * 100 : NaN, faturado: t.faturado,
     roas: razao(t.faturado, t.ads), tacos: t.faturado > 0 && t.ads > 0 ? (t.ads / t.faturado) * 100 : NaN,
-    lucro: t.lucro, lucroAposAds: t.lucro - t.ads, roi: t.ads > 0 ? ((t.lucro - t.ads) / t.ads) * 100 : NaN,
+    lucro: t.lucro, lucroAposAds: t.lucro - t.ads, roi: razao(t.faturado, t.ads),
     pedidos: t.pedidos, adsPorPedido: razao(t.ads, t.pedidos),
   };
 }
@@ -245,7 +246,7 @@ export const LINHAS_ADS: { id: keyof MetricasAds; rotulo: string; formato: Forma
   { id: "tacos", rotulo: "Ads ÷ faturamento", formato: "pct", dica: "Quanto do faturamento foi gasto em Ads (quanto menor, melhor)", melhor: "min" },
   { id: "lucro", rotulo: "Lucro líquido", formato: "moeda", dica: "Lucro antes de descontar o investimento em Ads", melhor: "max" },
   { id: "lucroAposAds", rotulo: "Lucro após Ads", formato: "moeda", dica: "Lucro líquido − investimento em Ads", melhor: "max" },
-  { id: "roi", rotulo: "ROI dos Ads", formato: "pct", dica: "(Lucro líquido − Ads) ÷ Ads: quanto sobra de lucro para cada R$ 1 investido", melhor: "max" },
+  { id: "roi", rotulo: "ROI dos Ads", formato: "roi", dica: "Valor bruto (faturamento) ÷ investimento em Ads", melhor: "max" },
   { id: "pedidos", rotulo: "Pedidos", formato: "num", dica: "Pedidos faturados no período", melhor: null },
   { id: "adsPorPedido", rotulo: "Ads por pedido", formato: "moeda", dica: "Investimento ÷ pedidos (quanto menor, melhor)", melhor: "min" },
 ];

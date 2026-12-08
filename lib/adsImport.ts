@@ -282,7 +282,7 @@ export function calcularProdutos(linhas: LinhaCampanha[], o: OpcoesCalculo): Pro
       campanhaId: l.campanhaId, campanhaNome: l.campanhaNome, idProduto: l.idProduto || l.idSku, produto: l.produto || nomeCat,
       skus, skusComCusto: comCusto, sku: skuCusto || skus[0] || "",
       pedidos, receita, pdv, investimentoAnuncio: l.investimento, investimento: l.investimento, custoAfiliado: l.custoAfiliado,
-      roiPlataforma: l.roiPlanilha || (l.investimento > 0 ? receita / l.investimento : 0),
+      roiPlataforma: l.investimento > 0 ? receita / l.investimento : 0,   // ROI = receita bruta ÷ investimento (a coluna ROI da planilha não é usada)
       custoBase, custoUnit: custoBase, custoProduto: 0, imposto: 0, tarifa: 0, embalagem: 0, frete: 0, margemRs: 0, margemPct: 0, status: "ok",
     };
     return recalcularProduto(bruto, { canal: o.canal, regras: o.regras, cfg: o.cfg, custosManuais: o.custosManuais });

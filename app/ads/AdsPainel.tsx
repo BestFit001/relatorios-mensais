@@ -22,6 +22,7 @@ import ComparativoAdsML from "./ComparativoAdsML";
 import SugestoesAds from "./SugestoesAds";
 import { ehMercadoLivre, idsEspelhadosML } from "../../lib/adsMlDb";
 import { ehContaGca, regrasTarifacaoDoCanal } from "../../lib/canalBase";
+import { calcularRoi, formatarRoi } from "../../lib/roi";
 
 const matrizFretes = [
   { atePeso: 0.3, faixas: { "78.99": 8.15, "99.99": 12.95, "119.99": 14.95, "149.99": 16.95, "199.99": 19.05, "200": 21.65 } },
@@ -68,7 +69,7 @@ function normalizarSku(valor: any): string {
   return s.toLowerCase();
 }
 
-const fmtRoi = (v: number) => `${v >= 0 ? "" : "-"}${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+const fmtRoi = formatarRoi;
 const formatarMoeda = (valor: number) => {
   return "R$ " + (valor || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
@@ -365,9 +366,9 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
 
       const repAds = totFatAtual > 0 ? (fatAdsAtual / totFatAtual) * 100 : 0;
 
-      // ROI = o que sobrou de lucro (margem líquida, já depois de custo, imposto, tarifa, frete e do próprio anúncio) para cada R$ 1 investido em anúncios
-      const roiAtual = invAtual > 0 ? (margemRsAtual / invAtual) * 100 : null;
-      const roiAnt = invAnt > 0 ? (margemRsAnt / invAnt) * 100 : null;
+      // ROI = valor bruto (faturamento dos anúncios) ÷ investimento
+      const roiAtual = calcularRoi(fatAdsAtual, invAtual);
+      const roiAnt = calcularRoi(fatAdsAnt, invAnt);
 
       return {
         canal, fatAdsBase, margemBase, fatAdsAtual, fatAdsAnt, diffAds, roasAtual, roasAnt, invAtual, invAnt, roiAtual, roiAnt,
@@ -1192,7 +1193,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                       <th className="p-3 text-right">Investido (Atual)</th>
                       <th className="p-3 text-right">ROAS Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">ROAS Anterior</th>}
-                      <th className="p-3 text-right" title="Margem líquida ÷ investido em anúncios">ROI Atual</th>
+                      <th className="p-3 text-right" title="Valor bruto (Fat. Ads) ÷ investido em anúncios">ROI Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">ROI Anterior</th>}
                       <th className="p-3 text-right">TACOS Atual</th>
                       {!ocultarComparacao && <th className="p-3 text-right">TACOS Anterior</th>}
@@ -1221,8 +1222,8 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                           <td className="p-3 text-right font-mono text-slate-200" data-roi-investido={d.canal}>{formatarMoeda(d.invAtual)}</td>
                           <td className="p-3 text-right font-mono text-indigo-400 font-bold">{d.roasAtual.toFixed(2)}x</td>
                           {!ocultarComparacao && <td className="p-3 text-right font-mono text-slate-300">{d.roasAnt.toFixed(2)}x</td>}
-                          <td className={`p-3 text-right font-mono font-bold ${d.roiAtual === null ? "text-slate-500" : d.roiAtual >= 0 ? "text-emerald-400" : "text-rose-500"}`} data-roi-atual={d.canal}>{d.roiAtual === null ? "—" : fmtRoi(d.roiAtual)}</td>
-                          {!ocultarComparacao && <td className={`p-3 text-right font-mono ${d.roiAnt === null ? "text-slate-500" : d.roiAnt >= 0 ? "text-slate-300" : "text-rose-500"}`} data-roi-anterior={d.canal}>{d.roiAnt === null ? "—" : fmtRoi(d.roiAnt)}</td>}
+                          <td className={`p-3 text-right font-mono font-bold ${d.roiAtual === null ? "text-slate-500" : d.roiAtual >= 1 ? "text-emerald-400" : "text-rose-500"}`} data-roi-atual={d.canal}>{d.roiAtual === null ? "—" : fmtRoi(d.roiAtual)}</td>
+                          {!ocultarComparacao && <td className={`p-3 text-right font-mono ${d.roiAnt === null ? "text-slate-500" : d.roiAnt >= 1 ? "text-slate-300" : "text-rose-500"}`} data-roi-anterior={d.canal}>{d.roiAnt === null ? "—" : fmtRoi(d.roiAnt)}</td>}
                           <td className="p-3 text-right font-mono text-amber-400 font-bold">{d.tacosAtual.toFixed(2)}%</td>
                           {!ocultarComparacao && <td className="p-3 text-right font-mono text-slate-300">{d.tacosAnt.toFixed(2)}%</td>}
                           <td className="p-3 text-right font-mono text-emerald-300">{formatarMoeda(d.margemRsAtual)}</td>
@@ -1242,7 +1243,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                       const soma = (f: (d: any) => number) => dadosComparativo.reduce((t, d) => t + (f(d) || 0), 0);
                       const invA = soma(d => d.invAtual), invP = soma(d => d.invAnt), fatA = soma(d => d.fatAdsAtual), fatP = soma(d => d.fatAdsAnt);
                       const mA = soma(d => d.margemRsAtual), mP = soma(d => d.margemRsAnt);
-                      const roiA = invA > 0 ? (mA / invA) * 100 : null, roiP = invP > 0 ? (mP / invP) * 100 : null;
+                      const roiA = calcularRoi(fatA, invA), roiP = calcularRoi(fatP, invP);
                       return (
                         <tr className="bg-slate-900 border-t-2 border-slate-700 font-bold" data-roi-total>
                           <td className="p-3 text-white">Todos os canais</td>
@@ -1252,7 +1253,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                           <td className="p-3 text-right font-mono text-slate-200">{formatarMoeda(invA)}</td>
                           <td className="p-3 text-right font-mono text-indigo-400">{(invA > 0 ? fatA / invA : 0).toFixed(2)}x</td>
                           {!ocultarComparacao && <td className="p-3 text-right font-mono text-slate-300">{(invP > 0 ? fatP / invP : 0).toFixed(2)}x</td>}
-                          <td className={`p-3 text-right font-mono ${roiA === null ? "text-slate-500" : roiA >= 0 ? "text-emerald-400" : "text-rose-500"}`} data-roi-total-atual>{roiA === null ? "—" : fmtRoi(roiA)}</td>
+                          <td className={`p-3 text-right font-mono ${roiA === null ? "text-slate-500" : roiA >= 1 ? "text-emerald-400" : "text-rose-500"}`} data-roi-total-atual>{roiA === null ? "—" : fmtRoi(roiA)}</td>
                           {!ocultarComparacao && <td className="p-3 text-right font-mono text-slate-300">{roiP === null ? "—" : fmtRoi(roiP)}</td>}
                           <td className="p-3 text-right text-slate-500">—</td>
                           {!ocultarComparacao && <td className="p-3 text-right text-slate-500">—</td>}
@@ -1269,7 +1270,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
                 </table>
               </div>
             )}
-            <p className="px-5 pb-4 text-[10px] text-slate-500" data-roi-legenda>ROI = margem líquida ÷ investido em anúncios (a margem já vem depois de custo do produto, imposto, tarifa, embalagem, frete e do próprio anúncio). ROAS = faturamento dos anúncios ÷ investido.</p>
+            <p className="px-5 pb-4 text-[10px] text-slate-500" data-roi-legenda>ROI = valor bruto (faturamento dos anúncios) ÷ investido em anúncios. ROAS = faturamento dos anúncios ÷ investido.</p>
           </div>
         )}
 
