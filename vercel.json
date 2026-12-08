@@ -13,136 +13,16 @@
       "schedule": "15 8 * * *"
     },
     {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "0 10 * * *"
+      "path": "/api/cron/gca-estoque?conta=best",
+      "schedule": "0-3 11-23 * * *"
     },
     {
       "path": "/api/cron/gca-estoque",
-      "schedule": "1 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "2 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "3 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "4 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "5 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "6 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "7 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "8 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "9 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "10 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "11 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "12 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "13 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "14 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque",
-      "schedule": "15 10 * * *"
+      "schedule": "0-3 10 * * *"
     },
     {
       "path": "/api/cron/gca-notas",
       "schedule": "30 10 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "0 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "1 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "2 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "3 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "4 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "5 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "6 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "7 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "8 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "9 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "10 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "11 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "12 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "13 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "14 11 * * *"
-    },
-    {
-      "path": "/api/cron/gca-estoque?conta=best",
-      "schedule": "15 11 * * *"
     },
     {
       "path": "/api/cron/gca-notas?conta=best",

@@ -465,6 +465,7 @@ export default function CoberturaEstoque({
         <div className="bg-slate-900/90 p-5 rounded-2xl border border-indigo-500/30 space-y-4" data-upload-painel>
           <div>
             <h3 className="font-black text-white text-sm">Subir estoque do Tiny</h3>
+            <p className="text-[11px] text-emerald-300" data-aviso-estoque-auto>O estoque da Best Fit já chega sozinho do Tiny (Mapa Best, de hora em hora, das 8h às 20h). Esta planilha só serve como plano B e substitui o que está na base.</p>
             <p className="text-[11px] text-slate-400">Só o SKU e a quantidade são guardados. Você escolhe as colunas. <strong className="text-amber-300">O estoque da Sede é substituído por completo</strong> (o Fulfillment e o Mapa de Cadastros usam essa mesma base).</p>
           </div>
           <input type="file" accept=".xls,.xlsx,.csv" data-upload-arquivo onChange={(e) => { escolherArquivo(e.target.files?.[0]); e.target.value = ""; }}

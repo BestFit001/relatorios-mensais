@@ -7,11 +7,12 @@ import { supabaseServidor } from "./concorrentes/servidor";
 import { linhaDoEstoque } from "./tinyGca";
 import { chamarV3, repositorioDa } from "./tinyV3";
 import { CONTAS, type ContaTiny } from "./contasTiny";
+import { normalizarSkuEstoque } from "./cobertura";
 
 const LOTE = 10;
 const ESPACO_MS = 2100;   // limite do plano: 30 leituras por minuto
 const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-export type ResultadoEstoque = { ok: true; feitos: number; restantes: number; antesDe: string } | { ok: false; motivo: string; mensagem?: string; esperarS?: number; feitos: number };
+export type ResultadoEstoque = { ok: true; feitos: number; restantes: number; antesDe: string; espelhados?: number } | { ok: false; motivo: string; mensagem?: string; esperarS?: number; feitos: number };
 
 const POR_PAGINA_LOTE = 100;
 const chaveLote = (conta: ContaTiny) => `estoque_lote_${conta}`;
@@ -71,8 +72,51 @@ async function lerEmLote(conta: ContaTiny, antesDe: string, inicio: number, orca
   return { ok: true, lidos, fim: false };
 }
 
-/** Lê o estoque dos produtos ainda não lidos desde `antesDe`, até acabar o tempo (`orcamentoMs`). */
+/** Linhas (sku, saldo) -> uma por SKU normalizado, somando repetidos (como a planilha de estoque). */
+export function agruparParaBase(linhas: { sku: any; estoque_saldo: any }[]): { sku: string; estoque: number }[] {
+  const m = new Map<string, number>();
+  for (const l of linhas) {
+    const sku = normalizarSkuEstoque(l.sku);
+    if (!sku || sku === "semsku" || sku.length > 40) continue;
+    m.set(sku, (m.get(sku) || 0) + (Number(l.estoque_saldo) || 0));   // produto sem estoque cadastrado no Tiny (saldo vazio) = 0
+  }
+  return Array.from(m, ([sku, estoque]) => ({ sku, estoque }));
+}
+
+/**
+ * O estoque da Best Fit é o físico de verdade e alimenta tudo que usa a base de cadastrados (cadastros_base_tiny): Mapa de Cadastros, Curva ABC,
+ * Fulfillment, Ranking, Acompanhamento, Site, Chat. Aqui só entram produtos ativos e não "pai"; o SKU que já está na base tem o estoque trocado,
+ * o que não estava é incluído e nada é apagado. Roda no fim de cada leitura, só com os produtos lidos nela (`desde`).
+ */
+async function espelharNaBase(conta: ContaTiny, desde: string): Promise<number> {
+  if (conta !== "best") return 0;
+  try {
+    const sb = supabaseServidor(); const lidos: any[] = [];
+    for (let de = 0; ; de += 1000) {
+      const { data, error } = await sb.from(CONTAS[conta].tabelas.produtos).select("sku,estoque_saldo").eq("situacao", "A").or("tipo_variacao.is.null,tipo_variacao.neq.P").gte("estoque_em", desde).order("id").range(de, de + 999);
+      if (error) return 0;
+      lidos.push(...(data as any[] || []));
+      if ((data?.length ?? 0) < 1000) break;
+    }
+    const agora = new Date().toISOString(); const linhas = agruparParaBase(lidos).map((l) => ({ ...l, atualizado_em: agora }));
+    for (let i = 0; i < linhas.length; i += 500) {
+      const { error } = await sb.from("cadastros_base_tiny").upsert(linhas.slice(i, i + 500), { onConflict: "sku" });
+      if (error) return i;
+    }
+    return linhas.length;
+  } catch { return 0; }
+}
+
+/** Lê o estoque dos produtos ainda não lidos desde `antesDe` e, na Best Fit, já espelha o resultado na base de cadastrados. */
 export async function atualizarEstoques(orcamentoMs: number, antesDeInformado?: string, conta: ContaTiny = "gca"): Promise<ResultadoEstoque> {
+  const desde = new Date().toISOString();
+  const r = await lerEstoques(orcamentoMs, antesDeInformado, conta);
+  const espelhados = await espelharNaBase(conta, desde);
+  return r.ok ? { ...r, espelhados } : r;
+}
+
+/** Lê o estoque dos produtos ainda não lidos desde `antesDe`, até acabar o tempo (`orcamentoMs`). */
+async function lerEstoques(orcamentoMs: number, antesDeInformado?: string, conta: ContaTiny = "gca"): Promise<ResultadoEstoque> {
   const tabela = CONTAS[conta].tabelas.produtos; const repo = repositorioDa(conta);
   const inicio = Date.now(); const antesDe = antesDeInformado || new Date().toISOString(); const sb = supabaseServidor(); let feitos = 0;
   // 1) lista paginada (rápido); 2) o que ela não trouxe, um por chamada
