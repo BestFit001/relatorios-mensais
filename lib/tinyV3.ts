@@ -4,19 +4,29 @@
 //   numa tabela com RLS sem políticas (só a chave de serviço, no servidor, acessa). Nada disso é escrito em log nem devolvido à tela.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { supabaseServidor } from "./concorrentes/servidor";
+import { CONTAS, type ContaTiny } from "./contasTiny";
 
 const URL_AUTORIZAR = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/auth";
 const URL_TOKEN = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/token";
 export const API_V3 = "https://api.tiny.com.br/public-api/v3";
-const ID_CONEXAO = "gca";
 const MARGEM_MS = 2 * 60 * 1000;   // renova o token de acesso quando faltar menos que isso
 
 export interface DadosConexao { acesso: string; acessoExp: number; renovacao: string; renovacaoExp: number; conta?: string | null; conectadoEm: number }
-export interface Repositorio { ler(): Promise<string | null>; gravar(texto: string): Promise<void> }
+/** `conta` define de qual aplicativo (Client Secret) vem a chave que cifra os tokens; sem ela vale a GCA. */
+export interface Repositorio { conta?: ContaTiny; ler(): Promise<string | null>; gravar(texto: string): Promise<void> }
 
-export const clientId = () => process.env.Client_ID_V3 || "";
-const clientSecret = () => process.env.Client_Secret_V3 || "";
-export const configurado = () => !!(clientId() && clientSecret());
+/** Variável da Vercel da conta. A GCA usa os nomes de sempre; a Best Fit aceita Client_ID_V3_BEST / Client_Secret_V3_BEST ou qualquer nome parecido que tenha "best". */
+function variavel(conta: ContaTiny, tipo: "id" | "segredo"): string {
+  const exata = process.env[CONTAS[conta].variaveis[tipo]];
+  if (exata) return exata;
+  if (conta === "gca") return "";
+  const padrao = tipo === "id" ? /client[_-]?id/i : /client[_-]?secret/i;
+  for (const [k, v] of Object.entries(process.env)) if (v && padrao.test(k) && /best/i.test(k)) return v;
+  return "";
+}
+export const clientId = (conta: ContaTiny = "gca") => variavel(conta, "id");
+const clientSecret = (conta: ContaTiny = "gca") => variavel(conta, "segredo");
+export const configurado = (conta: ContaTiny = "gca") => !!(clientId(conta) && clientSecret(conta));
 export const temChaveDeServico = () => !!process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 /** Endereço do site (para montar o redirect_uri e os redirecionamentos). */
@@ -28,49 +38,52 @@ export function origemDoSite(req: Request): string {
 }
 export const redirectUri = (req: Request) => `${origemDoSite(req)}/api/tiny-v3/callback`;
 
-export function urlDeAutorizacao(req: Request, estado: string): string {
-  const q = new URLSearchParams({ client_id: clientId(), redirect_uri: redirectUri(req), scope: "openid", response_type: "code", state: estado });
+export function urlDeAutorizacao(req: Request, estado: string, conta: ContaTiny = "gca"): string {
+  const q = new URLSearchParams({ client_id: clientId(conta), redirect_uri: redirectUri(req), scope: "openid", response_type: "code", state: estado });
   return `${URL_AUTORIZAR}?${q.toString()}`;
 }
 
 // ---------------------------------------------------------------- criptografia dos tokens
-const chave = () => createHash("sha256").update(clientSecret() + "|tiny-v3-tokens").digest();
-export function cifrar(texto: string): string {
-  const iv = randomBytes(12); const c = createCipheriv("aes-256-gcm", chave(), iv);
+const chave = (conta: ContaTiny) => createHash("sha256").update(clientSecret(conta) + "|tiny-v3-tokens").digest();
+export function cifrar(texto: string, conta: ContaTiny = "gca"): string {
+  const iv = randomBytes(12); const c = createCipheriv("aes-256-gcm", chave(conta), iv);
   const dados = Buffer.concat([c.update(texto, "utf8"), c.final()]);
   return [iv, c.getAuthTag(), dados].map((b) => b.toString("base64url")).join(".");
 }
-export function decifrar(texto: string): string | null {
+export function decifrar(texto: string, conta: ContaTiny = "gca"): string | null {
   try {
     const [iv, tag, dados] = texto.split(".").map((p) => Buffer.from(p, "base64url"));
-    const d = createDecipheriv("aes-256-gcm", chave(), iv); d.setAuthTag(tag);
+    const d = createDecipheriv("aes-256-gcm", chave(conta), iv); d.setAuthTag(tag);
     return Buffer.concat([d.update(dados), d.final()]).toString("utf8");
   } catch { return null; }
 }
 
-export const repositorioPadrao: Repositorio = {
+/** Onde a conexão de cada conta fica guardada (tiny_v3_conexao, uma linha por conta). */
+export const repositorioDa = (conta: ContaTiny): Repositorio => ({
+  conta,
   async ler() {
-    const { data, error } = await supabaseServidor().from("tiny_v3_conexao").select("dados").eq("id", ID_CONEXAO).maybeSingle();
+    const { data, error } = await supabaseServidor().from("tiny_v3_conexao").select("dados").eq("id", CONTAS[conta].idConexao).maybeSingle();
     if (error) throw new Error("Não consegui ler a conexão salva: " + error.message);
     return (data as any)?.dados ?? null;
   },
   async gravar(texto) {
-    const { error } = await supabaseServidor().from("tiny_v3_conexao").upsert({ id: ID_CONEXAO, dados: texto, atualizado_em: new Date().toISOString() }, { onConflict: "id" });
+    const { error } = await supabaseServidor().from("tiny_v3_conexao").upsert({ id: CONTAS[conta].idConexao, dados: texto, atualizado_em: new Date().toISOString() }, { onConflict: "id" });
     if (error) throw new Error("Não consegui salvar a conexão: " + error.message);
   },
-};
+});
+export const repositorioPadrao: Repositorio = repositorioDa("gca");
 
 export async function lerConexao(repo: Repositorio = repositorioPadrao): Promise<DadosConexao | null> {
   const t = await repo.ler(); if (!t) return null;
-  const j = decifrar(t); if (!j) return null;
+  const j = decifrar(t, repo.conta ?? "gca"); if (!j) return null;
   try { return JSON.parse(j) as DadosConexao; } catch { return null; }
 }
-export const guardarConexao = (d: DadosConexao, repo: Repositorio = repositorioPadrao) => repo.gravar(cifrar(JSON.stringify(d)));
+export const guardarConexao = (d: DadosConexao, repo: Repositorio = repositorioPadrao) => repo.gravar(cifrar(JSON.stringify(d), repo.conta ?? "gca"));
 
 // ---------------------------------------------------------------- troca de código e renovação
 interface RespostaToken { access_token?: string; refresh_token?: string; expires_in?: number; refresh_expires_in?: number; error?: string; error_description?: string }
-async function pedirToken(campos: Record<string, string>): Promise<RespostaToken> {
-  const r = await fetch(URL_TOKEN, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId(), client_secret: clientSecret(), ...campos }), signal: AbortSignal.timeout(20000) });
+async function pedirToken(campos: Record<string, string>, conta: ContaTiny = "gca"): Promise<RespostaToken> {
+  const r = await fetch(URL_TOKEN, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId(conta), client_secret: clientSecret(conta), ...campos }), signal: AbortSignal.timeout(20000) });
   const j = (await r.json().catch(() => ({}))) as RespostaToken;
   if (!r.ok || !j.access_token) throw new Error(`O Tiny recusou a autorização${j.error ? ` (${j.error}${j.error_description ? ": " + j.error_description : ""})` : ` (HTTP ${r.status})`}.`);
   return j;
@@ -81,12 +94,12 @@ const paraDados = (j: RespostaToken, anterior?: DadosConexao | null): DadosConex
   conta: anterior?.conta ?? null, conectadoEm: anterior?.conectadoEm ?? Date.now(),
 });
 
-export async function trocarCodigo(codigo: string, redirect: string): Promise<DadosConexao> {
-  return paraDados(await pedirToken({ grant_type: "authorization_code", redirect_uri: redirect, code: codigo }));
+export async function trocarCodigo(codigo: string, redirect: string, conta: ContaTiny = "gca"): Promise<DadosConexao> {
+  return paraDados(await pedirToken({ grant_type: "authorization_code", redirect_uri: redirect, code: codigo }, conta));
 }
 
 export type ResultadoToken = { token: string; dados: DadosConexao } | { erro: "nao_conectado" | "venceu" };
-let renovacaoEmCurso: Promise<ResultadoToken> | null = null;
+const renovacoesEmCurso = new Map<string, Promise<ResultadoToken>>();
 /**
  * Token de acesso válido: renova sozinho quando está para vencer. "venceu" = a renovação também expirou; é preciso conectar de novo.
  * Cada renovação emite um refresh token novo e invalida o anterior, então duas renovações ao mesmo tempo se atropelam: aqui uma só renova por vez
@@ -98,16 +111,19 @@ export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forca
   if (!forcarRenovar && d.acessoExp - Date.now() > MARGEM_MS) return { token: d.acesso, dados: d };
   if (forcarRenovar && recusado && d.acesso !== recusado && d.acessoExp - Date.now() > MARGEM_MS) return { token: d.acesso, dados: d };
   if (!d.renovacao || d.renovacaoExp <= Date.now()) return { erro: "venceu" };
-  if (renovacaoEmCurso) return renovacaoEmCurso;
-  renovacaoEmCurso = (async (): Promise<ResultadoToken> => {
+  const conta = repo.conta ?? "gca";
+  const emCurso = renovacoesEmCurso.get(conta);
+  if (emCurso) return emCurso;
+  const renovacao = (async (): Promise<ResultadoToken> => {
     try {
-      const novo = paraDados(await pedirToken({ grant_type: "refresh_token", refresh_token: d.renovacao }), d);
+      const novo = paraDados(await pedirToken({ grant_type: "refresh_token", refresh_token: d.renovacao }, conta), d);
       await guardarConexao(novo, repo);
       return { token: novo.acesso, dados: novo };
     } catch { return { erro: "venceu" }; }
-    finally { renovacaoEmCurso = null; }
+    finally { renovacoesEmCurso.delete(conta); }
   })();
-  return renovacaoEmCurso;
+  renovacoesEmCurso.set(conta, renovacao);
+  return renovacao;
 }
 
 // ---------------------------------------------------------------- chamadas à API

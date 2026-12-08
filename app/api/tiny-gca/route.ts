@@ -1,16 +1,17 @@
-// Mapa GCA: lê da conta GCA do Tiny, pela API v3, os produtos cadastrados e guarda no Supabase (tabela gca_produtos).
+// Mapa GCA e Mapa Best: leem da conta do Tiny (GCA ou Best Fit, campo "conta" do pedido), pela API v3, os produtos cadastrados e guardam no Supabase (gca_* ou best_*).
 // A conexão (OAuth) fica em lib/tinyV3.ts: tokens criptografados, renovados sozinhos; nada de token passa por aqui nem volta para a tela.
 // A v3 não tem rota de anúncios, então os canais de cada produto não vêm daqui (a tela mostra "não informado").
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
-import { diasAtras, notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
+import { notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
+import { CONTAS, contaDe, mesAtual, mesValido, type ContaTiny } from "../../../lib/contasTiny";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
 import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
 import { MOTIVO_SEM_CHAVE } from "../../../lib/adaptarModelo";
-import { chamarV3, configurado, lerConexao, temChaveDeServico } from "../../../lib/tinyV3";
+import { chamarV3, configurado, lerConexao, repositorioDa, temChaveDeServico } from "../../../lib/tinyV3";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,41 +33,42 @@ function caminhos(o: any, prefixo = "", nivel = 0): string[] {
   });
 }
 
-async function podeVer(email: any): Promise<boolean> {
+async function podeVer(email: any, conta: ContaTiny): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return false;
   const { data } = await supabase.from("usuarios_permissoes").select("email,perfil,paginas_permitidas").ilike("email", e).limit(1);
   const u = (data as any[])?.[0];
   if (!u) return false;
-  return acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && u.paginas_permitidas.includes("/mapa-gca"));
+  return acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && u.paginas_permitidas.includes(CONTAS[conta].rota));
 }
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await podeVer(c?.email))) return json({ erro: "Você não tem acesso ao Mapa GCA." }, 403);
+  const conta = contaDe(c?.conta); const info = CONTAS[conta]; const repo = repositorioDa(conta);
+  if (!(await podeVer(c?.email, conta))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
   const acao = String(c?.acao || "");
 
   try {
     if (acao === "status") {
-      const base = { configurado: configurado(), servico: temChaveDeServico() };
+      const base = { configurado: configurado(conta), servico: temChaveDeServico() };
       if (!base.configurado || !base.servico) return json({ ...base, conectado: false });
-      const d = await lerConexao();
+      const d = await lerConexao(repo);
       return json({ ...base, conectado: !!d, conta: d?.conta ?? null, renovacaoAte: d?.renovacaoExp ?? null });
     }
 
     if (acao === "listar") {
       const situacao = String(c?.situacao || "A"); const offset = Math.max(0, Number(c?.offset) || 0);
       if (!["A", "I"].includes(situacao)) return json({ erro: "Situação inválida." }, 400);
-      const r = await chamarV3("/produtos", { situacao, limit: POR_PAGINA, offset });
+      const r = await chamarV3("/produtos", { situacao, limit: POR_PAGINA, offset }, repo);
       if (!r.ok) {
         if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
-        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Conectar à GCA” para renovar." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Conectar à ${info.nome}” para renovar.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
         return json({ erro: `O Tiny recusou a listagem (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
       }
       const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
       const linhas = itens.map(linhaDoProdutoV3).filter(Boolean) as any[];
       if (linhas.length) {
-        const { error } = await supabase.from("gca_produtos").upsert(linhas, { onConflict: "id" });
+        const { error } = await supabase.from(info.tabelas.produtos).upsert(linhas, { onConflict: "id" });
         if (error) return json({ erro: "Não consegui gravar os produtos: " + error.message }, 500);
       }
       const total = Number(r.json?.paginacao?.total) || 0;
@@ -75,14 +77,14 @@ export async function POST(req: Request) {
 
     // Sonda só de leitura: testa se alguma rota da v3 (documentada ou não) devolve os anúncios. Devolve apenas status e NOMES de campos, nunca dados.
     if (acao === "sondar") {
-      const { data: um } = await supabase.from("gca_produtos").select("id").eq("situacao", "A").eq("tipo_variacao", "N").limit(1);
-      const id = (um as any[])?.[0]?.id || (await supabase.from("gca_produtos").select("id").limit(1)).data?.[0]?.id;
+      const { data: um } = await supabase.from(info.tabelas.produtos).select("id").eq("situacao", "A").eq("tipo_variacao", "N").limit(1);
+      const id = (um as any[])?.[0]?.id || (await supabase.from(info.tabelas.produtos).select("id").limit(1)).data?.[0]?.id;
       const rotas = ["/anuncios", "/anuncios-produtos", "/produtos/anuncios", "/mapeamentos", "/integracoes", "/ecommerces", "/canais-venda", "/marketplaces", "/lojas-virtuais",
         ...(id ? [`/produtos/${id}`, `/produtos/${id}/anuncios`, `/produtos/${id}/mapeamentos`, `/produtos/${id}/canais`] : [])];
       const resultados: any[] = [];
       for (const caminho of rotas) {
-        const r = await chamarV3(caminho, caminho.split("/").length === 2 ? { limit: 1 } : {});
-        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) return json({ erro: "A conexão com a GCA venceu. Clique em “Reconectar”.", reconectar: true }, 401);
+        const r = await chamarV3(caminho, caminho.split("/").length === 2 ? { limit: 1 } : {}, repo);
+        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
         if (r.ok) {
           const j = r.json; const alvo = Array.isArray(j?.itens) ? j.itens[0] : j;
           resultados.push({ caminho, status: 200, campos: alvo && typeof alvo === "object" ? Object.keys(alvo).slice(0, 40) : [], itens: Array.isArray(j?.itens) ? (j?.paginacao?.total ?? j.itens.length) : null });
@@ -96,10 +98,10 @@ export async function POST(req: Request) {
     if (acao === "produto_detalhe") {
       const id = String(c?.id || "");
       if (!/^\d{1,15}$/.test(id)) return json({ erro: "Produto inválido." }, 400);
-      const r = await chamarV3(`/produtos/${id}`);
+      const r = await chamarV3(`/produtos/${id}`, {}, repo);
       if (!r.ok) {
         if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
-        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
         return json({ erro: `O Tiny recusou a leitura do produto (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
       }
       return json({ titulo: String(r.json?.descricao || ""), contexto: contextoDoProduto(r.json) });
@@ -121,28 +123,32 @@ export async function POST(req: Request) {
     // Estoque: lê o saldo dos produtos ainda não lidos nesta rodada ("antesDe" é devolvido na 1ª chamada e reenviado nas seguintes).
     if (acao === "estoque") {
       const antesDe = /^\d{4}-\d{2}-\d{2}T/.test(String(c?.antesDe || "")) ? String(c.antesDe) : undefined;
-      const r = await atualizarEstoques(40000, antesDe);
+      const r = await atualizarEstoques(40000, antesDe, conta);
       if (r.ok) return json(r);
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60, feitos: r.feitos });
-      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
       if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Se você não mudou as permissões do aplicativo no Tiny, a conexão é que precisa ser refeita: clique em “Reconectar”. Se mudou, confira a permissão de Leitura em Estoque.` }, 403);
       return json({ erro: `Não consegui ler o estoque (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
 
-    // Notas já guardadas no app (o agendador as atualiza a cada 2 h).
-    if (acao === "notas_salvas") return json(await notasSalvas());
+    // Notas já guardadas no app, de um mês (por padrão o atual) e a lista de meses que têm notas.
+    if (acao === "notas_salvas") {
+      const hoje = mesAtual();
+      const [ano, mes] = mesValido(c?.ano, c?.mes) ? [Number(c.ano), Number(c.mes)] : [hoje.ano, hoje.mes];
+      return json(await notasSalvas(conta, ano, mes));
+    }
 
-    // "Atualizar agora": lê uma página das notas no Tiny e grava. Por padrão relê só os últimos 60 dias; "completo" lê tudo.
+    // "Atualizar agora": lê uma página das notas do MÊS ATUAL no Tiny e grava. Meses anteriores não são relidos (o servidor ignora qualquer outro período).
     if (acao === "sincronizar_notas") {
       const offset = Math.max(0, Number(c?.offset) || 0);
-      const r = await sincronizarPaginaNotas(offset, c?.completo ? undefined : diasAtras(60));
+      const r = await sincronizarPaginaNotas(offset, conta);
       if (r.ok) {
-        // última página lida: as notas passam a valer como faturados dos pedidos da GCA
-        if (r.proximo === null) { try { return json({ ...r, faturados: await refletirNotasNosFaturados() }); } catch (e: any) { return json({ ...r, faturadosErro: String(e?.message || e) }); } }
+        // última página lida: na GCA, as notas passam a valer como faturados dos pedidos da GCA (a Best Fit já tem os faturados pelo fluxo normal)
+        if (r.proximo === null && conta === "gca") { try { return json({ ...r, faturados: await refletirNotasNosFaturados() }); } catch (e: any) { return json({ ...r, faturadosErro: String(e?.message || e) }); } }
         return json(r);
       }
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
-      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
+      if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
       if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Se você não mudou as permissões do aplicativo no Tiny, a conexão é que precisa ser refeita: clique em “Reconectar”. Se mudou, confira a permissão de Leitura em Notas Fiscais.` }, 403);
       return json({ erro: `Não consegui atualizar as notas (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
@@ -151,8 +157,8 @@ export async function POST(req: Request) {
     if (acao === "sondar_notas") {
       const out: any = { passos: [] as any[] };
       const passo = async (rotulo: string, caminho: string, consulta: Record<string, string | number> = {}) => {
-        const r = await chamarV3(caminho, consulta);
-        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) throw Object.assign(new Error("A conexão com a GCA venceu. Clique em “Reconectar”."), { reconectar: true });
+        const r = await chamarV3(caminho, consulta, repo);
+        if (!r.ok && (r.motivo === "nao_conectado" || r.motivo === "venceu")) throw Object.assign(new Error(`A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`), { reconectar: true });
         await pausa(500);
         out.passos.push(r.ok ? { rotulo, caminho, status: 200 } : { rotulo, caminho, status: r.status ?? 0, motivo: r.motivo, mensagem: r.mensagem });
         return r;

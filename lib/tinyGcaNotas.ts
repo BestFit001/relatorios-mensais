@@ -1,7 +1,9 @@
-// Leitura das notas fiscais da GCA (API v3) e gravação na tabela gca_notas. SÓ SERVIDOR.
+// Leitura das notas fiscais de uma conta do Tiny (API v3: GCA ou Best Fit) e gravação na tabela de notas dela (gca_notas / best_notas). SÓ SERVIDOR.
+// A leitura é sempre de UM mês (o atual, por padrão): notas de meses anteriores ficam como já foram guardadas.
 import { supabaseServidor } from "./concorrentes/servidor";
 import { linhaDaNota, SITUACOES_NOTA, type NotaGca } from "./tinyGca";
-import { chamarV3 } from "./tinyV3";
+import { chamarV3, repositorioDa } from "./tinyV3";
+import { CONTAS, mesAtual, periodoDoMes, type ContaTiny } from "./contasTiny";
 import { faturadosDasNotas, ORIGEM_NOTA_GCA, planejarFaturados, type FaturadoExistente } from "./notasNosFaturados";
 
 export const POR_PAGINA_NOTAS = 100;
@@ -19,31 +21,47 @@ export const daLinha = (r: any): NotaGca => ({
 /** Data (AAAA-MM-DD) de N dias atrás, no horário de Brasília. */
 export const diasAtras = (n: number) => new Date(Date.now() - n * 864e5 - 3 * 36e5).toISOString().slice(0, 10);
 
-/** Lê UMA página de GET /notas (a partir de `desde`, se informado) e grava/atualiza no banco. */
-export async function sincronizarPaginaNotas(offset: number, desde?: string): Promise<ResultadoPagina> {
-  const consulta: Record<string, string | number> = { limit: POR_PAGINA_NOTAS, offset };
-  if (desde) consulta.dataInicial = desde;
-  const r = await chamarV3("/notas", consulta);
+const proximoMes = (ano: number, mes: number) => (mes === 12 ? { ano: ano + 1, mes: 1 } : { ano, mes: mes + 1 });
+const inicioDoMes = (ano: number, mes: number) => periodoDoMes(ano, mes).inicio;
+
+/** Lê UMA página de GET /notas do mês atual (ou do mês informado) e grava/atualiza no banco. Só entram notas emitidas dentro do mês. */
+export async function sincronizarPaginaNotas(offset: number, conta: ContaTiny = "gca", periodo: { ano: number; mes: number } = mesAtual()): Promise<ResultadoPagina> {
+  const { inicio, fim } = periodoDoMes(periodo.ano, periodo.mes);
+  const consulta: Record<string, string | number> = { limit: POR_PAGINA_NOTAS, offset, dataInicial: inicio, dataFinal: fim };
+  const r = await chamarV3("/notas", consulta, repositorioDa(conta));
   if (!r.ok) return { ok: false, motivo: r.motivo, mensagem: r.mensagem, esperarS: r.esperarS };
   const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
-  const linhas = itens.map(linhaDaNota).filter(Boolean).map((n) => paraLinha(n!));
+  const linhas = itens.map(linhaDaNota).filter((n): n is NotaGca => !!n && n.dataEmissao.slice(0, 10) >= inicio && n.dataEmissao.slice(0, 10) <= fim).map(paraLinha);
   if (linhas.length) {
-    const { error } = await supabaseServidor().from("gca_notas").upsert(linhas, { onConflict: "id" });
+    const { error } = await supabaseServidor().from(CONTAS[conta].tabelas.notas).upsert(linhas, { onConflict: "id" });
     if (error) return { ok: false, motivo: "gravar", mensagem: error.message };
   }
   const total = Number(r.json?.paginacao?.total) || itens.length;
   return { ok: true, lidos: linhas.length, total, proximo: itens.length === POR_PAGINA_NOTAS && offset + itens.length < total ? offset + itens.length : null };
 }
 
-export async function notasSalvas(): Promise<{ notas: NotaGca[]; ultima: string | null }> {
-  const sb = supabaseServidor(); const todas: any[] = [];
+export interface NotasDoMes { notas: NotaGca[]; ultima: string | null; ano: number; mes: number; meses: string[] }
+
+/** Notas guardadas de um mês (o atual, se não vier outro) + a lista de meses (AAAA-MM) que têm notas guardadas, do mais novo ao mais antigo. */
+export async function notasSalvas(conta: ContaTiny = "gca", ano?: number, mes?: number): Promise<NotasDoMes> {
+  const sb = supabaseServidor(); const tabela = CONTAS[conta].tabelas.notas;
+  const hoje = mesAtual(); const a = ano ?? hoje.ano, m = mes ?? hoje.mes;
+  const prox = proximoMes(a, m);
+  const todas: any[] = [];
   for (let de = 0; ; de += 1000) {
-    const { data, error } = await sb.from("gca_notas").select("*").order("id").range(de, de + 999);
+    const { data, error } = await sb.from(tabela).select("*").gte("data_emissao", inicioDoMes(a, m)).lt("data_emissao", inicioDoMes(prox.ano, prox.mes)).order("id").range(de, de + 999);
     if (error) throw new Error("Não consegui ler as notas salvas: " + error.message);
     todas.push(...(data || [])); if (!data || data.length < 1000) break;
   }
-  const notas = todas.map(daLinha).sort((a, b) => (b.dataEmissao || "").localeCompare(a.dataEmissao) || Number(b.numero) - Number(a.numero));
-  return { notas, ultima: todas.reduce((m: string | null, r) => (!m || r.atualizado_em > m ? r.atualizado_em : m), null) };
+  const meses = new Set<string>([`${hoje.ano}-${String(hoje.mes).padStart(2, "0")}`]);
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await sb.from(tabela).select("data_emissao").order("id").range(de, de + 999);
+    if (error) throw new Error("Não consegui ler as notas salvas: " + error.message);
+    (data || []).forEach((r: any) => { const k = String(r.data_emissao || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(k)) meses.add(k); });
+    if (!data || data.length < 1000) break;
+  }
+  const notas = todas.map(daLinha).sort((x, y) => (y.dataEmissao || "").localeCompare(x.dataEmissao) || Number(y.numero) - Number(x.numero));
+  return { notas, ultima: todas.reduce((mx: string | null, r) => (!mx || r.atualizado_em > mx ? r.atualizado_em : mx), null), ano: a, mes: m, meses: Array.from(meses).sort().reverse() };
 }
 
 /** Passa as notas guardadas (gca_notas) para a tabela faturados, para o dashboard e o upload de vendas enxergarem os pedidos faturados pela GCA. Pode rodar quantas vezes quiser. */
