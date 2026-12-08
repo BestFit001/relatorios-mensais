@@ -6,6 +6,7 @@ import { canaisOcultosNoDashboard } from '@/lib/canaisVisiveis';
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formulaRepasse';
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import { herdarConfigDosCanais } from "../../lib/canalBase";
+import { somarLancamentosAds } from '@/lib/resumoCanais';
 
 const TABELAS_SUPABASE = [
   'vendas_canais',
@@ -87,6 +88,17 @@ export default function PainelExecutivoPage() {
           resultado[tabela] = allRows;
         })
       );
+      // investimento lançado no Adsense (manual, planilhas e ML): vale mais que o valor digitado antes em ads_faturamento_canal
+      {
+        const lanc: any[] = [];
+        for (let de = 0; ; de += 1000) {
+          const { data, error } = await supabase.from('ads_campanhas_lancamentos').select('canal, mes_referencia, investimento').range(de, de + 999);
+          if (error || !data) break;
+          lanc.push(...data);
+          if (data.length < 1000) break;
+        }
+        resultado.ads_campanhas_lancamentos = lanc;
+      }
 
       const mapaTarifas: Record<string, number> = {};
       (resultado.tarifas_site || []).forEach((t: any) => {
@@ -276,8 +288,11 @@ export default function PainelExecutivoPage() {
         map.set(k, parseCurrency(a.gasto_ads));
       }
     });
+    somarLancamentosAds(database.ads_campanhas_lancamentos || [], (c) => normalizarTexto(canonizarCanal(c))).forEach((v, k) => {
+      const [canal, iso] = k.split('|'); if (iso === mesRefFormatos.iso) map.set(canal, v);
+    });
     return map;
-  }, [database.ads_faturamento_canal, mesRefFormatos]);
+  }, [database.ads_faturamento_canal, database.ads_campanhas_lancamentos, mesRefFormatos]);
 
   const activeCancelados = useMemo(() => {
     if (!cancelados) return [];

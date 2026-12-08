@@ -113,6 +113,17 @@ export function dataISO(v: any): string {
 }
 
 /** Mês de referência ("2026-11", "11/2026", "novembro de 2026", ou texto que contenha um deles) -> "2026-11"; vazio se não achar. */
+/** Investimento lançado no Adsense (ads_campanhas_lancamentos: manual, planilhas e ML), somado por canal e mês. Chave: `${chaveCanal}|AAAA-MM`. */
+export function somarLancamentosAds(rows: any[], chaveCanal: (canal: any) => string): Map<string, number> {
+  const m = new Map<string, number>();
+  (rows || []).forEach((l: any) => {
+    const iso = isoDoMesRef(l.mes_referencia); const v = Number(l.investimento) || 0;
+    if (!iso || !(v > 0)) return;
+    const k = `${chaveCanal(l.canal)}|${iso}`; m.set(k, (m.get(k) || 0) + v);
+  });
+  return m;
+}
+
 export function isoDoMesRef(v: any): string {
   const t = String(v ?? "").trim().toLowerCase();
   let m = t.match(/(\d{4})-(\d{2})/); if (m) return `${m[1]}-${m[2]}`;
@@ -229,6 +240,8 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
       const iso = isoDoMesRef(a.mes_referencia);
       if (iso) porMes.set(`${normalizarTexto(canonizarCanal(a.canal, canaisOficiais))}|${iso}`, parseCurrency(a.gasto_ads));
     });
+    // o que foi lançado no Adsense (tempo real) vale mais que o valor digitado antes
+    somarLancamentosAds(db.ads_campanhas_lancamentos || [], (c) => normalizarTexto(canonizarCanal(c, canaisOficiais))).forEach((v, k) => porMes.set(k, v));
     porMes.forEach((valor, k) => {
       const [canal, iso] = k.split("|"); const m = mesesP.find((x) => x.iso === iso);
       if (m) adsMap.set(canal, (adsMap.get(canal) || 0) + (valor * m.dias) / m.total);
@@ -239,6 +252,10 @@ export function calcularResumoCanais(db: BancoDash, mesIso: string, agora: Date 
       if (mesRefDb === mesRefFormatos.iso || mesRefDb === mesRefFormatos.barra || mesRefDb === mesRefFormatos.extenso) {
         adsMap.set(normalizarTexto(canonizarCanal(a.canal, canaisOficiais)), parseCurrency(a.gasto_ads));
       }
+    });
+    // o que foi lançado no Adsense (tempo real) vale mais que o valor digitado antes
+    somarLancamentosAds(db.ads_campanhas_lancamentos || [], (c) => normalizarTexto(canonizarCanal(c, canaisOficiais))).forEach((v, k) => {
+      const [canal, iso] = k.split("|"); if (iso === mesRefFormatos.iso) adsMap.set(canal, v);
     });
   }
 

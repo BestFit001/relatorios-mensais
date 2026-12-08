@@ -6,6 +6,7 @@ import { canaisOcultosNoDashboard } from '@/lib/canaisVisiveis';
 import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formulaRepasse';
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import AnaliseAnual from './AnaliseAnual';
+import { somarLancamentosAds } from '@/lib/resumoCanais';
 import { herdarConfigDosCanais } from "../../lib/canalBase";
 
 const TABELAS_SUPABASE = [
@@ -71,6 +72,17 @@ export default function DashboardPage() {
           resultado[tabela] = allRows;
         })
       );
+      // investimento lançado no Adsense (manual, planilhas e ML): vale mais que o valor digitado antes em ads_faturamento_canal
+      {
+        const lanc: any[] = [];
+        for (let de = 0; ; de += 1000) {
+          const { data, error } = await supabase.from('ads_campanhas_lancamentos').select('canal, mes_referencia, investimento').range(de, de + 999);
+          if (error || !data) break;
+          lanc.push(...data);
+          if (data.length < 1000) break;
+        }
+        resultado.ads_campanhas_lancamentos = lanc;
+      }
 
       // Mapeamento direto de Tarifas do Site
       const mapaTarifas: Record<string, number> = {};
@@ -259,8 +271,11 @@ export default function DashboardPage() {
         map.set(k, parseCurrency(a.gasto_ads));
       }
     });
+    somarLancamentosAds(database.ads_campanhas_lancamentos || [], (c) => normalizarTexto(canonizarCanal(c, canaisOficiais))).forEach((v, k) => {
+      const [canal, iso] = k.split('|'); if (iso === mesRefFormatos.iso) map.set(canal, v);
+    });
     return map;
-  }, [database.ads_faturamento_canal, mesRefFormatos, canaisOficiais]);
+  }, [database.ads_faturamento_canal, database.ads_campanhas_lancamentos, mesRefFormatos, canaisOficiais]);
 
   const channelLogos = useMemo(() => {
     const map: Record<string, string> = {};

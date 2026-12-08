@@ -198,13 +198,14 @@ export default function RankingPage() {
     setPronto(true);
     (async () => {
       try {
-        const [tabelas, map, lives] = await Promise.all([
+        const [tabelas, map, lives, adsLanc] = await Promise.all([
           Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
           supabase.from("home_responsaveis_canais").select("*"),
           buscarTudo("vendas_lives_separadas", "id_pedido, canal").catch(() => [] as any[]),
+          buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]),   // investimento lançado no Adsense (manual, planilhas e ML)
         ]);
         setLivesBase(lives);
-        const r: Record<string, any[]> = {}; tabelas.forEach(([t, l]) => { r[t] = l; });
+        const r: Record<string, any[]> = {}; tabelas.forEach(([t, l]) => { r[t] = l; }); r.ads_campanhas_lancamentos = adsLanc;
         setDb(r);
         setMapeamentos(((map.data as any[]) || []).map((m) => ({ email: String(m.email || "").trim().toLowerCase(), canal: String(m.canal || "") })));
         // cadastros: SKUs marcados como cadastrados em cada canal (posição de hoje) e o tamanho do catálogo

@@ -40,11 +40,11 @@ const hojeSP = () => new Date().toLocaleDateString("en-CA", { timeZone: "America
 const dataBR = (iso?: string | null) => (iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "—");
 const nomeDoEmail = (email: string) => nomeDeExibicao(email);
 
-async function buscarTudo(tabela: string): Promise<any[]> {
+async function buscarTudo(tabela: string, colunas = "*"): Promise<any[]> {
   const todas: any[] = [];
   const passo = 1000;
   for (let de = 0; ; de += passo) {
-    const { data, error } = await supabase.from(tabela).select("*").range(de, de + passo - 1);
+    const { data, error } = await supabase.from(tabela).select(colunas).range(de, de + passo - 1);
     if (error || !data) break;
     todas.push(...data);
     if (data.length < passo) break;
@@ -245,12 +245,14 @@ export default function InicioPage() {
 
   const carregarTudo = async () => {
     setCarregando(true);
-    const [tabelas, usuarios] = await Promise.all([
+    const [tabelas, usuarios, adsLanc] = await Promise.all([
       Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
       buscarTudo("usuarios_permissoes"),
+      buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]),   // investimento lançado no Adsense
     ]);
     const resultado: Record<string, any[]> = {};
     tabelas.forEach(([t, linhas]) => { resultado[t] = linhas; });
+    resultado.ads_campanhas_lancamentos = adsLanc;
     setDb(resultado);
     setResolucoes(lerResolucoes(resultado.config_regras_tiny));
     setSemAcaoLinhas(lerSemAcaoLinhas(resultado.config_regras_tiny));
