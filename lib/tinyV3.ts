@@ -15,12 +15,12 @@ export interface DadosConexao { acesso: string; acessoExp: number; renovacao: st
 /** `conta` define de qual aplicativo (Client Secret) vem a chave que cifra os tokens; sem ela vale a GCA. */
 export interface Repositorio { conta?: ContaTiny; ler(): Promise<string | null>; gravar(texto: string): Promise<void> }
 
-/** Variável da Vercel da conta. A GCA usa os nomes de sempre; a Best Fit aceita Client_ID_V3_BEST / Client_Secret_V3_BEST ou qualquer nome parecido que tenha "best". */
+/** Variável da Vercel da conta. A GCA usa os nomes de sempre; a Best Fit aceita Client_ID_V3_BEST / Client_Secret_V3_BEST ou qualquer nome parecido que tenha "best" (maiúsculas e "Cliente" no lugar de "Client" também valem). */
 function variavel(conta: ContaTiny, tipo: "id" | "segredo"): string {
   const exata = process.env[CONTAS[conta].variaveis[tipo]];
   if (exata) return exata;
   if (conta === "gca") return "";
-  const padrao = tipo === "id" ? /client[_-]?id/i : /client[_-]?secret/i;
+  const padrao = tipo === "id" ? /client[e]?[_-]?id/i : /client[e]?[_-]?secret/i;
   for (const [k, v] of Object.entries(process.env)) if (v && padrao.test(k) && /best/i.test(k)) return v;
   return "";
 }
