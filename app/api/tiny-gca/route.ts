@@ -33,20 +33,22 @@ function caminhos(o: any, prefixo = "", nivel = 0): string[] {
   });
 }
 
-async function podeVer(email: any, conta: ContaTiny): Promise<boolean> {
+async function podeVer(email: any, conta: ContaTiny, tambem?: string): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return false;
   const { data } = await supabase.from("usuarios_permissoes").select("email,perfil,paginas_permitidas").ilike("email", e).limit(1);
   const u = (data as any[])?.[0];
   if (!u) return false;
-  return acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && u.paginas_permitidas.includes(CONTAS[conta].rota));
+  return acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && (u.paginas_permitidas.includes(CONTAS[conta].rota) || (!!tambem && u.paginas_permitidas.includes(tambem))));
 }
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
   const conta = contaDe(c?.conta); const info = CONTAS[conta]; const repo = repositorioDa(conta);
-  if (!(await podeVer(c?.email, conta))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
   const acao = String(c?.acao || "");
+  // a ficha técnica (IA) fica em Correção de anúncios: quem tem essa página também usa as ações dela, sem precisar do mapa
+  const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : undefined;
+  if (!(await podeVer(c?.email, conta, daFicha))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
 
   try {
     if (acao === "status") {

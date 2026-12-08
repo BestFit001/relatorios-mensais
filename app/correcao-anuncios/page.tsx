@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
 import Navbar from "../components/Navbar";
+import EditarFichaTiny from "../components/EditarFichaTiny";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
 import { descobrirLinhas } from "../../lib/estampa";
 import { conteudoPeloModelo } from "../../lib/comparacaoModelos";
@@ -33,6 +34,7 @@ const ROTULOS_OPCOES: { campo: keyof OpcoesCorrecao; nome: string; dica: string 
 const resumo = (t: string, n = 90) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
 
 export default function CorrecaoAnunciosPage() {
+  const [aba, setAba] = useState<"planilha" | "ficha">("planilha");
   const [planilha, setPlanilha] = useState<Planilha | null>(null);
   const [msg, setMsg] = useState("");
   const [opcoes, setOpcoes] = useState<OpcoesCorrecao>(OPCOES_PADRAO);
@@ -173,6 +175,15 @@ export default function CorrecaoAnunciosPage() {
           </p>
         </div>
 
+        <div className="flex flex-wrap gap-2" data-abas-correcao>
+          {([["planilha", "Planilha do Tiny"], ["ficha", "Editar ficha técnica (IA)"]] as const).map(([id, nome]) => (
+            <button key={id} type="button" data-aba-correcao={id} onClick={() => setAba(id)} className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer border ${aba === id ? "bg-purple-700 border-purple-500 text-white" : "bg-[#131625] border-gray-800 text-gray-300 hover:bg-gray-800"}`}>{nome}</button>
+          ))}
+        </div>
+
+        {aba === "ficha" && <EditarFichaTiny />}
+
+        {aba === "planilha" && (<>
         {msg && <div data-corr-msg className="bg-amber-950/40 border border-amber-800/60 text-amber-200 text-sm rounded-xl p-4">{msg}</div>}
         {ocupado && <div data-corr-ocupado className="bg-purple-950/40 border border-purple-800/60 text-purple-200 text-sm rounded-xl p-4">{ocupado}</div>}
 
@@ -261,6 +272,7 @@ export default function CorrecaoAnunciosPage() {
             </div>
           </div>
         )}
+        </>)}
       </div>
 
       {escolha && (
