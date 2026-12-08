@@ -86,17 +86,28 @@ export async function trocarCodigo(codigo: string, redirect: string): Promise<Da
 }
 
 export type ResultadoToken = { token: string; dados: DadosConexao } | { erro: "nao_conectado" | "venceu" };
-/** Token de acesso válido: renova sozinho quando está para vencer. "venceu" = a renovação também expirou; é preciso conectar de novo. */
-export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forcarRenovar = false): Promise<ResultadoToken> {
+let renovacaoEmCurso: Promise<ResultadoToken> | null = null;
+/**
+ * Token de acesso válido: renova sozinho quando está para vencer. "venceu" = a renovação também expirou; é preciso conectar de novo.
+ * Cada renovação emite um refresh token novo e invalida o anterior, então duas renovações ao mesmo tempo se atropelam: aqui uma só renova por vez
+ * (pedidos simultâneos esperam a mesma renovação) e, se outro pedido já renovou depois do token que o Tiny recusou (`recusado`), usa o token novo.
+ */
+export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forcarRenovar = false, recusado?: string): Promise<ResultadoToken> {
   const d = await lerConexao(repo);
   if (!d) return { erro: "nao_conectado" };
   if (!forcarRenovar && d.acessoExp - Date.now() > MARGEM_MS) return { token: d.acesso, dados: d };
+  if (forcarRenovar && recusado && d.acesso !== recusado && d.acessoExp - Date.now() > MARGEM_MS) return { token: d.acesso, dados: d };
   if (!d.renovacao || d.renovacaoExp <= Date.now()) return { erro: "venceu" };
-  try {
-    const novo = paraDados(await pedirToken({ grant_type: "refresh_token", refresh_token: d.renovacao }), d);
-    await guardarConexao(novo, repo);
-    return { token: novo.acesso, dados: novo };
-  } catch { return { erro: "venceu" }; }
+  if (renovacaoEmCurso) return renovacaoEmCurso;
+  renovacaoEmCurso = (async (): Promise<ResultadoToken> => {
+    try {
+      const novo = paraDados(await pedirToken({ grant_type: "refresh_token", refresh_token: d.renovacao }), d);
+      await guardarConexao(novo, repo);
+      return { token: novo.acesso, dados: novo };
+    } catch { return { erro: "venceu" }; }
+    finally { renovacaoEmCurso = null; }
+  })();
+  return renovacaoEmCurso;
 }
 
 // ---------------------------------------------------------------- chamadas à API
@@ -107,9 +118,13 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
     if ("erro" in t) return { ok: false, motivo: t.erro };
     const q = new URLSearchParams(Object.entries(consulta).map(([k, v]) => [k, String(v)]));
     const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { headers: { Authorization: `Bearer ${t.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
-    if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true); continue; }
+    if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true, t.token); continue; }
     // 401 depois de renovar o token = o aplicativo não tem permissão para esse módulo (não é conexão vencida)
-    if (r.status === 401) return { ok: false, motivo: "sem_acesso", status: 401, mensagem: "O aplicativo não tem permissão de leitura neste módulo do Tiny." };
+    if (r.status === 401) {
+      const corpo: any = await r.json().catch(() => null);
+      const detalhe = String(corpo?.mensagem || corpo?.message || corpo?.detail || corpo?.error_description || corpo?.error || "").slice(0, 200);
+      return { ok: false, motivo: "sem_acesso", status: 401, mensagem: `O Tiny recusou o acesso (401)${detalhe ? ": " + detalhe : ""}.` };
+    }
     if (r.status === 429) return { ok: false, motivo: "limite", status: 429, esperarS: Number(r.headers.get("retry-after")) || 60 };
     const json = await r.json().catch(() => null);
     if (!r.ok) return { ok: false, motivo: "erro", status: r.status, mensagem: String(json?.mensagem || json?.message || json?.detail || `HTTP ${r.status}`).slice(0, 300) };

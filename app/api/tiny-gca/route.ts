@@ -125,7 +125,7 @@ export async function POST(req: Request) {
       if (r.ok) return json(r);
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60, feitos: r.feitos });
       if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
-      if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Estoque. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
+      if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Se você não mudou as permissões do aplicativo no Tiny, a conexão é que precisa ser refeita: clique em “Reconectar”. Se mudou, confira a permissão de Leitura em Estoque.` }, 403);
       return json({ erro: `Não consegui ler o estoque (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
 
@@ -143,7 +143,7 @@ export async function POST(req: Request) {
       }
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
       if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
-      if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Notas Fiscais. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);
+      if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Se você não mudou as permissões do aplicativo no Tiny, a conexão é que precisa ser refeita: clique em “Reconectar”. Se mudou, confira a permissão de Leitura em Notas Fiscais.` }, 403);
       return json({ erro: `Não consegui atualizar as notas (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
     }
 
