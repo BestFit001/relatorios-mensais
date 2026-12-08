@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { resumirLives, type ItemResumoLive } from "@/lib/livesResumo";
 import GraficoEquilibrio from "./GraficoEquilibrio";
-import { calcularRoi, formatarRoi } from "@/lib/roi";
+import { calcularRoas, calcularRoi, formatarRoas, formatarRoi } from "@/lib/roi";
 import { serieEquilibrio, vinculoNoMes, type VendaDia } from "@/lib/equilibrioLives";
 import {
   CAMPO_ADMISSAO, PREFIXO_RH, REGIMES, aplicarRegime, calcularCustoColaboradora, campoRh, lerTodosRh, parametrosDoMes, resultadoComColaboradora, serializarParams,
@@ -117,7 +117,9 @@ export default function CustoColaboradora({ itens, metricasLives, percentualImpo
   const lvMes = useMemo(() => metricaDoMes(metricasLives, mes), [metricasLives, mes]);
   const custoLives = lvMes.tem ? lvMes.custo : 0;
   const resumo = useMemo(() => resumirLives(doMes, custoLives), [doMes, custoLives]);
-  const roiLives = lvMes.tem ? calcularRoi(resumo.totalVenda, custoLives) : null;   // valor bruto das vendas ÷ custo de Ads das lives
+  // ROAS = valor das vendas ÷ custo de Ads das lives; ROI = liquidez do relatório (já depois do custo das lives) ÷ custo de Ads das lives
+  const roasLives = lvMes.tem ? calcularRoas(resumo.totalVenda, custoLives) : null;
+  const roiLives = lvMes.tem ? calcularRoi(resumo.totalLiquidez, custoLives) : null;
   // quanto do mês ela esteve registrada (calendário do mês): salário, 13º, férias e encargos são proporcionais
   const vinc = useMemo(() => vinculoNoMes(mes, admissao), [mes, admissao]);
   const custo = useMemo(() => calcularCustoColaboradora(params, vinc.fator), [params, vinc.fator]);
@@ -227,7 +229,8 @@ export default function CustoColaboradora({ itens, metricasLives, percentualImpo
         <Cartao titulo={`Impostos (${percentualImposto}%)`} valor={`- ${moeda(resumo.totalImposto)}`} cor="text-amber-400" />
         <Cartao titulo={`Comissão Vend. (${percentualComissao}%)`} valor={`- ${moeda(resumo.totalComissaoVendedora)}`} cor="text-indigo-400" />
         <Cartao titulo="Custo de Lives" valor={lvMes.tem ? `- ${moeda(custoLives)}` : "— (sem planilha de Ads neste mês)"} cor="text-cyan-400" />
-        <Cartao titulo="ROI (vendas ÷ custo de lives)" valor={lvMes.tem ? formatarRoi(roiLives) : "—"} cor="text-indigo-300" />
+        <Cartao titulo="ROAS (vendas ÷ custo de lives)" valor={formatarRoas(roasLives)} cor="text-indigo-300" />
+        <Cartao titulo="ROI (liquidez ÷ custo de lives)" valor={formatarRoi(roiLives)} cor={(roiLives ?? 0) < 0 ? "text-rose-400" : "text-indigo-300"} />
         <div data-colab-liquidez-relatorio><Cartao titulo="Liquidez do relatório" valor={moeda(final.liquidezRelatorio)} cor="text-emerald-400" detalhe="após custo das lives, antes da colaboradora" destaque /></div>
       </div>
 

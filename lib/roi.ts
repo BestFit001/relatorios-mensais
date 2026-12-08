@@ -1,10 +1,13 @@
-// ROI de anúncios: valor bruto ÷ investimento (ex.: 15.900,48 ÷ 793,50 = 20,04). Aparece como "20,04%" em todas as telas.
-// Uma só definição para o app inteiro; sem investimento não há ROI (null).
-export const calcularRoi = (bruto: number, investimento: number): number | null => (investimento > 0 ? (Number(bruto) || 0) / investimento : null);
+// Padrão de mercado para anúncios:
+//  ROAS = receita bruta ÷ investimento (em "x": quantos reais vendidos para cada R$ 1 investido). Ex.: 15.900,48 ÷ 793,50 = 20,04x.
+//  ROI  = (lucro − investimento) ÷ investimento, em %. Nas telas o "lucro após anúncio" (margem líquida/liquidez) já vem com o anúncio descontado,
+//         então ROI = lucro após anúncio ÷ investimento × 100: quanto sobrou de lucro para cada R$ 1 investido.
+// Sem investimento não há razão (null).
+export const calcularRoas = (receita: number, investimento: number): number | null => (investimento > 0 ? (Number(receita) || 0) / investimento : null);
+export const calcularRoi = (lucroAposAds: number, investimento: number): number | null => (investimento > 0 ? ((Number(lucroAposAds) || 0) / investimento) * 100 : null);
 
-/** "20,04%" (duas casas). Vazio/NaN viram "—". */
-export const formatarRoi = (v: number | null | undefined): string =>
-  v === null || v === undefined || !Number.isFinite(v) ? "—" : `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
-
-/** Com ROI abaixo de 1 o valor bruto nem cobre o investimento. */
-export const roiCobreInvestimento = (v: number | null | undefined): boolean => v !== null && v !== undefined && v >= 1;
+const ok = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
+/** "20,04x" */
+export const formatarRoas = (v: number | null | undefined): string => (ok(v) ? `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x` : "—");
+/** "150,0%" (negativo com "-") */
+export const formatarRoi = (v: number | null | undefined): string => (ok(v) ? `${v < 0 ? "-" : ""}${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : "—");

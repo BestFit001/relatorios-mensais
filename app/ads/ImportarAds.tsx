@@ -3,7 +3,7 @@
 // anúncio, busca o custo e calcula a margem líquida por produto (com paginação). As colunas vêm da aba Configurações.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
-import { formatarRoi } from "../../lib/roi";
+import { calcularRoas, calcularRoi, formatarRoas, formatarRoi } from "../../lib/roi";
 import { supabase } from "../../lib/supabase";
 import {
   calcularProdutos, consolidarProdutos, numeroBR, padraoDoCanal, lerCampanha, lerCatalogo, mesDoNomeDoArquivo, recalcularProduto, totalizar,
@@ -45,7 +45,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
   // tabela
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<"todos" | "negativos" | "sem_custo">("todos");
-  const [ordem, setOrdem] = useState<"receita" | "margemRs" | "margemPct" | "investimento" | "roi" | "pedidos">("receita");
+  const [ordem, setOrdem] = useState<"receita" | "margemRs" | "margemPct" | "investimento" | "roas" | "roi" | "pedidos">("receita");
   const [porPagina, setPorPagina] = useState(10);
   const [pagina, setPagina] = useState(1);
   const [aberto, setAberto] = useState<string | null>(null);
@@ -238,7 +238,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
       if (!q) return true;
       return p.produto.toLowerCase().includes(q) || p.idProduto.includes(q) || p.skus.some((s) => s.toLowerCase().includes(q));
     });
-    const val = (p: ProdutoCalculado) => (ordem === "roi" ? p.roiPlataforma : (p as any)[ordem]);
+    const val = (p: ProdutoCalculado) => (ordem === "roas" ? calcularRoas(p.receita, p.investimento) ?? -1 : ordem === "roi" ? calcularRoi(p.margemRs, p.investimento) ?? -1e9 : (p as any)[ordem]);
     l = [...l].sort((a, b) => val(b) - val(a));
     return l;
   }, [atual, busca, filtro, ordem]);
@@ -329,19 +329,19 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
             <div className="mb-5 overflow-x-auto border border-slate-800 rounded-xl" data-geral-campanhas>
               <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
                 <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
-                  <tr><th className="p-3">Campanha</th><th className="p-3 text-right">Produtos</th><th className="p-3 text-right">Pedidos</th><th className="p-3 text-right">Receita</th><th className="p-3 text-right">Invest.</th><th className="p-3 text-right">ROI</th><th className="p-3 text-right">Margem R$</th></tr>
+                  <tr><th className="p-3">Campanha</th><th className="p-3 text-right">Produtos</th><th className="p-3 text-right">Pedidos</th><th className="p-3 text-right">Receita</th><th className="p-3 text-right">Invest.</th><th className="p-3 text-right" title="Receita bruta ÷ investimento">ROAS</th><th className="p-3 text-right" title="Margem líquida ÷ investimento">ROI</th><th className="p-3 text-right">Margem R$</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {resumoPorCampanha.map((r) => (
                     <tr key={r.id} data-geral-linha={r.id} onClick={() => setSelecionada(r.id)} className="hover:bg-slate-800/40 cursor-pointer" title="Abrir só esta campanha">
                       <td className="p-3 font-bold text-slate-100">{rotuloCampanha({ id: r.id, nome: r.nome })}</td>
                       <td className="p-3 text-right">{r.t.produtos}</td><td className="p-3 text-right">{NUM(r.t.pedidos)}</td><td className="p-3 text-right">{R$(r.t.receita)}</td><td className="p-3 text-right">{R$(r.t.investimento)}</td>
-                      <td className="p-3 text-right">{formatarRoi(r.t.roi)}</td><td className={`p-3 text-right font-bold ${r.t.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(r.t.margemRs)}</td>
+                      <td className="p-3 text-right">{formatarRoas(r.t.roas)}</td><td className="p-3 text-right">{formatarRoi(r.t.roi)}</td><td className={`p-3 text-right font-bold ${r.t.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(r.t.margemRs)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot className="bg-slate-950 border-t border-slate-700 font-bold text-slate-100">
-                  <tr><td className="p-3">Geral (soma)</td><td className="p-3 text-right">{totais.produtos}</td><td className="p-3 text-right">{NUM(totais.pedidos)}</td><td className="p-3 text-right">{R$(totais.receita)}</td><td className="p-3 text-right">{R$(totais.investimento)}</td><td className="p-3 text-right">{formatarRoi(totais.roi)}</td><td className={`p-3 text-right ${totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(totais.margemRs)}</td></tr>
+                  <tr><td className="p-3">Geral (soma)</td><td className="p-3 text-right">{totais.produtos}</td><td className="p-3 text-right">{NUM(totais.pedidos)}</td><td className="p-3 text-right">{R$(totais.receita)}</td><td className="p-3 text-right">{R$(totais.investimento)}</td><td className="p-3 text-right">{formatarRoas(totais.roas)}</td><td className="p-3 text-right">{formatarRoi(totais.roi)}</td><td className={`p-3 text-right ${totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{R$(totais.margemRs)}</td></tr>
                 </tfoot>
               </table>
             </div>
@@ -349,7 +349,8 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-6" data-resumo-campanha>
             {card("Investimento", R$(totais.investimento), cfg.incluirAfiliado ? "custo + afiliados" : "só o custo do anúncio (sem afiliados)")}
             {card("Receita bruta", R$(totais.receita))}
-            {card("ROI", formatarRoi(totais.roi), "receita bruta ÷ investimento")}
+            {card("ROAS", formatarRoas(totais.roas), "receita bruta ÷ investimento")}
+            {card("ROI", formatarRoi(totais.roi), "margem líquida ÷ investimento", totais.roi >= 0 ? "text-emerald-400" : "text-rose-400")}
             {card("Margem líquida", R$(totais.margemRs), PCT(totais.margemPct) + " da receita", totais.margemRs >= 0 ? "text-emerald-400" : "text-rose-400")}
             {card("Pedidos", NUM(totais.pedidos))}
             {card("Produtos", String(totais.produtos), totais.semCusto + totais.semAnuncio > 0 ? `${totais.semCusto + totais.semAnuncio} com custo/SKU em falta` : "todos com custo", totais.semCusto + totais.semAnuncio > 0 ? "text-amber-300" : "text-white")}
@@ -362,7 +363,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
             </select>
             <select data-ordem value={ordem} onChange={(e) => setOrdem(e.target.value as any)} className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none cursor-pointer">
               <option value="receita">Ordenar: maior receita</option><option value="margemRs">Ordenar: maior margem (R$)</option><option value="margemPct">Ordenar: maior margem (%)</option>
-              <option value="investimento">Ordenar: maior investimento</option><option value="roi">Ordenar: maior ROI</option><option value="pedidos">Ordenar: mais pedidos</option>
+              <option value="investimento">Ordenar: maior investimento</option><option value="roas">Ordenar: maior ROAS</option><option value="roi">Ordenar: maior ROI</option><option value="pedidos">Ordenar: mais pedidos</option>
             </select>
             <div className="ml-auto flex items-center gap-2 text-xs text-slate-400">
               <span>Por página</span>
@@ -377,12 +378,12 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
               <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="p-3 min-w-[260px]">Produto</th><th className="p-3">SKU seller</th><th className="p-3 text-right">Pedidos</th><th className="p-3 text-right">Receita</th>
-                  <th className="p-3 text-right">PDV</th><th className="p-3 text-right">Invest.</th><th className="p-3 text-right">ROI</th><th className="p-3 text-right">Custo unit.</th><th className="p-3 text-right">Custo prod.</th>
+                  <th className="p-3 text-right">PDV</th><th className="p-3 text-right">Invest.</th><th className="p-3 text-right" title="Receita bruta ÷ investimento">ROAS</th><th className="p-3 text-right" title="Margem líquida ÷ investimento">ROI</th><th className="p-3 text-right">Custo unit.</th><th className="p-3 text-right">Custo prod.</th>
                   <th className="p-3 text-right">Imposto</th><th className="p-3 text-right">Tarifa</th><th className="p-3 text-right">Embal.</th><th className="p-3 text-right">Margem R$</th><th className="p-3 text-right">Margem %</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {visiveis.length === 0 && <tr><td colSpan={14} className="p-6 text-center text-slate-500">Nenhum produto com esse filtro.</td></tr>}
+                {visiveis.length === 0 && <tr><td colSpan={15} className="p-6 text-center text-slate-500">Nenhum produto com esse filtro.</td></tr>}
                 {visiveis.map((p) => {
                   const k = p.idProduto;
                   return (
@@ -397,7 +398,8 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
                         <td className="p-3 text-right">{R$(p.receita)}</td>
                         <td className="p-3 text-right text-slate-400">{R$(p.pdv)}</td>
                         <td className="p-3 text-right">{R$(p.investimento)}</td>
-                        <td className="p-3 text-right">{formatarRoi(p.roiPlataforma)}</td>
+                        <td className="p-3 text-right">{formatarRoas(calcularRoas(p.receita, p.investimento))}</td>
+                        <td className="p-3 text-right">{formatarRoi(calcularRoi(p.margemRs, p.investimento))}</td>
                         <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
                           {p.semCustoBase || p.custoManual ? (
                             <input data-custo-manual={k} inputMode="decimal" placeholder="informar" title={p.custoManual ? "Custo informado à mão" : "Sem custo na base: informe o custo unitário"}
@@ -414,7 +416,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
                       </tr>
                       {aberto === k && (
                         <tr data-produto-detalhe={k} className="bg-slate-950/60">
-                          <td colSpan={14} className="p-4 whitespace-normal">
+                          <td colSpan={15} className="p-4 whitespace-normal">
                             <div className="text-[11px] text-slate-400 mb-1">SKUs do vendedor deste anúncio ({p.skus.length}) · custo unitário usado{p.custoManual ? " (informado à mão)" : ` (SKU ${p.sku})`}: <strong className="text-slate-200">{R$(p.custoUnit)}</strong> · custo de afiliados: {R$(p.custoAfiliado)}{cfg.incluirAfiliado ? "" : " (fora do investimento)"}</div>
                             <div className="flex flex-wrap items-center gap-2 mb-2" onClick={(e) => e.stopPropagation()}>
                               <label className="text-[11px] text-slate-400">{p.custoManual ? "Custo informado à mão (R$):" : "Informar custo à mão (substitui o da base) (R$):"}</label>

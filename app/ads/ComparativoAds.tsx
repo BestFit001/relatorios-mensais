@@ -1,9 +1,9 @@
 "use client";
 // Adsense > (canal) > Atual vs anterior: compara CADA campanha com o envio anterior DELA MESMA (nunca uma campanha com outra),
-// produto a produto (investido, arrecadado e ROI). A visão "Geral" soma só as campanhas que têm atual e anterior.
+// produto a produto (investido, arrecadado e ROAS). A visão "Geral" soma só as campanhas que têm atual e anterior.
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { formatarRoi } from "../../lib/roi";
+import { formatarRoas } from "../../lib/roi";
 import { padraoDoCanal, type CfgAdsCanal } from "../../lib/adsImport";
 import { apagarEnvioComparativo, carregarCfgAds, carregarComparativoCampanhas, somarSnapshots, slugCanal, type CmpCampanha, type Snapshot } from "../../lib/adsImportDb";
 
@@ -237,7 +237,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
           <div className="overflow-x-auto border border-slate-800 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
-                <tr><th className="p-3">Campanha</th><th className="p-3 text-right">Investido</th><th className="p-3 text-right">Arrecadado</th><th className="p-3 text-right">ROI</th></tr>
+                <tr><th className="p-3">Campanha</th><th className="p-3 text-right">Investido</th><th className="p-3 text-right">Arrecadado</th><th className="p-3 text-right">ROAS</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {resumoCamp.map((r) => (
@@ -245,7 +245,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
                     <td className="p-3 font-bold text-slate-100">{rotuloCamp(r.c)}</td>
                     {cel(r.invAnt, r.invAtu, R$, null)}
                     {cel(r.recAnt, r.recAtu, R$)}
-                    {cel(r.roiAnt, r.roiAtu, (v) => formatarRoi(v))}
+                    {cel(r.roiAnt, r.roiAtu, (v) => formatarRoas(v))}
                   </tr>
                 ))}
               </tbody>
@@ -258,7 +258,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4" data-cmp-resumo>
           {dv("Investido", R$(tot.invAnt), R$(tot.invAtu), tot.invAtu - tot.invAnt, pctVar(tot.invAnt, tot.invAtu), null)}
           {dv("Arrecadado", R$(tot.recAnt), R$(tot.recAtu), tot.recAtu - tot.recAnt, pctVar(tot.recAnt, tot.recAtu), true)}
-          {dv("ROI", formatarRoi(roiAnt), formatarRoi(roiAtu), roiAtu - roiAnt, pctVar(roiAnt, roiAtu), true)}
+          {dv("ROAS", formatarRoas(roiAnt), formatarRoas(roiAtu), roiAtu - roiAnt, pctVar(roiAnt, roiAtu), true)}
           {dv("Pedidos", NUM(tot.pedAnt), NUM(tot.pedAtu), tot.pedAtu - tot.pedAnt, pctVar(tot.pedAnt, tot.pedAtu), true)}
         </div>
         <div className="flex flex-wrap gap-2 mb-5 text-[11px] font-bold" data-cmp-contagem>
@@ -276,7 +276,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
             <option value="variacao">Ordenar: maior crescimento</option><option value="queda">Ordenar: maior queda</option><option value="receita">Ordenar: mais arrecadado (atual)</option><option value="investimento">Ordenar: mais investido (atual)</option>
           </select>
           <select data-cmp-medida value={medida} onChange={(e) => setMedida(e.target.value as any)} title="O que define crescimento ou queda" className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none cursor-pointer">
-            <option value="roi">Desempenho medido pelo ROI</option><option value="receita">Desempenho medido pelo arrecadado</option>
+            <option value="roi">Desempenho medido pelo ROAS</option><option value="receita">Desempenho medido pelo arrecadado</option>
           </select>
           <div className="ml-auto flex items-center gap-2 text-xs text-slate-400">
             <span>Por página</span>
@@ -285,12 +285,12 @@ export default function ComparativoAds({ canal }: { canal: string }) {
             </select>
           </div>
         </div>
-        <p className="text-[10px] text-slate-500 mb-3">Crescimento ou queda = variação de mais de 1% {medida === "roi" ? "no ROI (arrecadado ÷ investido)" : "no valor arrecadado"} entre a planilha anterior e a atual.</p>
+        <p className="text-[10px] text-slate-500 mb-3">Crescimento ou queda = variação de mais de 1% {medida === "roi" ? "no ROAS (arrecadado ÷ investido)" : "no valor arrecadado"} entre a planilha anterior e a atual.</p>
 
         <div className="overflow-x-auto border border-slate-800 rounded-xl">
           <table className="w-full text-left border-collapse text-xs" data-cmp-tabela>
             <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
-              <tr><th className="p-3 min-w-[260px]">Produto</th><th className="p-3 text-right">Investido</th><th className="p-3 text-right">Arrecadado</th><th className="p-3 text-right">ROI</th><th className="p-3 text-right">Variação</th><th className="p-3">Situação</th></tr>
+              <tr><th className="p-3 min-w-[260px]">Produto</th><th className="p-3 text-right">Investido</th><th className="p-3 text-right">Arrecadado</th><th className="p-3 text-right">ROAS</th><th className="p-3 text-right">Variação</th><th className="p-3">Situação</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {visiveis.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Nenhum produto com esse filtro.</td></tr>}
@@ -299,7 +299,7 @@ export default function ComparativoAds({ canal }: { canal: string }) {
                   <td className="p-3"><div className="font-bold text-slate-100 whitespace-normal line-clamp-2 max-w-[340px]">{l.nome}</div><div className="text-[10px] text-slate-500">ID {l.id}</div></td>
                   {cel(l.invAnt, l.invAtu, R$, null)}
                   {cel(l.recAnt, l.recAtu, R$)}
-                  {cel(l.roiAnt, l.roiAtu, (v) => formatarRoi(v))}
+                  {cel(l.roiAnt, l.roiAtu, (v) => formatarRoas(v))}
                   <td className={`p-3 text-right font-bold ${l.situacao === "queda" ? "text-rose-400" : l.situacao === "crescimento" ? "text-emerald-400" : "text-slate-400"}`}>{l.situacao === "novo" || l.situacao === "saiu" ? "—" : `${sinal(l.variacao)}${NUM(l.variacao)}%`}</td>
                   <td className="p-3"><span className={`px-2.5 py-1 rounded-full border text-[10px] font-bold whitespace-nowrap ${COR[l.situacao]}`}>{ROTULO[l.situacao]}</span></td>
                 </tr>

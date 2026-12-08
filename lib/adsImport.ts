@@ -282,7 +282,7 @@ export function calcularProdutos(linhas: LinhaCampanha[], o: OpcoesCalculo): Pro
       campanhaId: l.campanhaId, campanhaNome: l.campanhaNome, idProduto: l.idProduto || l.idSku, produto: l.produto || nomeCat,
       skus, skusComCusto: comCusto, sku: skuCusto || skus[0] || "",
       pedidos, receita, pdv, investimentoAnuncio: l.investimento, investimento: l.investimento, custoAfiliado: l.custoAfiliado,
-      roiPlataforma: l.investimento > 0 ? receita / l.investimento : 0,   // ROI = receita bruta ÷ investimento (a coluna ROI da planilha não é usada)
+      roiPlataforma: l.roiPlanilha || (l.investimento > 0 ? receita / l.investimento : 0),
       custoBase, custoUnit: custoBase, custoProduto: 0, imposto: 0, tarifa: 0, embalagem: 0, frete: 0, margemRs: 0, margemPct: 0, status: "ok",
     };
     return recalcularProduto(bruto, { canal: o.canal, regras: o.regras, cfg: o.cfg, custosManuais: o.custosManuais });
@@ -291,10 +291,10 @@ export function calcularProdutos(linhas: LinhaCampanha[], o: OpcoesCalculo): Pro
 
 export type TotaisCampanha = {
   produtos: number; pedidos: number; receita: number; investimento: number; custoProduto: number; imposto: number; tarifa: number; embalagem: number; frete: number;
-  margemRs: number; margemPct: number; roi: number; semCusto: number; semAnuncio: number;
+  margemRs: number; margemPct: number; roas: number; roi: number; semCusto: number; semAnuncio: number;
 };
 export function totalizar(ps: ProdutoCalculado[]): TotaisCampanha {
-  const t: TotaisCampanha = { produtos: ps.length, pedidos: 0, receita: 0, investimento: 0, custoProduto: 0, imposto: 0, tarifa: 0, embalagem: 0, frete: 0, margemRs: 0, margemPct: 0, roi: 0, semCusto: 0, semAnuncio: 0 };
+  const t: TotaisCampanha = { produtos: ps.length, pedidos: 0, receita: 0, investimento: 0, custoProduto: 0, imposto: 0, tarifa: 0, embalagem: 0, frete: 0, margemRs: 0, margemPct: 0, roas: 0, roi: 0, semCusto: 0, semAnuncio: 0 };
   for (const p of ps) {
     t.pedidos += p.pedidos; t.receita += p.receita; t.investimento += p.investimento; t.custoProduto += p.custoProduto; t.imposto += p.imposto;
     t.tarifa += p.tarifa; t.embalagem += p.embalagem; t.frete += p.frete; t.margemRs += p.margemRs;
@@ -302,7 +302,8 @@ export function totalizar(ps: ProdutoCalculado[]): TotaisCampanha {
     if (p.status === "sem_anuncio") t.semAnuncio++;
   }
   t.margemPct = t.receita > 0 ? t.margemRs / t.receita : 0;
-  t.roi = t.investimento > 0 ? t.receita / t.investimento : 0;
+  t.roas = t.investimento > 0 ? t.receita / t.investimento : 0;                // ROAS = receita bruta ÷ investimento
+  t.roi = t.investimento > 0 ? (t.margemRs / t.investimento) * 100 : 0;        // ROI = margem líquida (já depois do anúncio) ÷ investimento
   return t;
 }
 
