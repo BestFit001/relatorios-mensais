@@ -8,15 +8,31 @@ import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import { SlideFit, type EdicaoSlide } from "../components/SlideCanvas";
 import {
-  LAYOUTS, duplicarSlide, modeloReuniaoMensal, normalizarSlides, novoBloco, novoId, novoSlide, posPadrao,
-  type Bloco, type LayoutSlide, type Slide,
+  FONTES, LAYOUTS, duplicarSlide, modeloReuniaoMensal, normalizarSlides, novoBloco, novoId, novoSlide, posPadrao,
+  type Bloco, type Estilo, type FormatoGrafico, type LayoutSlide, type Slide,
 } from "../../lib/apresentacao";
+import { montarReuniaoMensal, rotuloDoMes } from "../../lib/apresentacaoMes";
+import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
 
 const CHAVE_ATUAL = "bestfit_apresentacao_atual";
 const BUCKET = "anexos";
 
 interface Resumo { id: number; titulo: string }
+
+async function buscarTudo(tabela: string, colunas = "*"): Promise<any[]> {
+  const todas: any[] = [];
+  const passo = 1000;
+  for (let de = 0; ; de += passo) {
+    const { data, error } = await supabase.from(tabela).select(colunas).range(de, de + passo - 1);
+    if (error) throw new Error(`${tabela}: ${error.message}`);
+    if (!data) break;
+    todas.push(...data);
+    if (data.length < passo) break;
+  }
+  return todas;
+}
+const mesAnteriorIso = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 type Aviso = { tipo: "ok" | "erro" | "info"; linhas: string[] } | null;
 
 export default function ApresentacaoTimePage() {
@@ -35,6 +51,8 @@ export default function ApresentacaoTimePage() {
   const [aviso, setAviso] = useState<Aviso>(null);
   const [painelNova, setPainelNova] = useState(false);
   const [nomeNova, setNomeNova] = useState("");
+  const [painelMes, setPainelMes] = useState(false);
+  const [mesGerar, setMesGerar] = useState(mesAnteriorIso);
   const [emTela, setEmTela] = useState(false);
   const palcoRef = useRef<HTMLDivElement>(null);
   const pseudoTelaRef = useRef(false);
@@ -112,6 +130,36 @@ export default function ApresentacaoTimePage() {
     setPainelNova(false); setNomeNova("");
     await abrir(id);
     setSubAba("editar");
+  };
+
+  /** "Gerar apresentação do mês": lê o banco do aplicativo, monta os slides da reunião mensal já preenchidos e abre para editar. */
+  const gerarDoMes = async () => {
+    if (!/^\d{4}-\d{2}$/.test(mesGerar)) return setAviso({ tipo: "erro", linhas: ["Escolha o mês da apresentação."] });
+    if (!confirmarDescarte()) return;
+    setAviso(null);
+    try {
+      setOcupado("Lendo vendas, metas e Ads do banco…");
+      const [tabelas, lanc] = await Promise.all([
+        Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
+        buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs")
+          .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[])),
+      ]);
+      const db: Record<string, any[]> = {};
+      tabelas.forEach(([t, linhas]) => { db[t] = linhas; });
+      db.ads_campanhas_lancamentos = lanc;
+      setOcupado("Montando os slides…");
+      await new Promise((r) => setTimeout(r, 30));   // deixa a mensagem aparecer antes do cálculo pesado
+      const r = montarReuniaoMensal(db, mesGerar);
+      const id = await criar(`Reunião mensal – ${r.mesRotulo}`, r.slides);
+      if (id === null) { setOcupado(null); return; }
+      await abrir(id);
+      setPainelMes(false);
+      setSubAba("editar");
+      setAviso({ tipo: r.avisos.length ? "info" : "ok", linhas: [`Apresentação de ${r.mesRotulo} criada com ${r.slides.length} slides (${r.canais} canais).`, "Tudo é editável: clique num item do slide para mover, redimensionar e formatar (fonte, tamanho, cor). Os textos em vermelho são para você escrever.", ...r.avisos] });
+    } catch (e: any) {
+      setAviso({ tipo: "erro", linhas: ["Não consegui gerar a apresentação: " + (e?.message || String(e))] });
+    }
+    setOcupado(null);
   };
 
   const excluirApresentacao = async () => {
@@ -234,6 +282,19 @@ export default function ApresentacaoTimePage() {
   const voltarAutomatico = () => { if (confirm("Voltar ao layout automático? Os elementos voltam para as posições padrão do slide.")) mudarSlide({ posicoes: undefined }); };
   const mudarBloco = (bi: number, patch: Partial<Bloco>) => mudarSlide({ blocos: atual.blocos.map((b, i) => (i === bi ? ({ ...b, ...patch } as Bloco) : b)) });
 
+  /** Formatação do elemento selecionado (título, subtítulo ou bloco). */
+  const estiloSel: Estilo = (selId && atual?.estilos?.[selId]) || {};
+  const mudarEstilo = (patch: Partial<Estilo>) => {
+    if (!selId || !atual) return;
+    const novo: Estilo = { ...estiloSel, ...patch };
+    (Object.keys(novo) as (keyof Estilo)[]).forEach((k) => { if (novo[k] === undefined) delete novo[k]; });
+    const estilos = { ...(atual.estilos || {}) };
+    if (Object.keys(novo).length) estilos[selId] = novo; else delete estilos[selId];
+    mudarSlide({ estilos: Object.keys(estilos).length ? estilos : undefined });
+  };
+  /** "12.345,67" (com vírgula = formato brasileiro) ou "12345.67" -> número; vazio/ inválido = 0. */
+  const numeroDe = (t: string) => { const x = String(t).trim().replace(/[R$\s%]/g, ""); const n = Number(x.includes(",") ? x.replace(/\./g, "").replace(",", ".") : x); return Number.isFinite(n) ? n : 0; };
+
   const adicionarSlide = (layout: LayoutSlide) => {
     mudar((s) => { const c = s.slice(); c.splice(idxEdit + 1, 0, novoSlide(layout)); return c; });
     setIdxEdit(slides.length === 0 ? 0 : idxEdit + 1);
@@ -331,7 +392,7 @@ export default function ApresentacaoTimePage() {
   return (
     <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
       {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;700&display=swap" />
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&family=Montserrat:wght@300;400;700&family=Roboto:wght@300;400;700&family=Oswald:wght@300;400;700&family=Playfair+Display:wght@400;700&display=swap" />
       <div className="max-w-[98%] mx-auto space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
@@ -346,8 +407,22 @@ export default function ApresentacaoTimePage() {
             <button data-subaba="apresentar" onClick={() => setSubAba("apresentar")} className={abaCls(subAba === "apresentar")}>▶ Apresentar</button>
             <button data-subaba="editar" onClick={() => setSubAba("editar")} className={abaCls(subAba === "editar")}>✏️ Editar conteúdo</button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">{seletor}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setPainelMes(!painelMes)} data-gerar-mes className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">📊 Gerar apresentação do mês</button>
+            {seletor}
+          </div>
         </div>
+
+        {painelMes && (
+          <div className="flex flex-wrap items-end gap-3 bg-slate-900 border border-emerald-900/60 rounded-2xl p-4" data-painel-mes>
+            <div>
+              <label className={rotuloCls}>Mês da reunião</label>
+              <input type="month" value={mesGerar} onChange={(e) => setMesGerar(e.target.value)} data-mes-gerar className={campo + " !w-auto font-bold"} />
+            </div>
+            <button type="button" onClick={gerarDoMes} disabled={!!ocupado} data-confirmar-gerar className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">Gerar {/^\d{4}-\d{2}$/.test(mesGerar) ? rotuloDoMes(mesGerar) : ""}</button>
+            <p className="text-[11px] text-slate-400 flex-1 min-w-[260px]">Cria uma apresentação nova no padrão da reunião mensal (budget anual, resultado do mês e acumulado, quadro por canal, 3 slides por canal, devoluções), com os números do próprio aplicativo. Depois é só editar: textos, números, fonte, cor e posição de cada item. A apresentação atual não é alterada.</p>
+          </div>
+        )}
 
         {(aviso || ocupado) && (
           <div data-aviso className={`p-4 rounded-xl border text-sm font-semibold flex items-start justify-between gap-3 ${
@@ -511,6 +586,50 @@ export default function ApresentacaoTimePage() {
                       </div>
                     )}
 
+                    {atual.layout !== "imagem" && (
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5" data-formatar>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black text-white uppercase tracking-wider">Formatar item</span>
+                          {selId && atual.estilos?.[selId] && <button type="button" className={btnPeq} data-limpar-formato onClick={() => { const e = { ...(atual.estilos || {}) }; delete e[selId]; mudarSlide({ estilos: Object.keys(e).length ? e : undefined }); }}>↺ Limpar</button>}
+                        </div>
+                        {!selId ? (
+                          <p className="text-[11px] text-slate-500">Clique num item do slide (título, subtítulo, métricas, tabela, gráfico, texto…) para mudar fonte, tamanho, cor e alinhamento. Arraste para mover e puxe o quadradinho do canto para redimensionar.</p>
+                        ) : (
+                          <>
+                            <p className="text-[11px] text-indigo-300 font-bold">Selecionado: {selId === "titulo" ? "Título" : selId === "subtitulo" ? "Subtítulo" : (() => { const b = atual.blocos.find((x) => x.id === selId); return b ? ({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso" } as Record<string, string>)[b.tipo] : "item"; })()}</p>
+                            <div>
+                              <label className={rotuloCls}>Fonte</label>
+                              <select value={estiloSel.fonte || ""} onChange={(e) => mudarEstilo({ fonte: e.target.value || undefined })} data-fonte className={campo + " cursor-pointer"} style={{ fontFamily: estiloSel.fonte || undefined }}>
+                                {FONTES.map((f) => <option key={f.nome} value={f.css} style={{ fontFamily: f.css || undefined }}>{f.nome}</option>)}
+                              </select>
+                            </div>
+                            <div className="grid grid-cols-[auto_1fr_auto] items-end gap-1.5">
+                              <button type="button" className={btnPeq + " !py-2"} data-tam-menos onClick={() => mudarEstilo({ tamanho: Math.max(0.3, Math.round(((estiloSel.tamanho ?? 1) - 0.1) * 100) / 100) })}>A−</button>
+                              <div>
+                                <label className={rotuloCls}>Tamanho (%)</label>
+                                <input type="number" min={30} max={400} step={5} value={Math.round((estiloSel.tamanho ?? 1) * 100)} data-tamanho
+                                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) mudarEstilo({ tamanho: Math.min(4, Math.max(0.3, v / 100)) }); }} className={campo} />
+                              </div>
+                              <button type="button" className={btnPeq + " !py-2"} data-tam-mais onClick={() => mudarEstilo({ tamanho: Math.min(4, Math.round(((estiloSel.tamanho ?? 1) + 0.1) * 100) / 100) })}>A+</button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select data-negrito value={estiloSel.negrito === undefined ? "" : estiloSel.negrito ? "1" : "0"} onChange={(e) => mudarEstilo({ negrito: e.target.value === "" ? undefined : e.target.value === "1" })} className="bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-[11px] font-bold text-slate-200 cursor-pointer" title="Peso da letra">
+                                <option value="">Peso padrão</option><option value="1">Negrito</option><option value="0">Normal</option>
+                              </select>
+                              <button type="button" data-italico onClick={() => mudarEstilo({ italico: estiloSel.italico ? undefined : true })} className={btnPeq + " !px-3 !py-1.5 italic " + (estiloSel.italico ? "!bg-indigo-600 !text-white" : "")} title="Itálico">I</button>
+                              <span className="w-px h-5 bg-slate-700 mx-1" />
+                              {(["left", "center", "right"] as const).map((al) => (
+                                <button key={al} type="button" data-alinhar={al} onClick={() => mudarEstilo({ alinhar: estiloSel.alinhar === al ? undefined : al })} className={btnPeq + " !px-2.5 !py-1.5 " + (estiloSel.alinhar === al ? "!bg-indigo-600 !text-white" : "")} title={al === "left" ? "Alinhar à esquerda" : al === "center" ? "Centralizar" : "Alinhar à direita"}>{al === "left" ? "⬅" : al === "center" ? "↔" : "➡"}</button>
+                              ))}
+                              <span className="w-px h-5 bg-slate-700 mx-1" />
+                              <input type="color" value={estiloSel.cor || "#222222"} data-cor onChange={(e) => mudarEstilo({ cor: e.target.value })} className="w-9 h-8 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer p-0.5" title="Cor do texto" />
+                              {estiloSel.cor && <button type="button" className={btnPeq} onClick={() => mudarEstilo({ cor: undefined })} title="Voltar à cor padrão">↺ cor</button>}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
                     {atual.layout === "conteudo" && (
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
@@ -519,7 +638,7 @@ export default function ApresentacaoTimePage() {
                         {atual.blocos.map((b, bi) => (
                           <div key={b.id} onClick={() => setSelId(b.id)} className={`bg-slate-950 border rounded-xl p-3 space-y-2 ${selId === b.id ? "border-indigo-500" : "border-slate-800"}`} data-bloco={b.tipo}>
                             <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-black text-indigo-300 uppercase">{b.tipo === "metricas" ? "Métricas" : b.tipo === "texto" ? "Texto" : "Imagens"}</span>
+                              <span className="text-[10px] font-black text-indigo-300 uppercase">{({ metricas: "Métricas", texto: "Texto", imagens: "Imagens", tabela: "Tabela", grafico: "Gráfico", progresso: "Barra de progresso" } as Record<string, string>)[b.tipo]}</span>
                               <div className="flex gap-1">
                                 <button type="button" className={btnPeq} disabled={bi === 0} onClick={() => moverBloco(bi, -1)}>▲</button>
                                 <button type="button" className={btnPeq} disabled={bi === atual.blocos.length - 1} onClick={() => moverBloco(bi, 1)}>▼</button>
@@ -560,6 +679,102 @@ export default function ApresentacaoTimePage() {
                               </div>
                             )}
 
+                            {b.tipo === "tabela" && (
+                              <div className="space-y-2">
+                                <div className="overflow-x-auto">
+                                  <table className="text-[11px] border-separate border-spacing-1">
+                                    <thead>
+                                      <tr>
+                                        {b.colunas.map((c, ci) => (
+                                          <th key={ci} className="min-w-[96px]">
+                                            <div className="flex gap-1">
+                                              <input type="text" value={c} data-tab-coluna onChange={(e) => mudarBloco(bi, { colunas: b.colunas.map((x, k) => (k === ci ? e.target.value : x)) })} className={campo + " !p-1.5 font-bold"} />
+                                              {b.colunas.length > 1 && <button type="button" className={btnPeq + " !text-rose-300"} title="Remover coluna" onClick={() => mudarBloco(bi, { colunas: b.colunas.filter((_, k) => k !== ci), linhas: b.linhas.map((l) => l.filter((_, k) => k !== ci)) })}>✕</button>}
+                                            </div>
+                                          </th>
+                                        ))}
+                                        <th />
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {b.linhas.map((l, li) => (
+                                        <tr key={li}>
+                                          {b.colunas.map((_, ci) => (
+                                            <td key={ci}><input type="text" value={l[ci] ?? ""} data-tab-celula onChange={(e) => mudarBloco(bi, { linhas: b.linhas.map((x, r) => (r === li ? b.colunas.map((__, k) => (k === ci ? e.target.value : x[k] ?? "")) : x)) })} className={campo + " !p-1.5"} /></td>
+                                          ))}
+                                          <td><button type="button" className={btnPeq + " !text-rose-300"} title="Remover linha" onClick={() => mudarBloco(bi, { linhas: b.linhas.filter((_, r) => r !== li) })}>✕</button></td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button type="button" className={btnPeq} data-tab-add-linha onClick={() => mudarBloco(bi, { linhas: [...b.linhas, b.colunas.map(() => "")] })}>＋ Linha</button>
+                                  <button type="button" className={btnPeq} onClick={() => mudarBloco(bi, { colunas: [...b.colunas, ""], linhas: b.linhas.map((l) => [...l, ""]) })}>＋ Coluna</button>
+                                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300 font-bold cursor-pointer">
+                                    <input type="checkbox" checked={b.destacarUltima} onChange={(e) => mudarBloco(bi, { destacarUltima: e.target.checked })} className="accent-indigo-500" /> Destacar a última linha (total)
+                                  </label>
+                                </div>
+                              </div>
+                            )}
+
+                            {b.tipo === "grafico" && (
+                              <div className="space-y-2">
+                                <input type="text" value={b.titulo} placeholder="Título do gráfico (opcional)" onChange={(e) => mudarBloco(bi, { titulo: e.target.value })} className={campo + " font-bold"} />
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <select value={b.estilo} onChange={(e) => mudarBloco(bi, { estilo: e.target.value as "barras" | "linha" })} className={campo + " cursor-pointer"}><option value="barras">Barras</option><option value="linha">Linhas</option></select>
+                                  <select value={b.formato} onChange={(e) => mudarBloco(bi, { formato: e.target.value as FormatoGrafico })} className={campo + " cursor-pointer"}><option value="moeda">Valores em R$</option><option value="numero">Número</option><option value="pct">Percentual</option></select>
+                                </div>
+                                <div className="overflow-x-auto">
+                                  <table className="text-[11px] border-separate border-spacing-1">
+                                    <thead>
+                                      <tr>
+                                        <th className="text-left text-slate-500 font-bold">Período</th>
+                                        {b.series.map((sr, k) => (
+                                          <th key={k} className="min-w-[110px]">
+                                            <div className="flex gap-1 items-center">
+                                              <input type="text" value={sr.nome} onChange={(e) => mudarBloco(bi, { series: b.series.map((x, j) => (j === k ? { ...x, nome: e.target.value } : x)) })} className={campo + " !p-1.5 font-bold"} />
+                                              <input type="color" value={/^#[0-9a-f]{6}$/i.test(sr.cor) ? sr.cor : "#111111"} onChange={(e) => mudarBloco(bi, { series: b.series.map((x, j) => (j === k ? { ...x, cor: e.target.value } : x)) })} className="w-7 h-7 rounded bg-slate-900 border border-slate-700 cursor-pointer p-0.5 shrink-0" title="Cor da série" />
+                                              {b.series.length > 1 && <button type="button" className={btnPeq + " !text-rose-300"} title="Remover série" onClick={() => mudarBloco(bi, { series: b.series.filter((_, j) => j !== k) })}>✕</button>}
+                                            </div>
+                                          </th>
+                                        ))}
+                                        <th />
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {b.rotulos.map((r, i) => (
+                                        <tr key={i}>
+                                          <td><input type="text" value={r} onChange={(e) => mudarBloco(bi, { rotulos: b.rotulos.map((x, j) => (j === i ? e.target.value : x)) })} className={campo + " !p-1.5 !w-20"} /></td>
+                                          {b.series.map((sr, k) => (
+                                            <td key={`${k}-${sr.valores[i]}`}><input type="text" inputMode="decimal" defaultValue={String(sr.valores[i] ?? 0).replace(".", ",")} data-graf-valor
+                                              onBlur={(e) => mudarBloco(bi, { series: b.series.map((x, j) => (j === k ? { ...x, valores: b.rotulos.map((_, q) => (q === i ? numeroDe(e.target.value) : x.valores[q] ?? 0)) } : x)) })} className={campo + " !p-1.5"} /></td>
+                                          ))}
+                                          <td><button type="button" className={btnPeq + " !text-rose-300"} title="Remover período" onClick={() => mudarBloco(bi, { rotulos: b.rotulos.filter((_, j) => j !== i), series: b.series.map((x) => ({ ...x, valores: x.valores.filter((_, j) => j !== i) })) })}>✕</button></td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <button type="button" className={btnPeq} onClick={() => mudarBloco(bi, { rotulos: [...b.rotulos, ""], series: b.series.map((x) => ({ ...x, valores: [...x.valores, 0] })) })}>＋ Período</button>
+                                  <button type="button" className={btnPeq} onClick={() => mudarBloco(bi, { series: [...b.series, { nome: `Série ${b.series.length + 1}`, cor: "#6366f1", valores: b.rotulos.map(() => 0) }] })}>＋ Série</button>
+                                </div>
+                              </div>
+                            )}
+
+                            {b.tipo === "progresso" && (
+                              <div className="space-y-1.5">
+                                <input type="text" value={b.rotulo} placeholder="Rótulo" onChange={(e) => mudarBloco(bi, { rotulo: e.target.value })} className={campo + " font-bold"} />
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <div><label className={rotuloCls}>Atingido</label><input key={`a${b.atual}`} type="text" inputMode="decimal" defaultValue={String(b.atual).replace(".", ",")} onBlur={(e) => mudarBloco(bi, { atual: numeroDe(e.target.value) })} className={campo} /></div>
+                                  <div><label className={rotuloCls}>Meta / budget</label><input key={`m${b.meta}`} type="text" inputMode="decimal" defaultValue={String(b.meta).replace(".", ",")} onBlur={(e) => mudarBloco(bi, { meta: numeroDe(e.target.value) })} className={campo} /></div>
+                                  <div><label className={rotuloCls}>Formato</label><select value={b.formato} onChange={(e) => mudarBloco(bi, { formato: e.target.value as FormatoGrafico })} className={campo + " cursor-pointer"}><option value="moeda">R$</option><option value="numero">Número</option><option value="pct">%</option></select></div>
+                                </div>
+                                <textarea value={b.texto} rows={2} placeholder="Texto sob a barra (opcional)" onChange={(e) => mudarBloco(bi, { texto: e.target.value })} className={campo + " resize-y"} />
+                              </div>
+                            )}
+
                             {b.tipo === "imagens" && (
                               <div className="space-y-2">
                                 <input type="file" accept="image/*" multiple data-imagens-bloco
@@ -582,6 +797,9 @@ export default function ApresentacaoTimePage() {
                           <button type="button" className={btnPeq} data-add-bloco="metricas" onClick={() => adicionarBloco("metricas")}>＋ Métricas</button>
                           <button type="button" className={btnPeq} data-add-bloco="texto" onClick={() => adicionarBloco("texto")}>＋ Texto</button>
                           <button type="button" className={btnPeq} data-add-bloco="imagens" onClick={() => adicionarBloco("imagens")}>＋ Imagens</button>
+                          <button type="button" className={btnPeq} data-add-bloco="tabela" onClick={() => adicionarBloco("tabela")}>＋ Tabela</button>
+                          <button type="button" className={btnPeq} data-add-bloco="grafico" onClick={() => adicionarBloco("grafico")}>＋ Gráfico</button>
+                          <button type="button" className={btnPeq} data-add-bloco="progresso" onClick={() => adicionarBloco("progresso")}>＋ Barra de progresso</button>
                         </div>
                       </div>
                     )}

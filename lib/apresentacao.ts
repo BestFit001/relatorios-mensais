@@ -9,7 +9,35 @@ export type TamanhoTexto = "p" | "m" | "g";
 export interface BlocoMetricas { id: string; tipo: "metricas"; itens: { rotulo: string; valor: string }[] }
 export interface BlocoTexto { id: string; tipo: "texto"; titulo: string; texto: string; cor: CorTexto; tamanho: TamanhoTexto; centralizar: boolean }
 export interface BlocoImagens { id: string; tipo: "imagens"; urls: string[] }
-export type Bloco = BlocoMetricas | BlocoTexto | BlocoImagens;
+/** Tabela simples (cabeçalho + linhas); `total` marca a última linha em destaque. Primeira coluna à esquerda, as demais à direita. */
+export interface BlocoTabela { id: string; tipo: "tabela"; colunas: string[]; linhas: string[][]; destacarUltima: boolean }
+export type FormatoGrafico = "moeda" | "numero" | "pct";
+export interface SerieGrafico { nome: string; valores: number[]; cor: string }
+/** Gráfico de barras agrupadas ou linhas: `rotulos` no eixo X (ex.: meses) e uma ou mais séries (ex.: Meta × Realizado). */
+export interface BlocoGrafico { id: string; tipo: "grafico"; titulo: string; estilo: "barras" | "linha"; formato: FormatoGrafico; rotulos: string[]; series: SerieGrafico[] }
+/** Barra de progresso (ex.: budget anual atingido até agora). `atual` e `meta` em número; `texto` aparece sob a barra. */
+export interface BlocoProgresso { id: string; tipo: "progresso"; rotulo: string; atual: number; meta: number; formato: FormatoGrafico; texto: string }
+export type Bloco = BlocoMetricas | BlocoTexto | BlocoImagens | BlocoTabela | BlocoGrafico | BlocoProgresso;
+
+/**
+ * Formatação livre de um elemento do slide (título, subtítulo ou bloco). Tudo opcional: o que não estiver preenchido segue o padrão do modelo.
+ * `tamanho` é um multiplicador (1 = tamanho padrão do elemento, 1.2 = 20% maior).
+ */
+export interface Estilo { fonte?: string; tamanho?: number; negrito?: boolean; italico?: boolean; cor?: string; alinhar?: "left" | "center" | "right" }
+export type Estilos = Record<string, Estilo>;
+export const FONTES: { nome: string; css: string }[] = [
+  { nome: "Poppins (padrão)", css: "" },
+  { nome: "Arial", css: "Arial, Helvetica, sans-serif" },
+  { nome: "Verdana", css: "Verdana, Geneva, sans-serif" },
+  { nome: "Trebuchet", css: "'Trebuchet MS', sans-serif" },
+  { nome: "Georgia", css: "Georgia, serif" },
+  { nome: "Times New Roman", css: "'Times New Roman', Times, serif" },
+  { nome: "Courier New", css: "'Courier New', monospace" },
+  { nome: "Montserrat", css: "Montserrat, sans-serif" },
+  { nome: "Roboto", css: "Roboto, sans-serif" },
+  { nome: "Oswald", css: "Oswald, sans-serif" },
+  { nome: "Playfair Display", css: "'Playfair Display', serif" },
+];
 
 /** Posição livre de um elemento no palco 1920x1080. `h` só para imagens (texto cresce sozinho). */
 export interface Pos { x: number; y: number; w: number; h?: number }
@@ -25,6 +53,7 @@ export interface Slide {
   blocos: Bloco[];
   imagem?: string;   // só no layout "imagem" (página inteira, ex.: páginas de um PDF)
   posicoes?: Posicoes;   // quando existe, o slide é de posicionamento livre (elementos arrastados); senão, layout automático
+  estilos?: Estilos;     // formatação (fonte, tamanho, cor...) por elemento: "titulo", "subtitulo" ou id do bloco
 }
 
 export const LAYOUTS: { id: LayoutSlide; nome: string; descricao: string }[] = [
@@ -40,6 +69,9 @@ export const novoId = (): string => `${Date.now().toString(36)}${(contador++).to
 export const novoBloco = (tipo: Bloco["tipo"]): Bloco => {
   if (tipo === "metricas") return { id: novoId(), tipo, itens: [{ rotulo: "RECEITA TOTAL", valor: "" }, { rotulo: "MARGEM", valor: "" }] };
   if (tipo === "texto") return { id: novoId(), tipo, titulo: "", texto: "", cor: "normal", tamanho: "m", centralizar: false };
+  if (tipo === "tabela") return { id: novoId(), tipo, colunas: ["CANAL", "VALOR"], linhas: [["", ""], ["", ""]], destacarUltima: false };
+  if (tipo === "grafico") return { id: novoId(), tipo, titulo: "", estilo: "barras", formato: "moeda", rotulos: ["Jan", "Fev", "Mar"], series: [{ nome: "Meta", valores: [0, 0, 0], cor: "#b8b8b8" }, { nome: "Realizado", valores: [0, 0, 0], cor: "#111111" }] };
+  if (tipo === "progresso") return { id: novoId(), tipo, rotulo: "BUDGET ANUAL", atual: 0, meta: 0, formato: "moeda", texto: "" };
   return { id: novoId(), tipo: "imagens", urls: [] };
 };
 
@@ -56,12 +88,19 @@ export const duplicarSlide = (s: Slide): Slide => {
     posicoes = {};
     for (const [k, v] of Object.entries(s.posicoes)) posicoes[mapa[k] || k] = { ...v };
   }
-  return { ...s, id: novoId(), blocos, posicoes };
+  let estilos: Estilos | undefined;
+  if (s.estilos) {
+    estilos = {};
+    for (const [k, v] of Object.entries(s.estilos)) estilos[mapa[k] || k] = { ...v };
+  }
+  return { ...s, id: novoId(), blocos, posicoes, estilos };
 };
 
 /** Posição inicial de um bloco recém-adicionado num slide de posicionamento livre. */
 export const posPadrao = (tipo: Bloco["tipo"], quantos: number): Pos =>
-  tipo === "imagens" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 560, h: 400 } : { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 1100 };
+  tipo === "imagens" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 560, h: 400 }
+    : tipo === "tabela" || tipo === "grafico" || tipo === "progresso" ? { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 1500 }
+    : { x: 160 + quantos * 30, y: 320 + quantos * 30, w: 1100 };
 
 export interface Medidas { el: Record<string, Caixa>; img: Record<string, Caixa[]> }
 
@@ -97,7 +136,7 @@ export function congelarSlide(slide: Slide, m: Medidas): { slide: Slide; ids: Re
   return { slide: { ...slide, blocos, posicoes }, ids };
 }
 
-const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+export const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 /** "Outubro/2026" para o mês anterior à data (a reunião mensal fala do mês que fechou). */
 export const mesAnteriorLabel = (hoje: Date = new Date()): string => {
   const d = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
@@ -152,13 +191,38 @@ export function normalizarSlides(bruto: unknown): Slide[] {
     titulo: String(s.titulo ?? ""), subtitulo: String(s.subtitulo ?? ""),
     imagem: s.imagem ? String(s.imagem) : undefined,
     posicoes: normalizarPosicoes(s.posicoes),
-    blocos: (Array.isArray(s.blocos) ? s.blocos : []).filter((b: any) => b && ["metricas", "texto", "imagens"].includes(b.tipo)).map((b: any) => {
+    estilos: normalizarEstilos(s.estilos),
+    blocos: (Array.isArray(s.blocos) ? s.blocos : []).filter((b: any) => b && ["metricas", "texto", "imagens", "tabela", "grafico", "progresso"].includes(b.tipo)).map((b: any) => {
       const base = { id: String(b.id || novoId()) };
       if (b.tipo === "metricas") return { ...base, tipo: "metricas", itens: (Array.isArray(b.itens) ? b.itens : []).map((i: any) => ({ rotulo: String(i?.rotulo ?? ""), valor: String(i?.valor ?? "") })) } as Bloco;
       if (b.tipo === "texto") return { ...base, tipo: "texto", titulo: String(b.titulo ?? ""), texto: String(b.texto ?? ""), cor: ["normal", "vermelho", "cinza"].includes(b.cor) ? b.cor : "normal", tamanho: ["p", "m", "g"].includes(b.tamanho) ? b.tamanho : "m", centralizar: Boolean(b.centralizar) } as Bloco;
+      if (b.tipo === "tabela") return { ...base, tipo: "tabela", colunas: (Array.isArray(b.colunas) ? b.colunas : []).map(String), linhas: (Array.isArray(b.linhas) ? b.linhas : []).map((l: any) => (Array.isArray(l) ? l : []).map((c: any) => String(c ?? ""))), destacarUltima: !!b.destacarUltima } as Bloco;
+      if (b.tipo === "grafico") return {
+        ...base, tipo: "grafico", titulo: String(b.titulo ?? ""), estilo: b.estilo === "linha" ? "linha" : "barras",
+        formato: ["moeda", "numero", "pct"].includes(b.formato) ? b.formato : "moeda", rotulos: (Array.isArray(b.rotulos) ? b.rotulos : []).map(String),
+        series: (Array.isArray(b.series) ? b.series : []).map((x: any) => ({ nome: String(x?.nome ?? ""), cor: String(x?.cor || "#111111"), valores: (Array.isArray(x?.valores) ? x.valores : []).map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0)) })),
+      } as Bloco;
+      if (b.tipo === "progresso") return { ...base, tipo: "progresso", rotulo: String(b.rotulo ?? ""), atual: Number(b.atual) || 0, meta: Number(b.meta) || 0, formato: ["moeda", "numero", "pct"].includes(b.formato) ? b.formato : "moeda", texto: String(b.texto ?? "") } as Bloco;
       return { ...base, tipo: "imagens", urls: (Array.isArray(b.urls) ? b.urls : []).map(String) } as Bloco;
     }),
   }));
+}
+
+function normalizarEstilos(bruto: any): Estilos | undefined {
+  if (!bruto || typeof bruto !== "object") return undefined;
+  const out: Estilos = {};
+  for (const [k, v] of Object.entries<any>(bruto)) {
+    if (!v || typeof v !== "object") continue;
+    const e: Estilo = {};
+    if (typeof v.fonte === "string" && v.fonte) e.fonte = v.fonte;
+    if (Number.isFinite(Number(v.tamanho)) && Number(v.tamanho) > 0) e.tamanho = Math.min(4, Math.max(0.3, Number(v.tamanho)));
+    if (typeof v.negrito === "boolean") e.negrito = v.negrito;
+    if (typeof v.italico === "boolean") e.italico = v.italico;
+    if (typeof v.cor === "string" && /^#[0-9a-f]{3,8}$/i.test(v.cor)) e.cor = v.cor;
+    if (["left", "center", "right"].includes(v.alinhar)) e.alinhar = v.alinhar;
+    if (Object.keys(e).length) out[k] = e;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 function normalizarPosicoes(bruto: any): Posicoes | undefined {
