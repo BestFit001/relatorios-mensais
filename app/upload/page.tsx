@@ -266,6 +266,14 @@ const MESES_NOMES: Record<string, string> = {
 
 type ResultadoVendasMes = { texto: string; importados: number; cancelados: number; descartados: number; foraDoMes: number; vistos: Set<string>; entraram: Set<string>; semFaturados: boolean };
 
+/** As notas da GCA (API do Tiny) valem como faturados dos pedidos da GCA. Depois de subir a planilha de NF-e da Best Fit, que pode apagar ou trocar essas linhas, o servidor as refaz. */
+async function refazerFaturadosDaGca(): Promise<void> {
+  try {
+    const email = String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase();
+    await fetch("/api/gca-faturados", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+  } catch { /* sem a GCA conectada, ou sem rede: os faturados da planilha continuam valendo */ }
+}
+
 /** "2026-03-14" -> "março de 2026" (o mesmo texto de mes_referencia que o resto do sistema usa). Datas fora de 2000-2100 não valem. */
 function rotuloMesDaData(iso: string): string {
   const ano = Number(iso.slice(0, 4));
@@ -1009,6 +1017,7 @@ export default function UpdatesPage() {
           const { error } = await supabase.from('faturados').insert(lista.slice(i, i + 500));
           if (error) throw new Error("ao gravar os faturados: " + error.message);
         }
+        await refazerFaturadosDaGca();
         const porMes = new Map<string, number>();
         lista.forEach((r) => porMes.set(r.data_faturamento.slice(0, 7), (porMes.get(r.data_faturamento.slice(0, 7)) || 0) + 1));
         const linhasMes = Array.from(porMes.entries()).sort().map(([k, n]) => `• ${MESES_NOMES[k.slice(5, 7)]} de ${k.slice(0, 4)}: ${n} pedido${n === 1 ? "" : "s"}`);
@@ -1026,6 +1035,7 @@ export default function UpdatesPage() {
         for (let i = 0; i < registros.length; i += 500) {
           await supabase.from('faturados').insert(registros.slice(i, i + 500));
         }
+        await refazerFaturadosDaGca();
       }
 
       alert(`✅ Faturados salvos na tabela 'faturados' (${mesAlvoDash})!\nTotal: ${registros.length} pedidos identificados.${avisoIgnorados ? `\n${avisoIgnorados}` : ""}`);

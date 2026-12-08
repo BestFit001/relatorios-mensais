@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
-import { diasAtras, notasSalvas, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
+import { diasAtras, notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
 import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
@@ -136,7 +136,11 @@ export async function POST(req: Request) {
     if (acao === "sincronizar_notas") {
       const offset = Math.max(0, Number(c?.offset) || 0);
       const r = await sincronizarPaginaNotas(offset, c?.completo ? undefined : diasAtras(60));
-      if (r.ok) return json(r);
+      if (r.ok) {
+        // última página lida: as notas passam a valer como faturados dos pedidos da GCA
+        if (r.proximo === null) { try { return json({ ...r, faturados: await refletirNotasNosFaturados() }); } catch (e: any) { return json({ ...r, faturadosErro: String(e?.message || e) }); } }
+        return json(r);
+      }
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
       if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? "A conexão com a GCA venceu. Clique em “Reconectar”." : "O app ainda não está conectado à GCA.", reconectar: true }, 401);
       if (r.motivo === "sem_acesso") return json({ erro: "O aplicativo não tem permissão de Leitura em Notas Fiscais. Marque no aplicativo do Tiny e clique em Reconectar." }, 403);

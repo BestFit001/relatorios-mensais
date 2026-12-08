@@ -2,7 +2,7 @@
 // Relê os últimos 60 dias (para pegar notas que foram canceladas depois); se a tabela ainda está vazia, lê tudo.
 import { NextResponse } from "next/server";
 import { autorizarCron, supabaseServidor } from "../../../../lib/concorrentes/servidor";
-import { diasAtras, sincronizarPaginaNotas } from "../../../../lib/tinyGcaNotas";
+import { diasAtras, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../../lib/tinyGcaNotas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +23,9 @@ export async function GET(req: Request) {
       lidos += r.lidos; offset = r.proximo;
       if (offset !== null) await new Promise((ok) => setTimeout(ok, 2000));
     }
-    return NextResponse.json({ ok: true, lidos, completo: offset === null, desde: desde ?? "tudo" });
+    // mesmo que a leitura tenha parado no meio, o que já está guardado vira faturado
+    const faturados = await refletirNotasNosFaturados();
+    return NextResponse.json({ ok: true, lidos, completo: offset === null, desde: desde ?? "tudo", faturados });
   } catch {
     return NextResponse.json({ ok: false, motivo: "falha" }, { status: 500 });
   }
