@@ -7,6 +7,7 @@ import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
 import { notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { CONTAS, contaDe, mesAtual, mesValido, type ContaTiny } from "../../../lib/contasTiny";
+import { linhasDaNota } from "../../../lib/tinyEntradas";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
 import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
@@ -186,6 +187,35 @@ export async function POST(req: Request) {
         pedidoParaNota: [...camposDe("Lista de pedidos"), ...camposDe("Um pedido (detalhe)")].filter((c) => /nota/i.test(c)),
       };
       return json(out);
+    }
+    // Histórico de entrada (teste): uma página de notas de ENTRADA (tipo E), da mais nova para a mais antiga, com os itens que vieram na lista.
+    // A tela chama página por página e lê o detalhe das notas que vierem sem itens; só leitura, nada é gravado.
+    if (acao === "entradas_pagina") {
+      const offset = Math.max(0, Number(c?.offset) || 0); const limite = 20;
+      const r = await chamarV3("/notas", { tipo: "E", limit: limite, offset, orderBy: "desc" }, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
+        if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Confira a permissão de Leitura em Notas Fiscais no aplicativo do Tiny.` }, 403);
+        return json({ erro: `O Tiny recusou a lista de notas de entrada (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
+      const notas = itens.map((n) => ({ id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), situacao: n?.situacao ?? null, temItens: Array.isArray(n?.itens) && n.itens.length > 0, linhas: linhasDaNota(n) })).filter((n) => n.id);
+      const total = Number(r.json?.paginacao?.total) || 0;
+      return json({ offset, notas, total, campos: caminhos(itens[0]), proximo: itens.length === limite && offset + itens.length < total ? offset + itens.length : null });
+    }
+
+    // Histórico de entrada (teste): lê UMA nota pelo detalhe (itens, data de inclusão, emitente).
+    if (acao === "entrada_detalhe") {
+      const id = String(c?.id || "");
+      if (!/^\d{1,15}$/.test(id)) return json({ erro: "Nota inválida." }, 400);
+      const r = await chamarV3(`/notas/${id}`, {}, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
+        return json({ erro: `O Tiny recusou a leitura da nota (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      return json({ id, linhas: linhasDaNota(r.json), campos: caminhos(r.json) });
     }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e: any) {

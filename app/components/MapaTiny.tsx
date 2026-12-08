@@ -12,6 +12,7 @@ import Navbar from "./Navbar";
 import Paginacao from "./Paginacao";
 import { paginar } from "../../lib/cadastroCanais";
 import { CONTAS, mesAtual, nomeDoMes, type ContaTiny } from "../../lib/contasTiny";
+import { acumularEntradas, chaveProdutoEntrada, notaContaEntrada, type LinhaEntrada } from "../../lib/tinyEntradas";
 
 const OPCOES_PAGINA = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const TAMANHO_PADRAO = 20;
@@ -50,7 +51,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   const cancelar = useRef(false);
   const [sonda, setSonda] = useState<any[] | null>(null);
   const [sondando, setSondando] = useState(false);
-  const [aba, setAba] = useState<"produtos" | "notas">("produtos");
+  const [aba, setAba] = useState<"produtos" | "notas" | "entradas">("produtos");
   const [notas, setNotas] = useState<any | null>(null);
   const [consultandoNotas, setConsultandoNotas] = useState(false);
   const [nfDe, setNfDe] = useState(""); const [nfAte, setNfAte] = useState(""); const [nfSit, setNfSit] = useState("");
@@ -62,6 +63,12 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   const [pgNotas, setPgNotas] = useState(1); const [tamNotas, setTamNotas] = useState(TAMANHO_PADRAO);
   const [nfUltima, setNfUltima] = useState<string | null>(null);
   const [buscandoNotas, setBuscandoNotas] = useState(false);
+
+  // Histórico de entrada (só no Mapa Best): teste que puxa as notas de entrada até achar 5 produtos
+  const [entLinhas, setEntLinhas] = useState<LinhaEntrada[] | null>(null);
+  const [entRodando, setEntRodando] = useState(false);
+  const [entLog, setEntLog] = useState<{ notasLidas: number; semItens: number; detalhes: number; campos: string[]; camposDetalhe: string[]; parou: string } | null>(null);
+  const [entMsg, setEntMsg] = useState("");
 
   const [busca, setBusca] = useState("");
   const [canal, setCanal] = useState("");
@@ -123,6 +130,65 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
       if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
       await carregar().catch(() => {});
     } finally { setSincronizando(false); }
+  }
+
+  /**
+   * Histórico de entrada, TESTE: lê as notas de entrada do Tiny da mais nova para a mais antiga e PARA quando achou 5 produtos
+   * (ou depois de 5 páginas / 30 leituras de nota, o que vier primeiro). Só mostra na tela; nada é gravado.
+   */
+  async function testarEntradas() {
+    const LIMITE_PRODUTOS = 5, MAX_PAGINAS = 5, MAX_DETALHES = 30;
+    cancelar.current = false; setEntRodando(true); setEntLinhas([]); setEntLog(null); setAviso(null);
+    let linhas: LinhaEntrada[] = [];
+    let notasLidas = 0, semItens = 0, detalhes = 0, campos: string[] = [], camposDetalhe: string[] = [], parou = "";
+    const esperarLimite = async (r: any) => { for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { setEntMsg(`O Tiny pediu uma pausa; retomando em ${s}s`); await dormir(1000); } };
+    const distintos = () => new Set(linhas.map(chaveProdutoEntrada)).size;
+    try {
+      let offset: number | null = 0, pagina = 0;
+      while (offset !== null && !parou) {
+        if (cancelar.current) { parou = "interrompido por você"; break; }
+        if (pagina >= MAX_PAGINAS) { parou = `limite do teste (${MAX_PAGINAS} páginas de notas)`; break; }
+        setEntMsg(`Lendo notas de entrada (página ${pagina + 1})… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
+        const r: any = await chamar({ acao: "entradas_pagina", offset });
+        if (r.limite) { await esperarLimite(r); continue; }
+        pagina++;
+        if (!campos.length) campos = r.campos || [];
+        for (const nota of r.notas as any[]) {
+          if (distintos() >= LIMITE_PRODUTOS) { parou = `achei ${LIMITE_PRODUTOS} produtos`; break; }
+          if (!notaContaEntrada(nota)) continue;
+          notasLidas++;
+          let achadas: LinhaEntrada[] = nota.linhas || [];
+          if (!nota.temItens) {
+            semItens++;
+            if (detalhes >= MAX_DETALHES) { parou = `limite do teste (${MAX_DETALHES} leituras de nota)`; break; }
+            let d: any;
+            for (;;) {
+              setEntMsg(`Lendo a nota ${nota.numero || nota.id} no Tiny… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
+              await dormir(2100);
+              d = await chamar({ acao: "entrada_detalhe", id: nota.id });
+              if (d.limite) { await esperarLimite(d); if (cancelar.current) break; continue; }
+              break;
+            }
+            if (cancelar.current) { parou = "interrompido por você"; break; }
+            detalhes++;
+            if (!camposDetalhe.length) camposDetalhe = d.campos || [];
+            achadas = d.linhas || [];
+          }
+          linhas = acumularEntradas(linhas, achadas, LIMITE_PRODUTOS);
+          setEntLinhas(linhas);
+        }
+        if (!parou && distintos() >= LIMITE_PRODUTOS) parou = `achei ${LIMITE_PRODUTOS} produtos`;
+        offset = r.proximo ?? null;
+        if (offset !== null && !parou) await dormir(2100);
+      }
+      if (!parou) parou = "acabaram as notas de entrada";
+      setEntLog({ notasLidas, semItens, detalhes, campos, camposDetalhe, parou });
+      setEntLinhas(linhas);
+    } catch (e: any) {
+      setAviso({ ok: false, texto: String(e?.message || e) });
+      setEntLog({ notasLidas, semItens, detalhes, campos, camposDetalhe, parou: "erro: " + String(e?.message || e) });
+      if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});
+    } finally { setEntRodando(false); setEntMsg(""); }
   }
 
   /** Testa, com a conexão da conta, se o Tiny já libera os anúncios em alguma rota da v3. Só leitura. */
@@ -292,7 +358,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
         )}
 
         <div className="flex gap-2" data-abas>
-          {([["produtos", "Produtos"], ["notas", "Notas e pedidos"]] as const).map(([id, nome]) => (
+          {([["produtos", "Produtos"], ["notas", "Notas e pedidos"], ...(conta === "best" ? [["entradas", "Histórico de entrada"] as const] : [])] as const).map(([id, nome]) => (
             <button key={id} data-aba={id} onClick={() => setAba(id)} className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer border ${aba === id ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-500"}`}>{nome}</button>
           ))}
         </div>
@@ -375,6 +441,53 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
                 )}
               </div>
             </details>
+          </div>
+        )}
+
+        {aba === "entradas" && conta === "best" && (
+          <div data-painel-entradas className="space-y-4">
+            <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800 space-y-3">
+              <p className="text-xs text-slate-300">Mostra, para cada produto, <strong className="text-white">quando entrou, em qual nota fiscal e quanta quantidade</strong>, lendo as notas de <strong className="text-white">entrada</strong> da Best Fit no Tiny. O teste lê da nota mais nova para a mais antiga e <strong className="text-white">para sozinho ao achar 5 produtos</strong>, só para ver se o Tiny entrega esses dados. Nada é gravado no app.</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button data-testar-entradas onClick={testarEntradas} disabled={entRodando || !prontoParaLer} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>{entRodando ? "Testando…" : "Testar com 5 produtos"}</button>
+                {entRodando && <button data-parar-entradas onClick={() => { cancelar.current = true; }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Parar</button>}
+                {!prontoParaLer && <p className="text-[11px] text-amber-300">Conecte a {info.nome} primeiro (aba Produtos).</p>}
+                {entRodando && <p data-entradas-andamento className="text-[11px] text-slate-400">{entMsg}</p>}
+              </div>
+            </div>
+
+            {entLinhas && entLinhas.length > 0 && (
+              <div className="bg-slate-900/90 rounded-2xl border border-slate-800 overflow-x-auto">
+                <table className="w-full text-xs" data-tabela-entradas>
+                  <thead><tr className="text-left text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                    <th className="p-3">Produto</th><th className="p-3">SKU</th><th className="p-3">Data da entrada</th><th className="p-3">Nota</th><th className="p-3">Situação</th><th className="p-3 text-right">Quantidade</th><th className="p-3">Fornecedor</th>
+                  </tr></thead>
+                  <tbody>
+                    {entLinhas.map((l, i) => (
+                      <tr key={`${l.notaId}-${i}`} data-entrada={l.codigo} className="border-b border-slate-800/60 align-top">
+                        <td className="p-3 text-slate-200">{l.descricao || "—"}</td>
+                        <td className="p-3 font-mono text-slate-300">{l.codigo || "—"}</td>
+                        <td className="p-3 text-slate-300 whitespace-nowrap">{l.dataEmissao ? l.dataEmissao.slice(0, 10).split("-").reverse().join("/") : "—"}{l.dataInclusao && l.dataInclusao !== l.dataEmissao && <span className="block text-[10px] text-slate-500">no Tiny em {l.dataInclusao.slice(0, 10).split("-").reverse().join("/")}</span>}</td>
+                        <td className="p-3 font-mono text-slate-200">{l.numero || "—"}{l.serie ? <span className="text-slate-500"> / {l.serie}</span> : null}</td>
+                        <td className="p-3 text-slate-400">{l.situacaoNome}</td>
+                        <td className="p-3 text-right font-bold text-white whitespace-nowrap">{l.quantidade === null ? "—" : `${l.quantidade.toLocaleString("pt-BR")}${l.unidade ? " " + l.unidade : ""}`}</td>
+                        <td className="p-3 text-slate-400">{l.fornecedor || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {entLog && (
+              <div data-entradas-resultado className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 space-y-2 text-[11px] text-slate-400">
+                <p className="text-sm font-bold text-white">{entLinhas && entLinhas.length > 0 ? `Funcionou: ${new Set(entLinhas.map(chaveProdutoEntrada)).size} produto(s) e ${entLinhas.length} linha(s) de entrada.` : "Não apareceu nenhum produto com entrada."}</p>
+                <p>Parou porque: {entLog.parou}. Notas de entrada lidas: {entLog.notasLidas}{entLog.semItens > 0 ? ` (${entLog.semItens} vieram sem itens na lista; ${entLog.detalhes} lidas uma a uma)` : " (os itens já vieram na própria lista)"}.</p>
+                {entLog.campos.length > 0 && <p className="break-words"><span className="text-slate-500">Campos da lista de notas:</span> {entLog.campos.join(", ")}</p>}
+                {entLog.camposDetalhe.length > 0 && <p className="break-words"><span className="text-slate-500">Campos da nota aberta:</span> {entLog.camposDetalhe.join(", ")}</p>}
+                <p className="text-slate-500">A “data da entrada” mostrada é a data de emissão da nota. A API do Tiny não tem um campo separado de data de entrada; quando a nota aberta traz a data em que foi incluída no Tiny, ela aparece embaixo, em cinza.</p>
+              </div>
+            )}
           </div>
         )}
 
