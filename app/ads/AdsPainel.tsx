@@ -114,7 +114,7 @@ const mesAnteriorBR = () => { const d = new Date(); d.setDate(1); d.setMonth(d.g
  *  - "canal": a página de UM canal (/ads/<canal>): importação de planilhas, lançamentos manuais, sugestões e Configurações do canal
  */
 export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal"; canalSlug?: string }) {
-  const [subAba, setSubAba] = useState<"campanhas" | "dashboard" | "budget" | "sugestoes" | "config" | "comparativo" | "analise" | "analise_ml" | "halo_ml" | "projecao">(modo === "global" ? "dashboard" : "campanhas");
+  const [subAba, setSubAba] = useState<"campanhas" | "dashboard" | "budget" | "sugestoes" | "config" | "comparativo" | "analise" | "analise_ml" | "halo_ml" | "projecao">(modo === "global" ? "dashboard" : "analise");
   const [canalNaoEncontrado, setCanalNaoEncontrado] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
@@ -167,6 +167,11 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
     }
     carregarDadosAuxiliares();
   }, []);
+
+  // a primeira sub-aba de um canal é a dos resultados; no Mercado Livre ela tem outro nome
+  useEffect(() => {
+    if (modo === "canal" && canalSelecionado && ehMercadoLivre(canalSelecionado)) setSubAba((a) => (a === "analise" ? "analise_ml" : a));
+  }, [modo, canalSelecionado]);
 
   useEffect(() => {
     if (canalSelecionado && mesSelecionado) {
@@ -796,8 +801,8 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
         {/* NAVEGAÇÃO ENTRE ABAS */}
         <div className="flex flex-wrap gap-3 mb-6" data-abas-ads>
           {([
-            ...(modo === "canal" && canalSelecionado && ehMercadoLivre(canalSelecionado) ? [["campanhas", "📋 Campanhas"] as const, ["analise_ml", "📈 Análise dos anúncios"] as const, ["halo_ml", "🔗 Vendas sem patrocínio"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
-            ...(modo === "canal" && canalSelecionado && !ehMercadoLivre(canalSelecionado) ? [["campanhas", "📋 Campanhas"] as const, ["analise", "📈 Análise dos anúncios"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
+            ...(modo === "canal" && canalSelecionado && ehMercadoLivre(canalSelecionado) ? [["analise_ml", "📈 Análise dos anúncios"] as const, ["campanhas", "📋 Campanhas (envio)"] as const, ["halo_ml", "🔗 Vendas sem patrocínio"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
+            ...(modo === "canal" && canalSelecionado && !ehMercadoLivre(canalSelecionado) ? [["analise", "📈 Análise dos anúncios"] as const, ["campanhas", "📋 Campanhas (envio)"] as const, ["comparativo", "🔄 Atual vs anterior"] as const, ["sugestoes", "💡 Sugestões de Ads"] as const, ["config", "⚙️ Configurações"] as const] : []),
             ...(modo === "global" ? [["dashboard", "📊 Análise global"] as const, ["budget", "⚖️ Disponibilizado x Usado"] as const, ["projecao", "📈 Projeção mensal"] as const] : []),
           ]).map(([id, rotulo]) => (
             <button
@@ -820,7 +825,7 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
         )}
 
         {modo === "canal" && subAba === "analise_ml" && canalSelecionado && ehMercadoLivre(canalSelecionado) && <AnaliseAdsML key={canalSelecionado} canal={canalSelecionado} visao="anuncios" />}
-        {modo === "canal" && subAba === "analise" && canalSelecionado && !ehMercadoLivre(canalSelecionado) && <AnaliseAds key={canalSelecionado + mesSelecionado} canal={canalSelecionado} mes={mesSelecionado === "TODOS" ? mesesCompetencia[1] : mesSelecionado} />}
+        {modo === "canal" && subAba === "analise" && canalSelecionado && !ehMercadoLivre(canalSelecionado) && <AnaliseAds key={canalSelecionado} canal={canalSelecionado} mes={mesSelecionado === "TODOS" ? mesAtualBR() : mesSelecionado} setMes={setMesSelecionado} meses={mesesCompetencia.filter((m) => m !== "TODOS")} />}
         {modo === "canal" && subAba === "halo_ml" && canalSelecionado && ehMercadoLivre(canalSelecionado) && <AnaliseAdsML key={canalSelecionado} canal={canalSelecionado} visao="halo" />}
 
         {modo === "canal" && subAba === "comparativo" && canalSelecionado && !ehMercadoLivre(canalSelecionado) && <ComparativoAds key={canalSelecionado} canal={canalSelecionado} />}
@@ -840,7 +845,15 @@ export default function AdsPainel({ modo, canalSlug }: { modo: "global" | "canal
             )}
 
             <div className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 shadow-xl mb-8" data-lancamento-manual>
-              <h2 className="text-lg font-bold text-white mb-2">✍️ Lançamento manual de anúncios</h2>
+              <div className="flex flex-wrap items-start justify-between gap-4 mb-2">
+                <h2 className="text-lg font-bold text-white">✍️ Lançamento manual de anúncios</h2>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mês a que estes dados correspondem</label>
+                  <select data-mes-manual value={mesSelecionado} onChange={(e) => setMesSelecionado(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-bold text-white outline-none cursor-pointer">
+                    {mesesCompetencia.filter((m) => m !== "TODOS").map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+              </div>
               <p className="text-xs text-slate-400 mb-6">
                 Insira o MLB, SKU, Unidades e Receita Ads para o canal <strong>{canalSelecionado}</strong> ({mesSelecionado}). <br/>
                 <span className="text-purple-400 font-bold">Dica:</span> Inicie o ID com <strong>LIVE</strong> para distribuir um investimento único por vários SKUs vendidos.

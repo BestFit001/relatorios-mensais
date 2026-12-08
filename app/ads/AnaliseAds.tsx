@@ -13,7 +13,7 @@ import { FiltroAcoes, PaginacaoAnalise as Paginacao, Selo, card, cor } from "./p
 
 const limpar = (nome: string) => nome.replace(/^\[Auto-created\]\s*/i, "");
 
-export default function AnaliseAds({ canal, mes }: { canal: string; mes: string }) {
+export default function AnaliseAds({ canal, mes, setMes, meses }: { canal: string; mes: string; setMes: (m: string) => void; meses: string[] }) {
   const slug = slugCanal(canal);
   const [campanhas, setCampanhas] = useState<CampanhaSalva[] | null>(null);
   const [cfg, setCfg] = useState<CfgRecomendacao>(CFG_ML_PADRAO);
@@ -60,14 +60,30 @@ export default function AnaliseAds({ canal, mes }: { canal: string; mes: string 
   }, [base, busca, acao, ordem]);
 
   if (campanhas === null) return <div className="text-sm text-slate-500 p-6">Carregando…</div>;
-  if (!todos.length) return <div data-sem-dados-analise className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 text-center text-sm text-slate-500">Nenhum anúncio de {canal} com investimento em {mes}. Importe a planilha ou faça um lançamento manual na sub-aba Campanhas.</div>;
+  const filtroMes = (
+    <div className="flex items-center gap-2">
+      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Mês</label>
+      <select data-mes-analise value={mes} onChange={(e) => setMes(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-bold text-white outline-none cursor-pointer">
+        {meses.map((m) => <option key={m} value={m}>{m}</option>)}
+      </select>
+    </div>
+  );
+  if (!todos.length) return (
+    <div className="space-y-6" data-analise-ads>
+      <div className="flex justify-end">{filtroMes}</div>
+      <div data-sem-dados-analise className="bg-slate-900/90 p-8 rounded-2xl border border-slate-800 text-center text-sm text-slate-500">Nenhum anúncio de {canal} com investimento em {mes}. Escolha outro mês ou envie os dados na sub-aba Campanhas (envio).</div>
+    </div>
+  );
   const nomeCamp = campanha === "todas" ? "" : opcoes.find(([k]) => k === campanha)?.[1] || "";
   const inicio = (pag - 1) * porPagina;
 
   return (
     <div className="space-y-6" data-analise-ads>
       <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl">
+        <div className="flex flex-wrap items-start justify-between gap-4">
         <h2 className="text-lg font-bold text-white">📈 Análise dos anúncios — {mes}{opcoes.length > 1 && <span className="text-slate-400 font-semibold"> · {campanha === "todas" ? `Geral (soma das ${opcoes.length} campanhas)` : nomeCamp}</span>}</h2>
+        {filtroMes}
+        </div>
         <p className="text-xs text-slate-400 mt-1 mb-5 max-w-3xl">Liquidez = receita da campanha − custo do SKU − imposto − tarifa − frete − embalagem − investimento. ROI = liquidez ÷ investimento. ROAS = retorno ÷ investimento.</p>
         {opcoes.length > 1 && <div className="mb-4"><SeletorCampanhaML attr={{ "data-filtro-campanha-ads": "" }} valor={campanha} onChange={(v) => { setCampanha(v); setAcao("todas"); setPag(1); }} opcoes={opcoes.map(([k, n]) => ({ chave: k, nome: n }))} /></div>}
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-3" data-cards-ads>

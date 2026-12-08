@@ -270,7 +270,7 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
             <p className="text-xs text-slate-400 mt-1">Envie a planilha da campanha e a de anúncios. O app acha o SKU do vendedor de cada anúncio, busca o custo e calcula a margem líquida. As colunas ficam na sub-aba Configurações deste canal.</p>
           </div>
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mês de competência</label>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mês a que estes dados correspondem</label>
             <select data-mes-importar value={mes} onChange={(e) => setMes(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-bold text-white outline-none cursor-pointer">
               {meses.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
