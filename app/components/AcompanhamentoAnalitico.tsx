@@ -1,7 +1,7 @@
 "use client";
 // Análises do Acompanhamento (tela inicial): canais (devolução e vendas no prejuízo), margem líquida, dashboard de vendas e estoque parado.
 // Os números vêm de lib/acompanhamento.ts, que parte das mesmas linhas de venda da Curva ABC (lib/vendasLinhas).
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { buscarTudo } from "../../lib/buscarTudo";
 import { carregarPaiManual } from "../../lib/skuPaiDb";
@@ -14,7 +14,7 @@ import {
   type PresetPeriodo, type ResumoCanalAnalise, type SkuParado,
 } from "../../lib/acompanhamento";
 
-export type SubAnalitica = "emergencias" | "canais" | "prejuizo" | "margem" | "vendas" | "estoque";
+export type SubAnalitica = "canais" | "prejuizo" | "margem" | "vendas" | "estoque";
 
 const moedaBR = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moedaCurta = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
@@ -58,9 +58,6 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
   const [preset, setPreset] = useState<PresetPeriodo>("30d");
   const [canal, setCanal] = useState("TODOS");
   const [descontarImposto, setDescontarImposto] = useState(false);
-  // Emergências olha o que está acontecendo agora: na primeira vez que a sub-aba abre, o período começa nos últimos 7 dias
-  const emergenciaAberta = useRef(false);
-  useEffect(() => { if (sub === "emergencias" && !emergenciaAberta.current) { emergenciaAberta.current = true; setPreset("7d"); } }, [sub]);
 
   // dinheiro escondido quando o usuário usa "Ocultar informações"
   const $ = (v: number) => (ocultar ? "R$ ••••" : moedaBR(v));
@@ -157,7 +154,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
             <option value="TODOS">{canaisPermitidos ? "Todos os meus canais" : "Todos os canais"}</option>
             {canaisDisponiveis.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
-          {(sub === "emergencias" || sub === "canais" || sub === "prejuizo" || sub === "margem") && (
+          {(sub === "canais" || sub === "prejuizo" || sub === "margem") && (
             <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer" title="Desconta do lucro o imposto global configurado na aba Regras">
               <input type="checkbox" data-descontar-imposto checked={descontarImposto} onChange={(e) => setDescontarImposto(e.target.checked)} className="accent-indigo-500" />
               Descontar imposto ({pctBR(dados.impostoPct, 1)})
@@ -172,7 +169,6 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
 
       {semPermissao && <div className="p-4 rounded-xl border border-dashed border-slate-700 text-xs text-slate-400">Você ainda não tem canais atribuídos. Peça ao administrador para marcar os seus canais.</div>}
 
-      {!semPermissao && sub === "emergencias" && <PainelEmergencias base={base} carrinho={carrinho} $={$} $c={$c} />}
       {!semPermissao && sub === "canais" && <PainelCanais base={base} $={$} $c={$c} />}
       {!semPermissao && sub === "prejuizo" && <PainelPrejuizo base={base} carrinho={carrinho} alternar={alternarCarrinho} $={$} $c={$c} />}
       {!semPermissao && sub === "margem" && <PainelMargem base={base} $={$} $c={$c} />}
@@ -294,203 +290,185 @@ function PainelCanais({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
 }
 
 // =====================================================================================================================
-// EMERGÊNCIAS: produtos vendidos no prejuízo
-// =====================================================================================================================
-function PainelEmergencias({ base, carrinho, $, $c }: { base: any; carrinho: Map<string, MarcaCarrinho>; $: Moeda; $c: Moeda }) {
-  const [verTodos, setVerTodos] = useState(false);
-  const [soCriticos, setSoCriticos] = useState(false);
-  const [busca, setBusca] = useState("");
-
-  // pedidos marcados como "em carrinho" não são prejuízo de verdade: ficam fora, como na sub-aba Vendas no prejuízo
-  const todos = useMemo(() => analisarEmergencias({ ...base, linhas: base.linhas.filter((l: any) => !carrinho.has(l.chave)) }), [base, carrinho]);
-  const lista = useMemo(() => {
-    const q = normalizarTextoLinha(busca);
-    return todos.filter((p) => (!soCriticos || p.nivel === "critico") && (!q || normalizarTextoLinha(`${p.sku} ${p.titulo} ${p.canal} ${p.marca}`).includes(q)));
-  }, [todos, soCriticos, busca]);
-  const criticos = todos.filter((p) => p.nivel === "critico").length;
-  const prejuizo = todos.reduce((a, p) => a + p.prejuizoValor, 0);
-  const unidades = todos.reduce((a, p) => a + p.qtdPrejuizo, 0);
-  const maxPrej = Math.max(...todos.map((p) => p.prejuizoValor), 0);
-  const visiveis = verTodos ? lista : lista.slice(0, 20);
-
-  return (
-    <div className="space-y-5" data-painel-emergencias>
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4" data-kpis-emergencias>
-        <Kpi titulo="Produtos em emergência" valor={inteiro(todos.length)} cor={todos.length > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="produto + canal com pelo menos uma venda no prejuízo no período" />
-        <Kpi titulo="Críticos" valor={inteiro(criticos)} cor={criticos > 0 ? "text-rose-400" : "text-emerald-400"} detalhe="somando todas as vendas do produto no canal, ele perde dinheiro" />
-        <Kpi titulo="Prejuízo somado" valor={$c(prejuizo)} cor={prejuizo > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="das vendas negativas, antes das devoluções" />
-        <Kpi titulo="Unidades no prejuízo" valor={inteiro(unidades)} detalhe="unidades vendidas abaixo do custo total" />
-      </div>
-
-      <div className={`${caixa} p-5 space-y-4`}>
-        <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-sm font-black text-white">🚨 Produtos vendidos no prejuízo</h3>
-          <input data-emergencia-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar SKU, produto, marca ou canal" className="ml-auto bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none w-64" />
-          <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer">
-            <input type="checkbox" data-so-criticos checked={soCriticos} onChange={(e) => setSoCriticos(e.target.checked)} className="accent-indigo-500" />
-            Só os críticos
-          </label>
-        </div>
-        <p className="text-[11px] text-slate-400 leading-relaxed">
-          Cada linha é um produto em um canal. <strong className="text-rose-300">Crítico</strong>: somando todas as vendas dele no canal, o resultado é negativo (o preço está abaixo do que cobre custo, comissão e frete).
-          {" "}<strong className="text-amber-300">Atenção</strong>: no geral ele dá lucro, mas parte das vendas perdeu (promoção, frete alto ou cupom). O <strong className="text-slate-200">preço para empatar</strong> é uma estimativa que mantém a proporção de comissão e tarifa; confira na Calculadora antes de mexer no anúncio.
-          Vendas sem custo cadastrado ficam de fora, e pedidos marcados como “em carrinho” não entram.
-        </p>
-
-        {todos.length === 0 ? (
-          <p className="text-xs text-emerald-400 font-bold" data-sem-emergencia>✅ Nenhum produto vendido no prejuízo neste período.</p>
-        ) : lista.length === 0 ? (
-          <p className="text-xs text-slate-400">Nenhum produto encontrado com esse filtro.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left whitespace-nowrap" data-tabela-emergencias>
-              <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
-                <th className="py-2 pr-3">Nível</th><th className="py-2 pr-3">Produto</th><th className="py-2 pr-3">Canal</th>
-                <th className="py-2 pr-3 text-right">No prejuízo</th><th className="py-2 pr-3 text-right">Preço médio</th><th className="py-2 pr-3 text-right">Repasse médio</th><th className="py-2 pr-3 text-right">Custo</th><th className="py-2 pr-3 text-right">Frete/tarifa</th>
-                <th className="py-2 pr-3 text-right">Preço p/ empatar</th><th className="py-2 pr-3 text-right">Última venda ruim</th><th className="py-2 pr-3 text-right">Prejuízo</th><th className="py-2 w-32"></th>
-              </tr></thead>
-              <tbody>
-                {visiveis.map((p) => (
-                  <tr key={p.chave} data-linha-emergencia data-nivel={p.nivel} className="border-b border-slate-800/60">
-                    <td className="py-2 pr-3"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${p.nivel === "critico" ? "text-rose-300 border-rose-700 bg-rose-950/40" : "text-amber-200 border-amber-700 bg-amber-950/40"}`}>{p.nivel === "critico" ? "Crítico" : "Atenção"}</span></td>
-                    <td className="py-2 pr-3 max-w-[22rem] truncate" title={p.titulo}><span className="font-mono text-indigo-300 mr-2">{p.sku}</span><span className="text-slate-200">{p.titulo}</span>{p.repasseEstimado && <span className="ml-2 text-[9px] font-bold text-amber-300 border border-amber-700 rounded px-1" title="Em alguma venda a planilha veio sem o repasse e foi usada a estimativa de 16%">repasse estimado</span>}</td>
-                    <td className="py-2 pr-3 text-slate-300">{p.canal}</td>
-                    <td className="py-2 pr-3 text-right text-slate-200" title={`${inteiro(p.qtdPrejuizo)} de ${inteiro(p.qtd)} unidade(s) vendida(s) · ${inteiro(p.pedidos)} pedido(s)`}>{inteiro(p.qtdPrejuizo)} de {inteiro(p.qtd)} <span className="text-slate-500">({pctBR(p.pctPrejuizo, 0)})</span></td>
-                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.precoMedio)}</td>
-                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.repasseMedio)}</td>
-                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.cmvUnit)}</td>
-                    <td className="py-2 pr-3 text-right text-slate-200">{$(p.extraUnit)}</td>
-                    <td className="py-2 pr-3 text-right font-bold text-emerald-300">{p.precoEquilibrio === null ? <span className="text-slate-500" title="Mesmo subindo o preço, a comissão e o imposto consomem tudo">—</span> : $(p.precoEquilibrio)}</td>
-                    <td className="py-2 pr-3 text-right text-slate-400">{dataBR(p.ultimaVendaPrejuizo)}</td>
-                    <td className="py-2 pr-3 text-right font-black text-rose-400">{$(p.prejuizoValor)}</td>
-                    <td className="py-2"><Barra valor={p.prejuizoValor} max={maxPrej} cor={p.nivel === "critico" ? "bg-rose-500" : "bg-amber-400"} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {lista.length > 20 && <button type="button" onClick={() => setVerTodos((v) => !v)} className="mt-3 text-[11px] text-slate-400 underline hover:text-white cursor-pointer">{verTodos ? "mostrar só os 20 piores" : `ver todos os ${lista.length}`}</button>}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// =====================================================================================================================
-// VENDAS NO PREJUÍZO (com "Pedido em carrinho")
+// VENDAS NO PREJUÍZO: por produto e canal, com os pedidos de cada um e o "Pedido em carrinho"
 // =====================================================================================================================
 function PainelPrejuizo({ base, carrinho, alternar, $, $c }: { base: any; carrinho: Map<string, MarcaCarrinho>; alternar: (chave: string, marcar: boolean) => void; $: Moeda; $c: Moeda }) {
   const [verTodos, setVerTodos] = useState(false);
-  const [esconderCarrinho, setEsconderCarrinho] = useState(false);
+  const [soCriticos, setSoCriticos] = useState(false);
+  const [busca, setBusca] = useState("");
+  const [abertos, setAbertos] = useState<Set<string>>(new Set());
+  const [verCarrinho, setVerCarrinho] = useState(false);
 
-  // todas as vendas no prejuízo (inclusive as marcadas), para a pessoa poder desmarcar
+  // o cálculo desta aba ignora os pedidos em carrinho; as vendas deles ficam numa lista à parte, para poder desmarcar
+  const linhasAtivas = useMemo(() => base.linhas.filter((l: any) => !carrinho.has(l.chave)), [base, carrinho]);
+  const produtos = useMemo(() => analisarEmergencias({ ...base, linhas: linhasAtivas }), [base, linhasAtivas]);
+  const canais = useMemo(() => analisarCanais({ ...base, linhas: linhasAtivas }), [base, linhasAtivas]);
   const todas = useMemo(() => listarVendasNoPrejuizo(base), [base]);
-  // o cálculo desta aba ignora os pedidos em carrinho
-  const canais = useMemo(() => analisarCanais({ ...base, linhas: base.linhas.filter((l: any) => !carrinho.has(l.chave)) }), [base, carrinho]);
-  const ativas = useMemo(() => todas.filter((v) => !carrinho.has(v.chave)), [todas, carrinho]);
   const marcadas = useMemo(() => todas.filter((v) => carrinho.has(v.chave)), [todas, carrinho]);
-  const pedidosMarcados = useMemo(() => new Set(marcadas.map((v) => v.chave)).size, [marcadas]);
+  const pedidosDoProduto = useMemo(() => {
+    const m = new Map<string, typeof todas>();
+    for (const v of todas) {
+      if (carrinho.has(v.chave)) continue;
+      const k = `${normalizarSkuLinha(v.sku)}|${normalizarTextoLinha(v.canal)}`;
+      m.set(k, [...(m.get(k) || []), v]);
+    }
+    return m;
+  }, [todas, carrinho]);
 
+  const lista = useMemo(() => {
+    const q = normalizarTextoLinha(busca);
+    return produtos.filter((p) => (!soCriticos || p.nivel === "critico") && (!q || normalizarTextoLinha(`${p.sku} ${p.titulo} ${p.canal} ${p.marca}`).includes(q)));
+  }, [produtos, soCriticos, busca]);
+  const visiveis = verTodos ? lista : lista.slice(0, 20);
+
+  const criticos = produtos.filter((p) => p.nivel === "critico").length;
   const tot = useMemo(() => ({
     linhas: canais.reduce((a, c) => a + c.prejuizoLinhas, 0),
     valor: canais.reduce((a, c) => a + c.prejuizoValor, 0),
     estimadas: canais.reduce((a, c) => a + c.prejuizoEstimadoLinhas, 0),
     semCusto: canais.reduce((a, c) => a + c.semCustoLinhas, 0),
   }), [canais]);
+  const pedidosMarcados = useMemo(() => new Set(marcadas.map((v) => v.chave)).size, [marcadas]);
   const valorMarcadas = marcadas.reduce((a, v) => a - v.resultado, 0);
-  const maxPrej = Math.max(...canais.map((c) => c.prejuizoValor), 0);
-
-  // as ativas primeiro (da pior para a menos pior); as marcadas vão para o fim
-  const ordenadas = esconderCarrinho ? ativas : [...ativas, ...marcadas];
-  const lista = verTodos ? ordenadas : ordenadas.slice(0, 15);
+  const maxPrej = Math.max(...produtos.map((p) => p.prejuizoValor), 0);
+  const alternarAberto = (k: string) => setAbertos((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   return (
     <div className="space-y-5" data-painel-prejuizo>
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4" data-kpis-prejuizo>
-        <Kpi titulo="Vendas no prejuízo" valor={inteiro(tot.linhas)} cor={tot.linhas > 0 ? "text-amber-300" : "text-emerald-400"} detalhe="itens de pedido, fora os pedidos em carrinho" />
-        <Kpi titulo="Prejuízo somado" valor={$c(tot.valor)} cor={tot.valor > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="antes das devoluções" />
+      <div className="grid grid-cols-2 xl:grid-cols-3 gap-4" data-kpis-prejuizo>
+        <Kpi titulo="Produtos no prejuízo" valor={inteiro(produtos.length)} cor={produtos.length > 0 ? "text-rose-300" : "text-emerald-400"} detalhe="produto + canal com pelo menos uma venda no prejuízo no período" />
+        <Kpi titulo="Críticos" valor={inteiro(criticos)} cor={criticos > 0 ? "text-rose-400" : "text-emerald-400"} detalhe="somando todas as vendas do produto no canal, ele perde dinheiro" />
+        <Kpi titulo="Prejuízo somado" valor={$c(tot.valor)} cor={tot.valor > 0 ? "text-rose-300" : "text-emerald-400"} detalhe={`${inteiro(tot.linhas)} venda(s) no prejuízo, antes das devoluções`} />
         <Kpi titulo="Pedidos em carrinho" valor={inteiro(pedidosMarcados)} detalhe={`${$c(valorMarcadas)} que deixaram de contar como prejuízo`} />
         <Kpi titulo="Repasse estimado" valor={inteiro(tot.estimadas)} cor={tot.estimadas > 0 ? "text-amber-300" : "text-white"} detalhe="vendas no prejuízo em que a planilha veio sem o repasse (usamos 16%)" />
+        <Kpi titulo="Sem custo cadastrado" valor={inteiro(tot.semCusto)} cor={tot.semCusto > 0 ? "text-amber-300" : "text-white"} detalhe="vendas que ficaram de fora porque o lucro não dá para calcular" />
       </div>
 
       <div className={`${caixa} p-5 space-y-4`} data-prejuizo>
-        <div>
-          <h3 className="text-sm font-black text-white">⚠️ Possíveis vendas no prejuízo</h3>
-          <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-            São os itens de pedido em que <strong className="text-slate-200">repasse − custo do produto − frete Flex/tarifa</strong> deu negativo: a mesma conta que alimenta o Dashboard, antes de devoluções.
-            “Possíveis” porque o repasse pode ser uma estimativa (quando a planilha veio sem o valor, usamos 16% de taxa) e porque o custo cadastrado pode estar defasado. Vendas de SKU sem custo cadastrado ficam de fora, pois o lucro delas não dá para calcular.
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="text-sm font-black text-white">⚠️ Produtos vendidos no prejuízo</h3>
+          <input data-prejuizo-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar SKU, produto, marca ou canal" className="ml-auto bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none w-64" />
+          <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer">
+            <input type="checkbox" data-so-criticos checked={soCriticos} onChange={(e) => setSoCriticos(e.target.checked)} className="accent-indigo-500" />
+            Só os críticos
+          </label>
+        </div>
+        <div className="space-y-2 text-[11px] text-slate-400 leading-relaxed">
+          <p>
+            Prejuízo = <strong className="text-slate-200">repasse − custo do produto − frete Flex/tarifa</strong> negativo, a mesma conta do Dashboard, antes de devoluções. Cada linha é um produto em um canal: <strong className="text-rose-300">Crítico</strong> quando, somando todas as vendas dele no canal, o resultado é negativo;
+            {" "}<strong className="text-amber-300">Atenção</strong> quando no geral dá lucro, mas parte das vendas perdeu (promoção, frete alto ou cupom). Clique na linha para ver os pedidos.
           </p>
-          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+          <p>
+            O <strong className="text-slate-200">preço para empatar</strong> é uma estimativa que mantém a proporção de comissão e tarifa; confira na Calculadora antes de mexer no anúncio. “Possíveis” prejuízos: o repasse pode ser estimado e o custo cadastrado pode estar defasado.
+          </p>
+          <p>
             Marque <strong className="text-slate-200">Pedido em carrinho</strong> nos pedidos que não são prejuízo de verdade: o pedido inteiro sai do cálculo desta aba, para todos os analistas, e dá para desmarcar quando quiser.
           </p>
         </div>
 
-        {canais.length > 0 && (
+        {produtos.length === 0 ? (
+          <p className="text-xs text-emerald-400 font-bold" data-sem-prejuizo>✅ Nenhuma venda no prejuízo neste período.</p>
+        ) : lista.length === 0 ? (
+          <p className="text-xs text-slate-400">Nenhum produto encontrado com esse filtro.</p>
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left" data-tabela-prejuizo-canais>
+            <table className="w-full text-xs text-left whitespace-nowrap" data-tabela-prejuizo>
               <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
-                <th className="py-2 pr-3">Canal</th><th className="py-2 pr-3 text-right">Vendas no prejuízo</th><th className="py-2 pr-3 text-right">% das vendas</th><th className="py-2 pr-3 text-right">Prejuízo somado</th><th className="py-2 pr-3 w-40"></th><th className="py-2 text-right">Sem custo cadastrado</th>
+                <th className="py-2 pr-2 w-6"></th><th className="py-2 pr-3">Nível</th><th className="py-2 pr-3">Produto</th><th className="py-2 pr-3">Canal</th>
+                <th className="py-2 pr-3 text-right">No prejuízo</th><th className="py-2 pr-3 text-right">Preço médio</th><th className="py-2 pr-3 text-right">Repasse médio</th><th className="py-2 pr-3 text-right">Custo</th><th className="py-2 pr-3 text-right">Frete/tarifa</th>
+                <th className="py-2 pr-3 text-right">Preço p/ empatar</th><th className="py-2 pr-3 text-right">Última venda ruim</th><th className="py-2 pr-3 text-right">Prejuízo</th><th className="py-2 w-32"></th>
               </tr></thead>
               <tbody>
-                {canais.map((c) => (
-                  <tr key={c.canal} className="border-b border-slate-800/60">
-                    <td className="py-2 pr-3 font-bold text-white">{c.canal}</td>
-                    <td className={`py-2 pr-3 text-right font-bold ${c.prejuizoLinhas > 0 ? "text-amber-300" : "text-slate-400"}`}>{inteiro(c.prejuizoLinhas)}</td>
-                    <td className="py-2 pr-3 text-right text-slate-300">{pctBR(c.prejuizoPct)}</td>
-                    <td className={`py-2 pr-3 text-right font-bold ${c.prejuizoValor > 0 ? "text-rose-300" : "text-slate-400"}`}>{$(c.prejuizoValor)}</td>
-                    <td className="py-2 pr-3"><Barra valor={c.prejuizoValor} max={maxPrej} cor="bg-rose-500" /></td>
-                    <td className="py-2 text-right text-slate-500">{inteiro(c.semCustoLinhas)}</td>
-                  </tr>
-                ))}
+                {visiveis.map((p) => {
+                  const aberto = abertos.has(p.chave);
+                  const pedidos = pedidosDoProduto.get(p.chave) || [];
+                  return (
+                    <React.Fragment key={p.chave}>
+                      <tr data-linha-prejuizo data-nivel={p.nivel} onClick={() => alternarAberto(p.chave)} className="border-b border-slate-800/60 cursor-pointer hover:bg-slate-800/30">
+                        <td className="py-2 pr-2 text-slate-500">{aberto ? "▾" : "▸"}</td>
+                        <td className="py-2 pr-3"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${p.nivel === "critico" ? "text-rose-300 border-rose-700 bg-rose-950/40" : "text-amber-200 border-amber-700 bg-amber-950/40"}`}>{p.nivel === "critico" ? "Crítico" : "Atenção"}</span></td>
+                        <td className="py-2 pr-3 max-w-[22rem] truncate" title={p.titulo}><span className="font-mono text-indigo-300 mr-2">{p.sku}</span><span className="text-slate-200">{p.titulo}</span>{p.repasseEstimado && <span className="ml-2 text-[9px] font-bold text-amber-300 border border-amber-700 rounded px-1" title="Em alguma venda a planilha veio sem o repasse e foi usada a estimativa de 16%">repasse estimado</span>}</td>
+                        <td className="py-2 pr-3 text-slate-300">{p.canal}</td>
+                        <td className="py-2 pr-3 text-right text-slate-200" title={`${inteiro(p.qtdPrejuizo)} de ${inteiro(p.qtd)} unidade(s) vendida(s) · ${inteiro(p.pedidos)} pedido(s)`}>{inteiro(p.qtdPrejuizo)} de {inteiro(p.qtd)} <span className="text-slate-500">({pctBR(p.pctPrejuizo, 0)})</span></td>
+                        <td className="py-2 pr-3 text-right text-slate-200">{$(p.precoMedio)}</td>
+                        <td className="py-2 pr-3 text-right text-slate-200">{$(p.repasseMedio)}</td>
+                        <td className="py-2 pr-3 text-right text-slate-200">{$(p.cmvUnit)}</td>
+                        <td className="py-2 pr-3 text-right text-slate-200">{$(p.extraUnit)}</td>
+                        <td className="py-2 pr-3 text-right font-bold text-emerald-300">{p.precoEquilibrio === null ? <span className="text-slate-500" title="Mesmo subindo o preço, a comissão e o imposto consomem tudo">—</span> : $(p.precoEquilibrio)}</td>
+                        <td className="py-2 pr-3 text-right text-slate-400">{dataBR(p.ultimaVendaPrejuizo)}</td>
+                        <td className="py-2 pr-3 text-right font-black text-rose-400">{$(p.prejuizoValor)}</td>
+                        <td className="py-2"><Barra valor={p.prejuizoValor} max={maxPrej} cor={p.nivel === "critico" ? "bg-rose-500" : "bg-amber-400"} /></td>
+                      </tr>
+                      {aberto && (
+                        <tr data-pedidos-do-produto className="bg-slate-950/60">
+                          <td></td>
+                          <td colSpan={12} className="py-3 pr-3">
+                            <table className="w-full text-[11px] text-left">
+                              <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
+                                <th className="py-1.5 pr-3">Pedido em carrinho</th><th className="py-1.5 pr-3">Pedido</th><th className="py-1.5 pr-3">Data</th>
+                                <th className="py-1.5 pr-3 text-right">Preço</th><th className="py-1.5 pr-3 text-right">Repasse</th><th className="py-1.5 pr-3 text-right">Custo</th><th className="py-1.5 pr-3 text-right">Frete/tarifa</th><th className="py-1.5 text-right">Resultado</th>
+                              </tr></thead>
+                              <tbody>
+                                {pedidos.map((v, i) => (
+                                  <tr key={`${v.chave}-${i}`} data-pedido-prejuizo className="border-b border-slate-800/50">
+                                    <td className="py-1.5 pr-3 text-center">
+                                      <input type="checkbox" data-carrinho-check checked={false} onChange={(e) => alternar(v.chave, e.target.checked)} className="accent-indigo-500 cursor-pointer" title="Marcar este pedido como pedido em carrinho" aria-label={`Pedido ${v.pedido} em carrinho`} />
+                                    </td>
+                                    <td className="py-1.5 pr-3 font-mono text-slate-300">{v.pedido}{v.repasseEstimado && <span className="ml-2 text-[9px] font-bold text-amber-300 border border-amber-700 rounded px-1">repasse estimado</span>}</td>
+                                    <td className="py-1.5 pr-3 text-slate-400">{dataBR(v.data)}</td>
+                                    <td className="py-1.5 pr-3 text-right text-slate-200">{$(v.preco)}</td>
+                                    <td className="py-1.5 pr-3 text-right text-slate-200">{$(v.repasse)}</td>
+                                    <td className="py-1.5 pr-3 text-right text-slate-200">{$(v.cmv)}</td>
+                                    <td className="py-1.5 pr-3 text-right text-slate-200">{$(v.extra)}</td>
+                                    <td className="py-1.5 text-right font-black text-rose-400">{$(v.resultado)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
+            {lista.length > 20 && <button type="button" onClick={() => setVerTodos((v) => !v)} className="mt-3 text-[11px] text-slate-400 underline hover:text-white cursor-pointer">{verTodos ? "mostrar só os 20 piores" : `ver todos os ${lista.length}`}</button>}
           </div>
         )}
 
-        {todas.length === 0 ? (
-          <p className="text-xs text-emerald-400 font-bold">✅ Nenhuma venda no prejuízo neste período.</p>
-        ) : (
-          <div>
-            <div className="flex flex-wrap items-center gap-3 mb-2">
-              <div className={rotulo}>{verTodos ? `Todas as ${ordenadas.length} vendas` : `As ${lista.length} piores de ${ordenadas.length}`}</div>
-              {marcadas.length > 0 && (
-                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-300 cursor-pointer ml-auto">
-                  <input type="checkbox" data-esconder-carrinho checked={esconderCarrinho} onChange={(e) => setEsconderCarrinho(e.target.checked)} className="accent-indigo-500" />
-                  Esconder pedidos em carrinho
-                </label>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left whitespace-nowrap" data-tabela-prejuizo>
-                <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
-                  <th className="py-2 pr-3">Pedido em carrinho</th><th className="py-2 pr-3">Pedido</th><th className="py-2 pr-3">Data</th><th className="py-2 pr-3">Canal</th><th className="py-2 pr-3">Produto</th>
-                  <th className="py-2 pr-3 text-right">Preço</th><th className="py-2 pr-3 text-right">Repasse</th><th className="py-2 pr-3 text-right">Custo</th><th className="py-2 pr-3 text-right">Frete/tarifa</th><th className="py-2 text-right">Resultado</th>
-                </tr></thead>
-                <tbody>
-                  {lista.map((v, i) => {
-                    const marca = carrinho.get(v.chave);
-                    return (
-                      <tr key={`${v.chave}-${v.sku}-${i}`} data-linha-prejuizo data-em-carrinho={marca ? "1" : "0"} className={`border-b border-slate-800/60 ${marca ? "opacity-50" : ""}`}>
-                        <td className="py-2 pr-3 text-center">
-                          <input type="checkbox" data-carrinho-check checked={!!marca} onChange={(e) => alternar(v.chave, e.target.checked)} className="accent-indigo-500 cursor-pointer"
-                            title={marca ? `Marcado${marca.por ? " por " + marca.por : ""}${marca.em ? " em " + dataBR(marca.em) : ""}` : "Marcar este pedido como pedido em carrinho"} aria-label={`Pedido ${v.pedido} em carrinho`} />
-                        </td>
-                        <td className="py-2 pr-3 font-mono text-slate-300">{v.pedido}</td>
-                        <td className="py-2 pr-3 text-slate-400">{dataBR(v.data)}</td>
-                        <td className="py-2 pr-3 text-slate-300">{v.canal}</td>
-                        <td className="py-2 pr-3 max-w-[22rem] truncate" title={v.titulo}><span className="font-mono text-indigo-300 mr-2">{v.sku}</span><span className="text-slate-200">{v.titulo}</span>{v.repasseEstimado && <span className="ml-2 text-[9px] font-bold text-amber-300 border border-amber-700 rounded px-1">repasse estimado</span>}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{$(v.preco)}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{$(v.repasse)}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{$(v.cmv)}</td>
-                        <td className="py-2 pr-3 text-right text-slate-200">{$(v.extra)}</td>
-                        <td className={`py-2 text-right font-black ${marca ? "text-slate-400 line-through" : "text-rose-400"}`}>{$(v.resultado)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {ordenadas.length > 15 && <button type="button" onClick={() => setVerTodos((v) => !v)} className="mt-3 text-[11px] text-slate-400 underline hover:text-white cursor-pointer">{verTodos ? "mostrar só as piores" : `ver todas as ${ordenadas.length}`}</button>}
+        {marcadas.length > 0 && (
+          <div data-pedidos-carrinho className="border-t border-slate-800 pt-4">
+            <button type="button" onClick={() => setVerCarrinho((v) => !v)} className="text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer">
+              {verCarrinho ? "▾" : "▸"} Pedidos em carrinho ({inteiro(pedidosMarcados)}), fora do cálculo
+            </button>
+            {verCarrinho && (
+              <div className="overflow-x-auto mt-2">
+                <table className="w-full text-[11px] text-left whitespace-nowrap">
+                  <thead><tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800">
+                    <th className="py-1.5 pr-3">Pedido em carrinho</th><th className="py-1.5 pr-3">Pedido</th><th className="py-1.5 pr-3">Data</th><th className="py-1.5 pr-3">Canal</th><th className="py-1.5 pr-3">Produto</th><th className="py-1.5 text-right">Resultado</th>
+                  </tr></thead>
+                  <tbody>
+                    {marcadas.map((v, i) => {
+                      const marca = carrinho.get(v.chave);
+                      return (
+                        <tr key={`${v.chave}-${v.sku}-${i}`} data-linha-carrinho className="border-b border-slate-800/50 opacity-70">
+                          <td className="py-1.5 pr-3 text-center">
+                            <input type="checkbox" data-carrinho-check checked onChange={(e) => alternar(v.chave, e.target.checked)} className="accent-indigo-500 cursor-pointer"
+                              title={`Marcado${marca?.por ? " por " + marca.por : ""}${marca?.em ? " em " + dataBR(marca.em) : ""}. Desmarque para voltar ao cálculo.`} aria-label={`Pedido ${v.pedido} em carrinho`} />
+                          </td>
+                          <td className="py-1.5 pr-3 font-mono text-slate-300">{v.pedido}</td>
+                          <td className="py-1.5 pr-3 text-slate-400">{dataBR(v.data)}</td>
+                          <td className="py-1.5 pr-3 text-slate-300">{v.canal}</td>
+                          <td className="py-1.5 pr-3 max-w-[22rem] truncate" title={v.titulo}><span className="font-mono text-indigo-300 mr-2">{v.sku}</span><span className="text-slate-300">{v.titulo}</span></td>
+                          <td className="py-1.5 text-right font-black text-slate-400 line-through">{$(v.resultado)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>

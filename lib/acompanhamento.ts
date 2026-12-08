@@ -200,7 +200,7 @@ export function listarVendasNoPrejuizo(o: OpcoesAnalise): VendaPrejuizo[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 1b) EMERGÊNCIAS: produtos (SKU em um canal) vendidos no prejuízo
+// 1b) VENDAS NO PREJUÍZO por produto: cada SKU em cada canal com venda abaixo do custo
 // ---------------------------------------------------------------------------------------------------------------------
 export interface ProdutoEmergencia {
   chave: string; skuNorm: string; sku: string; titulo: string; marca: string; canal: string;
