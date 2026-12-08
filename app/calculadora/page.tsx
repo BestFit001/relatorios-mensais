@@ -124,6 +124,12 @@ export default function CalculadoraPage() {
   const [custosTodos, setCustosTodos] = useState<Map<string, any>>(new Map());
   const [canalLote, setCanalLote] = useState("Mercado Livre 1 Clássico");
   const [margemLote, setMargemLote] = useState("30");
+  // Amazon na fórmula do Mercado Livre Premium: o ML compara os preços dos dois canais, então o PDV da Amazon sai do mesmo cálculo do ML
+  const [amazonComoMl, setAmazonComoMl] = useState(false);
+  const [contaMlEspelho, setContaMlEspelho] = useState("Mercado Livre 1 Premium");
+  const ehAmazonLote = /amazon/i.test(canalLote);
+  const espelharMl = ehAmazonLote && amazonComoMl;
+  const canalCalculoLote = espelharMl ? contaMlEspelho : canalLote;
   const [processandoLote, setProcessandoLote] = useState(false);
   const [resultadoLote, setResultadoLote] = useState<{ nomeArquivo: string; canal: string; margem: number; linhas: any[][]; total: number; calculados: number; semCusto: number; inviaveis: number; comRegra: number; porMarca: number; forasMarca: number; marcaAtiva: boolean; alertas: { sku: string; pdv: number; minimo: number; falta: number }[] } | null>(null);
   const [erroLote, setErroLote] = useState("");
@@ -511,7 +517,7 @@ export default function CalculadoraPage() {
     setProcessandoLote(true);
     try {
       const linhasArquivo = await lerArquivoComoLinhas(file);
-      const valRebate = parseNumero(rebatesCanais[canalLote] || "0");
+      const valRebate = parseNumero(rebatesCanais[canalCalculoLote] || "0");
       const saida: any[][] = [["SKU", "PDV", "PDV de tabela da marca", "PDV mínimo permitido", "Alerta PDV"]];
       let total = 0, calculados = 0, semCusto = 0, inviaveis = 0, comRegra = 0, porMarca = 0, forasMarca = 0;
       const extras: [string, number | ""][] = [];   // marca e lucro aplicado de cada linha da saída (mesma ordem)
@@ -540,7 +546,7 @@ export default function CalculadoraPage() {
           saida.push([texto, "sem custo na base"]); extras.push([marcaDoSku, ap.margemPct]);
           return;
         }
-        const r = calcularPdvIdealCanal(canalLote, cod.chave, custo, ap.margemPct, valRebate);
+        const r = calcularPdvIdealCanal(canalCalculoLote, cod.chave, custo, ap.margemPct, valRebate);
         if (r.inviavel || !(r.pdv > 0)) {
           inviaveis++;
           saida.push([texto, "margem inviável para o canal"]); extras.push([marcaDoSku, ap.margemPct]);
@@ -565,7 +571,7 @@ export default function CalculadoraPage() {
         if (!marcaAtiva) return base2;
         return i === 0 ? [...base2, "Marca", "Lucro aplicado (%)"] : [...base2, ...extras[i - 1]];
       });
-      setResultadoLote({ nomeArquivo: base, canal: canalLote, margem, linhas: linhasFinais, total, calculados, semCusto, inviaveis, comRegra, porMarca, forasMarca, marcaAtiva, alertas });
+      setResultadoLote({ nomeArquivo: base, canal: espelharMl ? `${canalLote} com a fórmula do ${contaMlEspelho}` : canalLote, margem, linhas: linhasFinais, total, calculados, semCusto, inviaveis, comRegra, porMarca, forasMarca, marcaAtiva, alertas });
     } catch (e: any) {
       setErroLote("Não consegui ler a planilha: " + (e?.message || e));
     } finally {
@@ -656,7 +662,7 @@ export default function CalculadoraPage() {
     ws["!cols"] = [{ wch: 20 }, { wch: 28 }, { wch: 22 }, { wch: 22 }, { wch: 38 }, { wch: 22 }, { wch: 20 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "PDV");
-    const canalArq = resultadoLote.canal.replace(/[^a-zA-Z0-9]+/g, "_");
+    const canalArq = resultadoLote.canal.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "_");
     XLSX.writeFile(wb, `${resultadoLote.nomeArquivo}_PDV_${canalArq}_margem${String(resultadoLote.margem).replace(".", ",")}.xlsx`);
   };
 
@@ -1468,10 +1474,30 @@ export default function CalculadoraPage() {
               />
             </div>
           </div>
+          {ehAmazonLote && (
+            <div className="bg-slate-950 border border-orange-900/50 rounded-xl p-3 space-y-2" data-lote-amazon-ml>
+              <label className="flex items-start gap-2 text-xs font-bold text-orange-300 cursor-pointer">
+                <input type="checkbox" checked={amazonComoMl} onChange={(e) => { setAmazonComoMl(e.target.checked); setResultadoLote(null); }} data-lote-amazon-ml-check className="accent-orange-500 mt-0.5" />
+                <span>Precificar Amazon com a fórmula do Mercado Livre Premium
+                  <span className="block text-[11px] font-normal text-slate-400 mt-0.5">O Mercado Livre compara os preços dos dois canais. Com esta opção o PDV da Amazon sai idêntico ao que o ML Premium teria para o mesmo lucro: comissão do anúncio (ou 19%), tarifa fixa abaixo de R$ 79, frete por peso e medidas, imposto de 9% e rebate do ML, em vez da tabela de tarifação da Amazon.</span>
+                </span>
+              </label>
+              {amazonComoMl && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  <span className="font-bold uppercase text-[10px] text-slate-400">Copiar a fórmula de:</span>
+                  <select value={contaMlEspelho} onChange={(e) => { setContaMlEspelho(e.target.value); setResultadoLote(null); }} data-lote-amazon-ml-conta className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-200 cursor-pointer">
+                    <option value="Mercado Livre 1 Premium">Mercado Livre 1 Premium</option>
+                    <option value="Mercado Livre 2 Premium">Mercado Livre 2 Premium</option>
+                  </select>
+                  <span className="text-orange-300">O lucro desejado abaixo vale como se fosse no ML.</span>
+                </div>
+              )}
+            </div>
+          )}
           <PrecificacaoPorMarca cfg={cfgMarcas} onChange={(c) => { setCfgMarcas(c); setResultadoLote(null); }} marcas={marcasLista} rotuloPadrao="a margem desejada acima" />
           <div>{seletorRegraPai}</div>
-          {parseNumero(rebatesCanais[canalLote] || "0") > 0 && (
-            <p className="text-[11px] text-purple-300">Rebate de R$ {parseNumero(rebatesCanais[canalLote]).toFixed(2)} informado em {canalLote} será considerado no cálculo.</p>
+          {parseNumero(rebatesCanais[canalCalculoLote] || "0") > 0 && (
+            <p className="text-[11px] text-purple-300">Rebate de R$ {parseNumero(rebatesCanais[canalCalculoLote]).toFixed(2)} informado em {canalCalculoLote} será considerado no cálculo.</p>
           )}
           {processandoLote && <p className="text-xs text-slate-400">Calculando...</p>}
           {erroLote && <p className="text-xs font-bold text-rose-400" data-lote-erro>{erroLote}</p>}
