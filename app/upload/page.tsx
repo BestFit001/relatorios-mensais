@@ -11,6 +11,7 @@ import { mesNoNomeDoArquivo } from "../../lib/mesNoNomeDoArquivo";
 import { caminhoDoArquivo, selecionarPlanilhas, textoIgnorados } from "../../lib/arquivosDaPasta";
 import { expandirZips } from "../../lib/lerZip";
 import { removerSufixoFba } from "../../lib/fulfillment";
+import { planejarPedido } from "../../lib/corrigirSkusVendas";
 import { CABECALHO_PLANILHA, linhasParaPlanilha, interpretarPlanilha } from "../../lib/skusForaDaBase";
 import { alimentarFullPeloUpload, mesDoFull } from "../../lib/fullMotor";
 import { registrarSkusNaBaseCadastrada, linhaAvisoCadastro } from "../../lib/cadastros";
@@ -329,6 +330,10 @@ export default function UpdatesPage() {
   const [auxColSku, setAuxColSku] = useState("B");
   const [auxArquivos, setAuxArquivos] = useState<File[]>([]);
   const [auxProcessando, setAuxProcessando] = useState(false);
+  const [procurando, setProcurando] = useState(false);               // "Procurar e corrigir": lê o pedido/NF-e no Tiny e preenche o SKU
+  const [procuraDetalhe, setProcuraDetalhe] = useState("");
+  const [procuraResultado, setProcuraResultado] = useState<{ ok: boolean; linhas: string[] } | null>(null);
+  const procuraParar = useRef(false);
   const [auxResultado, setAuxResultado] = useState<any | null>(null);
   const [auxCfgPronta, setAuxCfgPronta] = useState(false);
   const [edicoesPendentes, setEdicoesPendentes] = useState<{ [id: number]: string }>({});
@@ -734,6 +739,86 @@ export default function UpdatesPage() {
       alert("Erro ao aplicar as planilhas auxiliares: " + err.message);
     }
     setAuxProcessando(false);
+  };
+
+  /**
+   * "Procurar e corrigir": para cada pedido com venda sem SKU (ou com SKU que a base não conhece), lê a NF-e do pedido no Tiny (itens da nota; sem nota guardada, o pedido de venda)
+   * e grava o SKU nas vendas. É a alternativa à planilha auxiliar. Só preenche quando dá para ter certeza de qual item é qual; o resto continua na lista para preencher à mão.
+   */
+  const procurarECorrigirSkus = async () => {
+    const alvo = vendasPendentes.filter((v) => v.__semSku || v.__foraBase);
+    if (alvo.length === 0) return alert("Não há vendas pendentes para procurar.");
+    const email = (() => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } })();
+    setProcurando(true); setProcuraResultado(null); procuraParar.current = false;
+    const resumo = { pedidos: 0, pedidosCorrigidos: 0, vendasCorrigidas: 0, foraDaBase: 0, ambiguos: 0, semNota: 0, semItens: 0, jaCertos: 0, foraDaBaseTiny: 0 };
+    const exemplosSem: string[] = []; const erros: string[] = [];
+    let aviso = "";
+    try {
+      const custos = await fetchTodosRegistros("tabela_custos_skus", "sku, produto");
+      const base = new Set<string>(); const produtoPorSku = new Map<string, string>();
+      custos.forEach((c: any) => { const k = normalizarSku(c.sku); if (k) { base.add(k); if (c.produto) produtoPorSku.set(k, c.produto); } });
+      const todas = await fetchTodosRegistros("vendas_canais", "id, id_pedido, sku, canal");
+      const idsPendentes = new Set<number>(alvo.map((v: any) => v.id));
+      const certasPorPedido = new Map<string, string[]>();   // SKUs das outras linhas do pedido, que já estão certas
+      todas.forEach((v: any) => { if (idsPendentes.has(v.id)) return; const sk = normalizarSku(v.sku); const ped = normalizarIdPedido(v.id_pedido); if (ped && sk && sk !== "semsku") certasPorPedido.set(ped, [...(certasPorPedido.get(ped) || []), sk]); });
+      const porPedido = new Map<string, { bruto: string; canal: string; linhas: any[] }>();
+      alvo.forEach((v: any) => { const ped = normalizarIdPedido(v.id_pedido); if (!ped) return; const g = porPedido.get(ped) || { bruto: String(v.id_pedido), canal: String(v.canal || ""), linhas: [] }; g.linhas.push(v); porPedido.set(ped, g); });
+      resumo.pedidos = porPedido.size;
+      const fila = Array.from(porPedido.keys());
+      let feitos = 0;
+      while (fila.length && !procuraParar.current) {
+        const lote = fila.splice(0, 15);
+        setProcuraDetalhe(`Lendo no Tiny… ${feitos} de ${resumo.pedidos} pedido(s)`);
+        const r = await fetch("/api/vendas-sku", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, pedidos: lote.map((p) => ({ pedido: porPedido.get(p)!.bruto, canal: porPedido.get(p)!.canal })) }) });
+        const j: any = await r.json().catch(() => ({}));
+        if (!r.ok || !j?.ok) { aviso = j?.erro || `Erro ${r.status} ao consultar o Tiny.`; fila.unshift(...lote); break; }
+        const naoLidos = new Set<string>((j.naoLidos || []).map((p: string) => normalizarIdPedido(p)));
+        const atualizar = new Map<string, number[]>();
+        for (const res of j.resultados || []) {
+          const ped = normalizarIdPedido(res.pedido); const g = porPedido.get(ped); if (!g) continue;
+          feitos++;
+          if (!res.itens || !res.itens.length) {
+            const m = String(res.motivo || "");
+            if (!res.via || /não encontrado/.test(m)) { resumo.semNota++; if (exemplosSem.length < 8) exemplosSem.push(`${res.pedido}${m ? ` (${m})` : ""}`); }
+            else if (/veio sem itens/.test(m)) resumo.semItens++;
+            else if (erros.length < 3) erros.push(`${res.pedido}: ${m || "o Tiny recusou a leitura"}`);
+            continue;
+          }
+          const plano = planejarPedido(g.linhas.map((l: any) => ({ id: l.id, sku: l.sku, semSku: !!l.__semSku, foraBase: !!l.__foraBase })), certasPorPedido.get(ped) || [], res.itens, (v: any) => normalizarSku(removerSufixoFba(String(v ?? ""))), base);
+          if (plano.atribuicoes.length === 0) { if (plano.motivo === "ambiguo") resumo.ambiguos++; else if (plano.motivo === "ja_certo") resumo.jaCertos++; else if (plano.motivo === "fora_da_base") resumo.foraDaBaseTiny++; else resumo.semItens++; continue; }
+          resumo.pedidosCorrigidos++; resumo.foraDaBase += plano.foraDaBase;
+          plano.atribuicoes.forEach((a) => { atualizar.set(a.sku, [...(atualizar.get(a.sku) || []), a.id]); resumo.vendasCorrigidas++; });
+        }
+        for (const [sku, ids] of atualizar) {
+          const produto = produtoPorSku.get(sku);
+          for (let i = 0; i < ids.length; i += 100) {
+            const { error } = await supabase.from("vendas_canais").update(produto ? { sku, produto } : { sku }).in("id", ids.slice(i, i + 100));
+            if (error) { erros.push(`${sku}: ${error.message}`); break; }
+          }
+        }
+        // pedidos que o servidor não leu (tempo ou limite do Tiny) voltam para a fila
+        const voltar = lote.filter((p) => naoLidos.has(p));
+        if (voltar.length) fila.unshift(...voltar);
+        if (j.parou?.reconectar) { aviso = j.parou.erro; break; }
+        if (j.parou?.limite) { for (let t = Number(j.parou.limite) || 60; t > 0 && !procuraParar.current; t--) { setProcuraDetalhe(`O Tiny pediu uma pausa; retomando em ${t}s`); await new Promise((ok) => setTimeout(ok, 1000)); } }
+      }
+      if (procuraParar.current) aviso = aviso || "Parei a pedido seu; o que já foi lido ficou salvo.";
+      const linhas = [
+        `${resumo.vendasCorrigidas} venda(s) corrigida(s) em ${resumo.pedidosCorrigidos} de ${resumo.pedidos} pedido(s) pendente(s).`,
+        ...(resumo.foraDaBase ? [`⚠️ ${resumo.foraDaBase} venda(s) receberam um SKU que ainda não está na base de custos: cadastre-o abaixo (SKUs fora da base).`] : []),
+        ...(resumo.ambiguos ? [`↷ ${resumo.ambiguos} pedido(s) com vários itens que não dá para casar com segurança: ficaram para você preencher.`] : []),
+        ...(resumo.foraDaBaseTiny ? [`↷ ${resumo.foraDaBaseTiny} pedido(s): o SKU da nota também não está na base de custos; ficaram como estavam.`] : []),
+        ...(resumo.semNota ? [`⚠️ ${resumo.semNota} pedido(s) sem nota/pedido encontrado no Tiny${exemplosSem.length ? ` (ex.: ${exemplosSem.slice(0, 4).join("; ")})` : ""}.`] : []),
+        ...(resumo.semItens ? [`↷ ${resumo.semItens} pedido(s) sem itens utilizáveis na nota.`] : []),
+        ...(erros.length ? [`❌ Erros ao gravar: ${erros.slice(0, 3).join(" | ")}`] : []),
+        ...(aviso ? [`⚠️ ${aviso}`] : []),
+      ];
+      setProcuraResultado({ ok: !aviso && !erros.length, linhas });
+      await carregarVendasPendentes();
+    } catch (err: any) {
+      setProcuraResultado({ ok: false, linhas: [`Erro ao procurar: ${err?.message || err}`] });
+    }
+    setProcurando(false); setProcuraDetalhe("");
   };
 
   const listaPendentesVisivel = () =>
@@ -2256,6 +2341,17 @@ export default function UpdatesPage() {
                 </p>
               </div>
 
+              <div className="flex flex-col gap-2 items-end">
+                <div className="flex items-center gap-2">
+                  <button type="button" data-procurar-corrigir onClick={procurarECorrigirSkus} disabled={procurando || vendasPendentes.length === 0}
+                    title="Lê o pedido e a NF-e no Tiny (API) e preenche o SKU das vendas pendentes. O que não der para ter certeza continua na lista."
+                    className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold px-4 py-2 rounded-lg text-xs cursor-pointer shadow whitespace-nowrap">
+                    {procurando ? "Procurando…" : "🔎 Procurar e corrigir"}
+                  </button>
+                  {procurando && <button type="button" onClick={() => { procuraParar.current = true; }} className="border border-rose-700/60 text-rose-300 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer">Parar</button>}
+                </div>
+                {procurando && procuraDetalhe && <span data-procura-detalhe className="text-[10px] text-amber-300">{procuraDetalhe}</span>}
+              </div>
               <div className="flex flex-wrap items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
                 <input
                   type="text"
@@ -2283,6 +2379,13 @@ export default function UpdatesPage() {
                 </button>
               </div>
             </div>
+
+            {procuraResultado && (
+              <div data-procura-resultado className={`rounded-xl border p-4 text-xs space-y-1 ${procuraResultado.ok ? "bg-emerald-950/30 border-emerald-800 text-emerald-200" : "bg-amber-950/30 border-amber-800 text-amber-200"}`}>
+                <div className="font-black">{procuraResultado.ok ? "✅ Procura concluída" : "Procura concluída com avisos"}</div>
+                {procuraResultado.linhas.map((l, k) => <div key={k}>{l}</div>)}
+              </div>
+            )}
 
             {/* PLANILHAS AUXILIARES DE SKU (ID do pedido -> SKU) */}
             <div className="bg-slate-950/70 border border-violet-900/40 rounded-xl p-5 space-y-4">
