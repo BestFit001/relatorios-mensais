@@ -151,8 +151,10 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
       return { ok: false, motivo: "sem_acesso", status: 401, mensagem: `O Tiny recusou o acesso (401)${detalhe ? ": " + detalhe : ""}.` };
     }
     if (r.status === 403) {
-      const corpo: any = await r.json().catch(() => null);
-      return { ok: false, motivo: "sem_acesso", status: 403, mensagem: `O Tiny não deixou fazer isso (403): ${String(corpo?.mensagem || corpo?.message || "o aplicativo não tem permissão de escrita em produtos").slice(0, 200)}.` };
+      const texto = await r.text().catch(() => "");
+      let corpo: any = null; try { corpo = JSON.parse(texto); } catch { /* corpo não é JSON */ }
+      const dito = String(corpo?.mensagem || corpo?.message || corpo?.detail || corpo?.error_description || corpo?.error || (texto && !corpo ? texto : "")).replace(/\s+/g, " ").trim().slice(0, 200);
+      return { ok: false, motivo: "sem_acesso", status: 403, mensagem: `O Tiny não deixou fazer isso (403)${dito ? ": " + dito : " e não explicou o motivo"}.` };
     }
     if (r.status === 429) return { ok: false, motivo: "limite", status: 429, esperarS: Number(r.headers.get("retry-after")) || 60 };
     const json = await r.json().catch(() => null);
@@ -164,6 +166,24 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
     return { ok: true, json };
   }
   return { ok: false, motivo: "erro" };
+}
+
+/**
+ * O que o token de acesso guardado diz ter de permissão (escopos e papéis do próprio token; o token em si nunca sai daqui).
+ * Serve para explicar um 403: se a permissão de escrita foi liberada no Tiny depois da conexão, o token antigo não a traz e é preciso reconectar.
+ */
+export async function permissoesDoToken(repo: Repositorio): Promise<string | null> {
+  try {
+    const d = await lerConexao(repo); if (!d?.acesso) return null;
+    const p = JSON.parse(Buffer.from(d.acesso.split(".")[1] || "", "base64url").toString("utf8"));
+    const nomes = new Set<string>();
+    String(p?.scope || "").split(/\s+/).filter(Boolean).forEach((s) => nomes.add(s));
+    (p?.realm_access?.roles || []).forEach((s: any) => nomes.add(String(s)));
+    Object.values(p?.resource_access || {}).forEach((v: any) => (v?.roles || []).forEach((s: any) => nomes.add(String(s))));
+    const lista = [...nomes].filter((s) => !/^(offline_access|uma_authorization|default-roles-)/.test(s));
+    const quando = d.conectadoEm ? new Date(d.conectadoEm - 3 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : "";
+    return `Conexão feita em ${quando || "data desconhecida"}; o token atual traz: ${lista.length ? lista.slice(0, 12).join(", ") : "nenhuma permissão listada"}.`;
+  } catch { return null; }
 }
 
 /** Nome da conta ligada (para a tela confirmar que é a GCA). Aceita os nomes de campo mais prováveis. */

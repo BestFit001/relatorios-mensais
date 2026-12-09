@@ -267,6 +267,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
 
   /** O que fazer quando a comparação for confirmada: baixar a planilha ou criar os produtos direto no Tiny pela API. */
   const destinoRef = useRef<"planilha" | "api">("planilha");
+  const reconectarTinyRef = useRef(false);   // o Tiny recusou a escrita por permissão: depois do aviso, oferece reconectar
 
   /** Puxa o produto completo do Tiny (API), grava no catálogo (Padronização IA) e devolve como modelo para a tela de comparação. */
   const buscarModeloNoTiny = async (busca: { termo?: string; id?: number }): Promise<RespostaBuscaTiny> => {
@@ -345,7 +346,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         if (j.id) await supabase.from("padroes_anuncios").update({ tiny_id: String(j.id) }).eq("chave", u.chave);
       } else {
         falhas.push(`${rot}: ${j?.erro || "não consegui criar"}`);
-        if (j?.reconectar) { parou = j.erro; break; }
+        if (j?.reconectar) { parou = j.erro; reconectarTinyRef.current = true; break; }
       }
     }
     if (parou) falharTarefa(tarefa, parou); else if (falhas.length && !criados.length) falharTarefa(tarefa, "Nenhum produto foi criado"); else concluirTarefa(tarefa, `${criados.length} produto(s) criado(s) no Tiny`);
@@ -434,6 +435,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       const noGerador = await salvarCadastrosNoGerador(supabase, linhas);
       onCatalogoAtualizado?.();
       concluirTarefa(tarefa, destino === "api" ? "Cadastros prontos e salvos no catálogo" : "Planilha baixada e produtos salvos no catálogo");
+      reconectarTinyRef.current = false;
       const relatorioApi = destino === "api" ? await enviarCadastrosPelaApi(linhas) : "";
 
       const d = resumo.descricoes;
@@ -459,6 +461,11 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         `- ${resumo.genericas} com medidas genéricas (20x20x20 cm, 0,5 kg)` +
         (resumo.skusGenericos.length ? `\n\nSem medidas (revise no Tiny): ${resumo.skusGenericos.slice(0, 12).join(", ")}${resumo.skusGenericos.length > 12 ? "…" : ""}` : "")
       );
+      // permissão liberada no Tiny depois da conexão só vale num token novo: leva direto para a tela de autorização da Best Fit
+      if (reconectarTinyRef.current && window.confirm("O Tiny recusou criar os produtos por falta de permissão no token atual.\n\nReconectar agora ao Tiny da Best Fit? (depois, volte aqui e envie de novo)")) {
+        reconectarTinyRef.current = false;
+        window.location.href = "/api/tiny-v3/conectar?conta=best";
+      }
     } catch (err: any) {
       if (tarefa) falharTarefa(tarefa, "Erro ao exportar: " + err.message);
       alert("Erro ao exportar: " + err.message);

@@ -3,7 +3,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
-import { chamarV3, repositorioDa } from "../../../lib/tinyV3";
+import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
 import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3 } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
@@ -35,6 +35,13 @@ function falha(r: any, o: string): Falha {
   if (r.motivo === "venceu") return { erro: "A conexão com o Tiny da Best Fit venceu. Clique em “Reconectar” no Mapa Best.", reconectar: true };
   if (r.motivo === "sem_acesso") return { erro: `${r.mensagem || "O Tiny recusou o acesso."} Se o aplicativo do Tiny não tem permissão para ${o}, ela precisa ser liberada lá e a conexão refeita no Mapa Best.` };
   return { erro: `${o}: ${r.mensagem || "sem detalhe"}`, status: r.status };
+}
+/** Igual a `falha`, para chamadas que escrevem no Tiny: se o Tiny recusou por permissão, diz o que o token atual traz e pede para reconectar (a permissão liberada depois da conexão só vale num token novo). */
+async function falhaEscrita(r: any, o: string): Promise<Falha> {
+  const f = falha(r, o);
+  if (r.motivo !== "sem_acesso") return f;
+  const token = await permissoesDoToken(repo);
+  return { ...f, erro: `${r.mensagem || "O Tiny recusou o acesso."} A permissão liberada no Tiny só vale num token novo: clique em “Reconectar” (Mapa Best) e tente de novo.${token ? " " + token : ""}`, reconectar: true };
 }
 
 /** Produtos do Tiny com esse SKU exato (a busca da API casa por texto; só vale o código idêntico). */
@@ -146,7 +153,7 @@ export async function POST(req: Request) {
       if (c?.simular === true) return json({ simulacao: true, corpo, avisos });
       if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
       const r = await chamarV3("/produtos", {}, repo, { metodo: "POST", corpo });
-      if (!r.ok) return json(falha(r, "criar o produto"), r.motivo === "limite" ? 429 : 422);
+      if (!r.ok) return json(await falhaEscrita(r, "criar o produto"), r.motivo === "limite" ? 429 : 422);
       const id = Number(r.json?.id ?? r.json?.dados?.id) || null;
       return json({ ok: true, id, sku: f.sku, variacoes: f.variacoes.length, avisos, resposta: r.json && typeof r.json === "object" ? r.json : null });
     }
@@ -171,7 +178,7 @@ export async function POST(req: Request) {
         if (!id) { const a = await acharPorSku(it.sku); if (ehFalha(a)) { resultados.push({ sku: it.sku, ok: false, erro: a.erro }); if (a.limite) break; continue; } id = a?.id || 0; await pausa(1500); }
         if (!id) { resultados.push({ sku: it.sku, ok: false, erro: "O SKU não existe no Tiny." }); continue; }
         const r = await chamarV3(`/produtos/${id}/anexos`, {}, repo, { metodo: c?.substituir === true ? "PUT" : "POST", corpo: corpoAnexosV3(it.urls) });
-        if (r.ok) resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length }); else { const f = falha(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite) break; }
+        if (r.ok) resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length }); else { const f = await falhaEscrita(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite || f.reconectar) break; }
         await pausa(2100);
       }
       return json({ ok: resultados.every((x) => x.ok), resultados });
