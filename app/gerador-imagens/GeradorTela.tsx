@@ -17,6 +17,8 @@ import { MARCA_PADRAO, TABELA_CATALOGO } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
+import EnviarImagensTiny from "./EnviarImagensTiny";
+import { variacoesDoCadastro } from "../../lib/tinyProduto";
 import { adotarFotos, baixarFoto, excluirFotosDoBanco, listarFotosDoProduto, salvarFotoNoBanco, type FotoBanco } from "../../lib/bancoImagens";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
@@ -25,6 +27,9 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", proces
 
 /** dbId/produtoId: a foto já está guardada no banco de imagens (e de qual produto). */
 interface FotoEnviada extends Foto { url: string; nome: string; dbId?: string; dbCaminho?: string; produtoId?: string | null }
+/** Variação do produto escolhido (SKU completo + rótulo da grade, ex.: "Preta"). Cada variação tem as próprias fotos e imagens geradas. */
+interface VariacaoGerador { sku: string; rotulo: string }
+interface ContextoVariacao { fotos: FotoEnviada[]; resultados: Resultado[]; geradasDb: Map<number, FotoBanco> }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
 interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
@@ -146,6 +151,14 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   const salvoBlobs = useRef(new WeakSet<Blob>());           // imagens geradas já guardadas (ou em guarda)
   const geradasDb = useRef(new Map<number, FotoBanco>());  // posição -> imagem guardada
   const modeloIdRef = useRef<string | null>(null);
+  // variações: cada uma tem as próprias fotos e imagens; trocar de variação guarda o que está na tela e traz o da escolhida
+  const [variacoesProduto, setVariacoesProduto] = useState<VariacaoGerador[]>([]);
+  const [variacaoAtiva, setVariacaoAtiva] = useState("");            // "" = produto como um todo
+  const variacaoRef = useRef("");
+  const contextos = useRef(new Map<string, ContextoVariacao>());
+  const resultadosRef = useRef<Resultado[]>([]);
+  const [contagemVar, setContagemVar] = useState<Record<string, { fotos: number; imagens: number }>>({});
+  const [emLote, setEmLote] = useState("");                           // andamento da geração de todas as variações
   const fotosRef = useRef<FotoEnviada[]>([]);
   const [ajustes, setAjustes] = useState<Record<number, AjusteMedidas>>({});
   const ajustesRef = useRef<Record<number, AjusteMedidas>>({}); // espelho síncrono de `ajustes` (vários movimentos do controle seguidos)
@@ -248,6 +261,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   useEffect(() => { carregarProdutos(); }, []);
   useEffect(() => { modeloIdRef.current = modeloId || null; }, [modeloId]);
   fotosRef.current = fotos;
+  resultadosRef.current = resultados;
   // a tela única avisa quando o catálogo mudou em outra sub-aba (cadastro novo, importação na Padronização)
   useEffect(() => { if (recarregar) { carregarProdutos(); carregarMarcas(marca); if (marca) carregarModelos(marca, true); } }, [recarregar]);
   async function carregarModelos(m: string, manter = false) {
@@ -259,14 +273,14 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   }
   const modeloAtual = useMemo(() => modelos.find((x) => x.id === modeloId) || null, [modelos, modeloId]);
   /** Liga ao produto as fotos que a pessoa subiu antes de escolhê-lo, tira da tela as de outro produto (continuam guardadas) e traz de volta o que já estava guardado. */
-  async function vincularERestaurar(id: string) {
+  async function vincularERestaurar(id: string, variacao = "") {
     try {
       const atuais = fotosRef.current;
       const avulsas = atuais.filter((f) => f.dbId && !f.produtoId);
       if (avulsas.length) await adotarFotos(supabase, avulsas.map((f) => f.dbId!), id);
       setFotos((l) => l.flatMap((f) => { if (f.produtoId && f.produtoId !== id) { URL.revokeObjectURL(f.url); return []; } return [f.dbId && !f.produtoId ? { ...f, produtoId: id } : f]; }));
-      const guardadas = await listarFotosDoProduto(supabase, id);
-      if (modeloIdRef.current !== id) return;
+      const guardadas = (await listarFotosDoProduto(supabase, id)).filter((x) => (x.variacao_sku || "") === variacao);
+      if (modeloIdRef.current !== id || variacaoRef.current !== variacao) return;
       const jaTem = new Set(atuais.map((f) => f.dbId).filter(Boolean));
       const novas: FotoEnviada[] = [];
       for (const g of guardadas.filter((x) => x.origem === "original" && !jaTem.has(x.id)).slice(0, Math.max(0, MAX_FOTOS - (atuais.length - atuais.filter((f) => f.produtoId && f.produtoId !== id).length)))) {
@@ -278,15 +292,49 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         salvoBlobs.current.add(arq); geradasDb.current.set(g.posicao as number, g);
         geradas.push({ posicao: g.posicao as number, nome: padroes.find((p) => p.posicao === g.posicao)?.nome || `Imagem ${g.posicao}`, arquivo: g.nome, url: f.url, blob: arq, largura: f.largura, altura: f.altura } as Resultado);
       }
-      if (modeloIdRef.current !== id) return;
-      if (novas.length) setFotos((l) => [...l, ...novas]);
-      if (geradas.length) setResultados(geradas.sort((a, b) => a.posicao - b.posicao));
+      if (modeloIdRef.current !== id || variacaoRef.current !== variacao) return;
+      if (novas.length) { fotosRef.current = [...fotosRef.current, ...novas]; setFotos((l) => [...l, ...novas]); }
+      if (geradas.length) { const ord = geradas.sort((a, b) => a.posicao - b.posicao); resultadosRef.current = ord; setResultados(ord); }
       if (novas.length || geradas.length) setMsg(`Recuperei do banco de imagens ${novas.length} foto(s) e ${geradas.length} imagem(ns) gerada(s) deste produto.`);
     } catch (e: any) { setMsg("Não consegui ler as fotos guardadas deste produto: " + (e?.message || e)); }
   }
+  /** Variações do produto escolhido (do cadastro que veio da planilha ou da API do Tiny). */
+  async function carregarVariacoes(id: string) {
+    setVariacoesProduto([]);
+    if (!id) return;
+    const { data } = await supabase.from(TABELA_CATALOGO).select("cadastro_tiny").eq("id", id).limit(1);
+    if (modeloIdRef.current !== id) return;
+    const lista = variacoesDoCadastro((data as any[])?.[0]?.cadastro_tiny).map((v) => ({ sku: v.sku, rotulo: Object.values(v.grade).join(" · ") || v.sku }));
+    setVariacoesProduto(lista);
+  }
+  /** Troca a variação em edição: guarda fotos e imagens da atual e traz as da escolhida (da memória ou do banco de imagens). */
+  async function trocarVariacao(nova: string) {
+    if (nova === variacaoRef.current) return;
+    contextos.current.set(variacaoRef.current, { fotos: fotosRef.current, resultados: resultadosRef.current, geradasDb: geradasDb.current });
+    variacaoRef.current = nova; setVariacaoAtiva(nova);
+    setMsg(""); setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; setFotosCena({}); setFotoBeneficios(0); fotoBeneficiosRef.current = 0;
+    const guardado = contextos.current.get(nova);
+    if (guardado) { fotosRef.current = guardado.fotos; setFotos(guardado.fotos); resultadosRef.current = guardado.resultados; setResultados(guardado.resultados); geradasDb.current = guardado.geradasDb; return; }
+    fotosRef.current = []; setFotos([]); resultadosRef.current = []; setResultados([]); geradasDb.current = new Map();
+    if (modeloIdRef.current) await vincularERestaurar(modeloIdRef.current, nova);
+  }
+  /** Quantas fotos e imagens geradas cada variação já tem guardadas (para os rótulos do seletor). */
+  async function atualizarContagem() {
+    const id = modeloIdRef.current; if (!id) { setContagemVar({}); return; }
+    try {
+      const todas = await listarFotosDoProduto(supabase, id);
+      if (modeloIdRef.current !== id) return;
+      const c: Record<string, { fotos: number; imagens: number }> = {};
+      todas.forEach((f) => { const k = f.variacao_sku || ""; c[k] = c[k] || { fotos: 0, imagens: 0 }; if (f.origem === "gerada") c[k].imagens++; else c[k].fotos++; });
+      setContagemVar(c);
+    } catch { /* o rótulo só fica sem número */ }
+  }
+  useEffect(() => { atualizarContagem(); }, [modeloId, versaoFotos]);   // eslint-disable-line react-hooks/exhaustive-deps
   async function escolherModelo(id: string) {
     setModeloId(id); setMsg(""); setResultados([]);
     modeloIdRef.current = id || null; geradasDb.current = new Map();
+    contextos.current = new Map(); variacaoRef.current = ""; setVariacaoAtiva(""); setFotosCena({});
+    carregarVariacoes(id);
     if (id) vincularERestaurar(id);
     const m = modelos.find((x) => x.id === id);
     if (!m) { setDadosModelo(DADOS_VAZIOS); return; }
@@ -351,7 +399,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   function guardarOriginal(arquivo: File, url: string) {
     setSalvandoFotos((n) => n + 1);
     // copia os bytes para a memória antes de enviar: um arquivo do disco que muda ou some no meio do envio derrubaria o upload
-    arquivo.arrayBuffer().then((bytes) => salvarFotoNoBanco(supabase, { produtoId: modeloIdRef.current, origem: "original", nome: arquivo.name, blob: new Blob([bytes], { type: arquivo.type }) }))
+    const variacao = variacaoRef.current || null;
+    arquivo.arrayBuffer().then((bytes) => salvarFotoNoBanco(supabase, { produtoId: modeloIdRef.current, origem: "original", nome: arquivo.name, blob: new Blob([bytes], { type: arquivo.type }), variacaoSku: variacao }))
       .then(async (row) => {
         if (!fotosRef.current.some((x) => x.url === url)) { await excluirFotosDoBanco(supabase, [row]); return; }   // foi removida enquanto guardava
         setFotos((l) => l.map((x) => (x.url === url ? { ...x, dbId: row.id, dbCaminho: row.caminho, produtoId: row.produto_id } : x))); setVersaoFotos((v) => v + 1);
@@ -364,27 +413,28 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     if (f?.dbId) excluirFotosDoBanco(supabase, [{ id: f.dbId, caminho: f.dbCaminho || "" }]).then(() => setVersaoFotos((v) => v + 1));
     setFotos((l) => { URL.revokeObjectURL(l[i].url); return l.filter((_, k) => k !== i); }); setResultados([]);
   }
-  // as imagens geradas (e as editadas depois) são guardadas sozinhas, uma por posição: a nova substitui a anterior
-  useEffect(() => {
-    const pend = resultados.filter((r) => r.blob && r.url && !r.erro && !r.travada && !salvoBlobs.current.has(r.blob));
+  // as imagens geradas (e as editadas depois) são guardadas sozinhas, uma por posição (e por variação): a nova substitui a anterior
+  async function guardarGeradas(lista: Resultado[], produtoId: string | null, variacao: string, mapa: Map<number, FotoBanco>) {
+    const pend = lista.filter((r) => r.blob && r.url && !r.erro && !r.travada && !salvoBlobs.current.has(r.blob));
     if (!pend.length) return;
-    const t = setTimeout(async () => {
-      pend.forEach((r) => salvoBlobs.current.add(r.blob!));
-      setSalvandoFotos((n) => n + pend.length);
-      const produtoId = modeloIdRef.current;
-      for (const r of pend) {
-        try {
-          const velho = geradasDb.current.get(r.posicao);
-          const row = await salvarFotoNoBanco(supabase, { produtoId, origem: "gerada", nome: r.arquivo || r.nome, posicao: r.posicao, blob: r.blob! });
-          geradasDb.current.set(r.posicao, row);
-          if (velho) await excluirFotosDoBanco(supabase, [velho]);
-        } catch (e: any) { salvoBlobs.current.delete(r.blob!); setMsg(`Não consegui guardar a imagem “${r.nome}” no banco de imagens: ${e?.message || e}`); }
-        finally { setSalvandoFotos((n) => n - 1); }
-      }
-      setVersaoFotos((v) => v + 1);
-    }, 700);
+    pend.forEach((r) => salvoBlobs.current.add(r.blob!));
+    setSalvandoFotos((n) => n + pend.length);
+    for (const r of pend) {
+      try {
+        const velho = mapa.get(r.posicao);
+        const row = await salvarFotoNoBanco(supabase, { produtoId, origem: "gerada", nome: r.arquivo || r.nome, posicao: r.posicao, blob: r.blob!, variacaoSku: variacao || null });
+        mapa.set(r.posicao, row);
+        if (velho) await excluirFotosDoBanco(supabase, [velho]);
+      } catch (e: any) { salvoBlobs.current.delete(r.blob!); setMsg(`Não consegui guardar a imagem “${r.nome}” no banco de imagens: ${e?.message || e}`); }
+      finally { setSalvandoFotos((n) => n - 1); }
+    }
+    setVersaoFotos((v) => v + 1);
+  }
+  useEffect(() => {
+    const produtoId = modeloIdRef.current, variacao = variacaoRef.current, mapa = geradasDb.current;   // a variação vale a do momento em que as imagens foram geradas
+    const t = setTimeout(() => { guardarGeradas(resultados, produtoId, variacao, mapa); }, 700);
     return () => clearTimeout(t);
-  }, [resultados]);
+  }, [resultados]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function buscarMedidas() {
     if (modeloAtual) return; // com modelo escolhido, as medidas vêm dele
@@ -415,6 +465,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   }
   /** Antes de montar: as fotos sem fundo branco usadas em posições de fundo liso são recortadas pelo Canva (o recorte do app só entra se o Canva não puder). */
   async function prepararRecortes(p: PadraoImagem): Promise<void> {
+    const fotos = fotosRef.current;   // sempre as da variação em edição (a geração em lote troca de variação entre uma e outra)
     if (p.tipo !== "montagem" || !(p.fundo_modo === "liso" || p.layout === "beneficios")) return;
     const pendentes = fotosDaPosicao(p, fotos.length).map((i) => fotos[i]).filter((f): f is FotoEnviada => !!f && !f.jaBranco && !temRecorte(f));
     if (!pendentes.length) return;
@@ -429,6 +480,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   }
   /** Monta uma imagem do tipo "montagem"; na de medidas aceita foto e caixa do produto escolhidas à mão. */
   async function montarUma(p: PadraoImagem, ajuste?: AjusteMedidas): Promise<{ blob: Blob; guia?: GuiaUsado; semLogo: boolean; aviso?: string; fotoUsada: number; tamanhoAuto?: number }> {
+    const fotos = fotosRef.current;
     const logo = await carregarLogo(p);
     // foto escolhida à mão (qualquer imagem de uma foto só); na de benefícios vale também a escolha feita na seção de benefícios
     const fotoEscolhida = ajuste?.foto ?? (p.layout === "beneficios" && fotoBeneficiosRef.current > 0 ? fotoBeneficiosRef.current : undefined);
@@ -512,6 +564,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   }
   /** Fotos (índices 0-based) que a Cena (IA) usa como referência: as marcadas na tela ou, sem marcação, o automático do padrão. */
   const fotosDaCena = (p: PadraoImagem) => {
+    const fotos = fotosRef.current;
     const marcadas = (fotosCena[p.posicao] || []).filter((n) => n >= 1 && n <= fotos.length).sort((a, b) => a - b).map((n) => n - 1);
     return marcadas.length ? marcadas.slice(0, 4) : fotosDaPosicao(p, fotos.length);
   };
@@ -548,6 +601,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   }
   /** Gera UMA posição do padrão (montagem ou cena de IA) e devolve o resultado; usada por "Gerar" (todas) e por "Regerar" (só a escolhida). */
   async function gerarPosicao(p: PadraoImagem, ajuste?: AjusteMedidas): Promise<Resultado> {
+    const fotos = fotosRef.current;
     const base = { posicao: p.posicao, nome: p.nome || `Imagem ${p.posicao}`, arquivo: nomeDoArquivoImagem(sku, p), largura: p.largura, altura: p.altura };
     if (p.tipo === "cena_ia") {
       if (canva.conectado) {
@@ -580,20 +634,43 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     }
     return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob, url: URL.createObjectURL(blob), guia: r.guia, aviso, logoMelhorada, montagem: true, layout: p.layout, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto };
   }
-  async function gerar() {
-    setMsg(""); setResultados([]); setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
+  /** Gera as imagens do padrão da marca para a variação em edição (ou para o produto todo). Devolve quantas ficaram prontas; -1 se faltou algo para começar. */
+  async function gerarAtual(): Promise<number> {
+    setMsg(""); setResultados([]); resultadosRef.current = []; setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
     const ativos = padroes.filter((p) => p.ativo).sort((a, b) => a.posicao - b.posicao).slice(0, MAX_POSICOES);
-    if (!marca) { setMsg("Escolha a marca."); return; }
-    if (!ativos.length) { setMsg("Essa marca ainda não tem padrão de imagens. Cadastre na aba “Padrão da marca”."); return; }
-    if (!fotos.length) { setMsg("Suba pelo menos uma foto do produto."); return; }
+    if (!marca) { setMsg("Escolha a marca."); return -1; }
+    if (!ativos.length) { setMsg("Essa marca ainda não tem padrão de imagens. Cadastre na aba “Padrão da marca”."); return -1; }
+    if (!fotosRef.current.length) { setMsg("Suba pelo menos uma foto do produto."); return -1; }
     setOcupado(`Montando as imagens… (0 de ${ativos.length} prontas)`);
     const saida: Resultado[] = [];
     try {
       for (const p of ativos) { saida.push(await gerarPosicao(p)); setOcupado(`Montando as imagens… (${saida.length} de ${ativos.length} prontas)`); }
-      setResultados(saida);
+      resultadosRef.current = saida; setResultados(saida);
       if (avisosRecorte.current.size) setMsg([...avisosRecorte.current].join(" "));
-    } catch (e: any) { setMsg("Erro ao montar as imagens: " + (e?.message || e)); }
+    } catch (e: any) { setMsg("Erro ao montar as imagens: " + (e?.message || e)); setOcupado(""); return saida.length; }
     setOcupado("");
+    return saida.length;
+  }
+  async function gerar() { await gerarAtual(); }
+  /** Gera, uma variação depois da outra, as imagens de todas as que já têm foto. As imagens ficam guardadas por variação. */
+  async function gerarTodasVariacoes() {
+    const lista = variacoesProduto;
+    if (!lista.length) return;
+    const original = variacaoRef.current;
+    const prontas: string[] = [], semFotos: string[] = [];
+    try {
+      for (let i = 0; i < lista.length; i++) {
+        const v = lista[i];
+        setEmLote(`Variação ${v.rotulo} (${i + 1} de ${lista.length})`);
+        await trocarVariacao(v.sku); await new Promise((r) => setTimeout(r, 80));
+        if (!fotosRef.current.length) { semFotos.push(v.rotulo); continue; }
+        const n = await gerarAtual();
+        if (n > 0) { await guardarGeradas(resultadosRef.current, modeloIdRef.current, variacaoRef.current, geradasDb.current); prontas.push(`${v.rotulo} (${n})`); }
+        else if (n < 0) break;
+      }
+      await trocarVariacao(original);
+      setMsg(`${prontas.length ? `Imagens geradas para ${prontas.length} variação(ões): ${prontas.join(", ")}. ` : ""}${semFotos.length ? `Sem foto (puladas): ${semFotos.join(", ")}. Suba as fotos de cada uma e gere de novo.` : ""}`.trim());
+    } finally { setEmLote(""); }
   }
   /** Gera de novo só a imagem escolhida (as outras ficam como estão). Na cena de IA gera outra imagem e gasta créditos do Canva; nas montagens refaz com os dados atuais da tela e mantém a edição das medidas. */
   async function regerar(posicao: number) {
@@ -703,7 +780,27 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         {aba === "gerar" && (
           <>
             <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-4" data-gi-fotos>
-              <h2 className="text-lg font-semibold text-purple-400">1. Fotos do produto ({fotos.length}/{MAX_FOTOS})</h2>
+              {variacoesProduto.length > 0 && (
+                <div className="space-y-2 border border-purple-900/50 rounded-lg p-3 bg-purple-950/10" data-gi-variacoes>
+                  <p className="text-sm font-semibold text-purple-300">Variações deste produto ({variacoesProduto.length})</p>
+                  <p className="text-xs text-gray-400">Cada variação tem as próprias fotos e as próprias imagens ({ativosQtd || "as do padrão"} por variação, conforme o padrão da marca). Escolha a variação, suba as fotos dela e gere; depois passe para a próxima. “Gerar todas” faz as que já têm foto, uma depois da outra.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {[{ sku: "", rotulo: "Produto (geral)" }, ...variacoesProduto].map((v) => {
+                      const c = contagemVar[v.sku] || { fotos: 0, imagens: 0 }; const ativa = variacaoAtiva === v.sku;
+                      return (
+                        <button key={v.sku || "geral"} type="button" data-gi-variacao={v.sku || "geral"} aria-pressed={ativa} disabled={!!ocupado || !!emLote} onClick={() => trocarVariacao(v.sku)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-50 ${ativa ? "bg-purple-700 border-purple-400 text-white" : "bg-[#0d0f18] border-gray-700 text-gray-200 hover:border-purple-500"}`}>
+                          {v.rotulo}{v.sku ? <span className="ml-1 font-mono text-[10px] opacity-70">{v.sku}</span> : null}
+                          <span className="ml-2 text-[10px] opacity-80">{c.fotos} foto(s) · {c.imagens} img</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {ativosQtd > 0 && ativosQtd < 5 && <p className="text-xs text-amber-300">O padrão da marca tem só {ativosQtd} imagem(ns) ativa(s). Para gerar 5 ou mais por variação, ative ou adicione imagens na aba “Padrão da marca” (até {MAX_POSICOES}).</p>}
+                  {emLote && <p data-gi-lote className="text-xs text-emerald-300">Gerando: {emLote}…</p>}
+                </div>
+              )}
+              <h2 className="text-lg font-semibold text-purple-400">1. Fotos {variacoesProduto.length > 0 ? (variacaoAtiva ? `da variação ${variacoesProduto.find((v) => v.sku === variacaoAtiva)?.rotulo || variacaoAtiva}` : "do produto (geral)") : "do produto"} ({fotos.length}/{MAX_FOTOS})</h2>
               <p className="text-xs text-gray-400 -mt-2" data-gi-aviso-banco>As fotos e as imagens geradas ficam guardadas no banco de imagens, presas ao produto escolhido, até você excluí-las na sub-aba Finalizados.{salvandoFotos > 0 ? ` Guardando ${salvandoFotos}…` : ""}</p>
               <input data-gi-arquivo type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={escolherFotos} disabled={fotos.length >= MAX_FOTOS}
                 className="block text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-purple-700 file:text-white file:font-semibold file:cursor-pointer" />
@@ -854,7 +951,11 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                 </div>
               )}
               <button type="button" data-gi-gerar onClick={gerar} disabled={!!ocupado || !marca || !fotos.length}
-                className={`${botao} bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5`}>Gerar {ativosQtd || ""} imagem(ns)</button>
+                className={`${botao} bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5`}>Gerar {ativosQtd || ""} imagem(ns){variacoesProduto.length > 0 && variacaoAtiva ? " desta variação" : ""}</button>
+              {variacoesProduto.length > 0 && (
+                <button type="button" data-gi-gerar-todas onClick={gerarTodasVariacoes} disabled={!!ocupado || !!emLote || !marca}
+                  className={`${botao} ml-3 bg-purple-700 hover:bg-purple-600 text-white px-6 py-2.5`}>Gerar todas as variações com foto</button>
+              )}
             </div>
 
             {resultados.length > 0 && (
@@ -982,6 +1083,10 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                   ))}
                 </div>
               </div>
+            )}
+            {modeloId && (
+              <EnviarImagensTiny supabase={supabase} produtoId={modeloId} produtoSku={modeloAtual?.sku || sku || null} titulo={modeloAtual?.titulo || "produto"} variacoes={variacoesProduto}
+                versaoFotos={versaoFotos} onEnviado={onCatalogoAtualizado} />
             )}
           </>
         )}

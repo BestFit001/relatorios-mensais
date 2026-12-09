@@ -6,6 +6,8 @@ const PASTA = "gerador-fotos";
 
 export interface FotoBanco {
   id: string; produto_id: string | null; origem: "gerada" | "original"; nome: string; posicao: number | null; caminho: string; url: string; tamanho: number; created_at: string;
+  /** SKU completo da variação a que a foto pertence; nulo = foto do produto como um todo. */
+  variacao_sku?: string | null;
 }
 
 const extensao = (tipo: string) => (/png/.test(tipo) ? "png" : /webp/.test(tipo) ? "webp" : "jpg");
@@ -15,14 +17,14 @@ export const mb = (bytes: number) => (bytes < 1048576 ? `${Math.max(1, Math.roun
 
 /** Guarda uma foto no banco de imagens (arquivo no storage + linha na tabela). `produtoId` nulo = foto avulsa, ainda sem produto. */
 export async function salvarFotoNoBanco(
-  supabase: any, d: { produtoId: string | null; origem: "gerada" | "original"; nome: string; posicao?: number | null; blob: Blob },
+  supabase: any, d: { produtoId: string | null; origem: "gerada" | "original"; nome: string; posicao?: number | null; blob: Blob; variacaoSku?: string | null },
 ): Promise<FotoBanco> {
   const tipo = d.blob.type || "image/jpeg";
-  const caminho = `${PASTA}/${d.produtoId || "avulsas"}/${d.origem}-${d.posicao ?? "x"}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${limpar(d.nome) || "foto"}.${extensao(tipo)}`.replace(/\.(jpg|png|webp)\.(jpg|png|webp)$/i, ".$2");
+  const caminho = `${PASTA}/${d.produtoId || "avulsas"}/${d.variacaoSku ? limpar(d.variacaoSku) + "-" : ""}${d.origem}-${d.posicao ?? "x"}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${limpar(d.nome) || "foto"}.${extensao(tipo)}`.replace(/\.(jpg|png|webp)\.(jpg|png|webp)$/i, ".$2");
   const { error: e1 } = await supabase.storage.from(BUCKET_FOTOS).upload(caminho, d.blob, { contentType: tipo, upsert: false });
   if (e1) throw new Error(e1.message);
   const url = supabase.storage.from(BUCKET_FOTOS).getPublicUrl(caminho).data.publicUrl;
-  const { data, error } = await supabase.from(TABELA_FOTOS).insert([{ produto_id: d.produtoId, origem: d.origem, nome: d.nome, posicao: d.posicao ?? null, caminho, url, tamanho: d.blob.size }]).select("*");
+  const { data, error } = await supabase.from(TABELA_FOTOS).insert([{ produto_id: d.produtoId, origem: d.origem, nome: d.nome, posicao: d.posicao ?? null, caminho, url, tamanho: d.blob.size, variacao_sku: d.variacaoSku || null }]).select("*");
   if (error || !data?.[0]) {
     await supabase.storage.from(BUCKET_FOTOS).remove([caminho]);   // não deixa arquivo sem registro
     throw new Error(error?.message || "não consegui registrar a foto");

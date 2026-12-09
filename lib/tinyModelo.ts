@@ -1,0 +1,116 @@
+// Ponte entre o produto do Tiny (API v3) e o resto do app. Só funções puras (sem rede), para poder testar.
+//  1) produto completo do Tiny (GET /produtos/{id})  ->  linhas no formato da planilha do Tiny, que a Padronização IA já sabe ler (modelo para as descrições);
+//  2) formulário do cadastro (FormTiny)             ->  corpo do POST /produtos da v3 (produto simples ou pai com variações);
+//  3) fotos de uma variação                          ->  corpo do POST /produtos/{id}/anexos.
+// Os campos seguem o schema de resposta documentado do GET /produtos/{id}; o corpo do POST usa os mesmos nomes. O Tiny aponta o campo com problema
+// na resposta, e a tela mostra esse texto.
+import { FORM_TINY_VAZIO, numeroTiny, type FormTiny } from "./tinyProduto";
+
+const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
+const num = (v: any): number | undefined => { const n = typeof v === "number" ? v : Number(numeroTiny(v, 4)); return Number.isFinite(n) && n !== 0 ? n : undefined; };
+const NOME_EMBALAGEM: Record<number, string> = { 1: "Envelope", 2: "Pacote / Caixa", 3: "Rolo / Cilindro" };
+
+export type LinhaPlanilha = Record<string, any>;
+export interface ModeloDoTiny {
+  /** Linhas no formato da planilha do Tiny: a do pai (ou do produto simples) e uma por variação. SKU e EAN do modelo ficam FORA do que vai para o produto novo (o app usa os do cadastro). */
+  linhas: LinhaPlanilha[];
+  id: number | null; sku: string; titulo: string; marca: string; categoria: string; variacoes: number;
+  /** Ids do Tiny, para criar o produto novo na mesma categoria e marca. */
+  categoriaId: number | null; marcaId: number | null;
+}
+
+const gradeTexto = (g: any): string => (Array.isArray(g) ? g : []).map((x: any) => (x?.chave && x?.valor !== undefined ? `${txt(x.chave)}:${txt(x.valor)}||` : "")).join("");
+
+/** Produto completo do Tiny -> linhas da planilha + resumo. `p` é o JSON do GET /produtos/{id}. */
+export function modeloDoProdutoV3(p: any): ModeloDoTiny | null {
+  if (!p || typeof p !== "object") return null;
+  const sku = txt(p.sku ?? p.codigo), titulo = txt(p.descricao ?? p.nome);
+  if (!sku && !titulo) return null;
+  const d = p.dimensoes || {}, pr = p.precos || {}, seo = p.seo || {};
+  const comVariacoes = txt(p.tipo).toUpperCase() === "V" || (Array.isArray(p.variacoes) && p.variacoes.length > 0);
+  const vazio = (v: any) => v === undefined || v === null || v === "" || (typeof v === "number" && !Number.isFinite(v));
+  const limpa = (o: LinhaPlanilha): LinhaPlanilha => { const r: LinhaPlanilha = {}; Object.keys(o).forEach((k) => { if (!vazio(o[k])) r[k] = o[k]; }); return r; };
+  const comuns = { Unidade: txt(p.unidade) || "UN", "Classificação fiscal": txt(p.ncm), Origem: p.origem ?? "" };
+  const pai = limpa({
+    "Código (SKU)": sku, "Descrição": titulo, "Tipo do produto": comVariacoes ? "V" : "S", ...comuns,
+    "Preço": pr.preco, "Preço promocional": pr.precoPromocional, "Preço de custo": pr.precoCusto,
+    Marca: txt(p.marca?.nome), Categoria: txt(p.categoria?.caminhoCompleto || p.categoria?.nome),
+    "Descrição complementar": txt(p.descricaoComplementar), Garantia: txt(p.garantia),
+    Slug: txt(seo.slug), "Título SEO": txt(seo.titulo), "Descrição SEO": txt(seo.descricao),
+    "Palavras chave SEO": Array.isArray(seo.keywords) ? seo.keywords.map(txt).filter(Boolean).join(", ") : txt(seo.keywords), "Link do vídeo": txt(seo.linkVideo),
+    "Peso líquido (Kg)": d.pesoLiquido, "Peso bruto (Kg)": d.pesoBruto, "Largura embalagem": d.largura, "Altura embalagem": d.altura, "Comprimento embalagem": d.comprimento,
+    "Diâmetro embalagem": d.diametro, "Formato embalagem": NOME_EMBALAGEM[Number(d.embalagem?.tipo)] || "",
+  });
+  const filhas = (Array.isArray(p.variacoes) ? p.variacoes : []).map((v: any) => limpa({
+    "Código (SKU)": txt(v.sku), "Descrição": txt(v.descricao) || titulo, "Tipo do produto": "S", "Código do pai": sku, Variações: gradeTexto(v.grade), ...comuns,
+    "Preço": v.precos?.preco ?? pr.preco,
+  })).filter((l: LinhaPlanilha) => l["Código (SKU)"]);
+  return {
+    linhas: [pai, ...filhas], id: Number.isFinite(Number(p.id)) ? Number(p.id) : null, sku, titulo, marca: txt(p.marca?.nome), categoria: txt(p.categoria?.caminhoCompleto || p.categoria?.nome),
+    variacoes: filhas.length, categoriaId: Number.isFinite(Number(p.categoria?.id)) ? Number(p.categoria.id) : null, marcaId: Number.isFinite(Number(p.marca?.id)) ? Number(p.marca.id) : null,
+  };
+}
+
+/** Palavras-chave do formulário ("a, b, c") em lista. */
+const palavras = (t: string) => t.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 20);
+
+/**
+ * Corpo do POST /produtos (situação ativa): produto simples, ou pai com variações quando o formulário tem variações.
+ * `ids` = categoria e marca já resolvidas no Tiny (sem elas o produto é criado sem categoria/marca e a tela avisa).
+ */
+export function corpoCriarProdutoV3(f: FormTiny, ids: { categoriaId?: number | null; marcaId?: number | null } = {}): Record<string, any> {
+  const comVar = f.variacoes.length > 0;
+  const o: Record<string, any> = {
+    sku: txt(f.sku), descricao: txt(f.nome), tipo: comVar ? "V" : "S", situacao: "A", unidade: txt(f.unidade) || "UN",
+    ncm: txt(f.ncm).replace(/\D/g, ""), origem: Number(txt(f.origem) || "0"),
+  };
+  const opc = (k: string, v: any) => { if (v !== undefined && v !== null && v !== "") o[k] = v; };
+  opc("descricaoComplementar", txt(f.descricaoComplementar)); opc("garantia", txt(f.garantia));
+  const gtin = txt(f.gtin).replace(/\D/g, ""); opc("gtin", gtin);
+  if (ids.categoriaId) o.categoria = { id: ids.categoriaId };
+  if (ids.marcaId) o.marca = { id: ids.marcaId };
+  const precos: Record<string, number> = {};
+  const preco = num(f.preco), promo = num(f.precoPromocional), custo = num(f.precoCusto);
+  if (preco !== undefined) precos.preco = preco; if (promo !== undefined) precos.precoPromocional = promo; if (custo !== undefined) precos.precoCusto = custo;
+  if (Object.keys(precos).length) o.precos = precos;
+  const dim: Record<string, any> = {};
+  const peso = num(f.peso), alt = num(f.altura), larg = num(f.largura), comp = num(f.comprimento);
+  if (peso !== undefined) { dim.pesoLiquido = peso; dim.pesoBruto = peso; }
+  if (alt !== undefined || larg !== undefined || comp !== undefined) { dim.embalagem = { tipo: 2 }; if (alt !== undefined) dim.altura = alt; if (larg !== undefined) dim.largura = larg; if (comp !== undefined) dim.comprimento = comp; }
+  if (Object.keys(dim).length) { dim.quantidadeVolumes = 1; o.dimensoes = dim; }
+  const seo: Record<string, any> = {};
+  if (txt(f.tituloSeo)) seo.titulo = txt(f.tituloSeo); if (txt(f.descricaoSeo)) seo.descricao = txt(f.descricaoSeo);
+  if (palavras(f.palavrasChaveSeo).length) seo.keywords = palavras(f.palavrasChaveSeo); if (txt(f.slug)) seo.slug = txt(f.slug);
+  if (Object.keys(seo).length) o.seo = seo;
+  if (comVar) {
+    o.variacoes = f.variacoes.map((v) => {
+      const x: Record<string, any> = { sku: txt(v.sku), grade: Object.entries(v.grade).map(([chave, valor]) => ({ chave, valor })) };
+      const g = txt(v.gtin).replace(/\D/g, ""); if (g) x.gtin = g;
+      const p = num(v.preco) ?? preco, pp = num(v.precoPromocional);
+      const pv: Record<string, number> = {}; if (p !== undefined) pv.preco = p; if (pp !== undefined) pv.precoPromocional = pp;
+      if (Object.keys(pv).length) x.precos = pv;
+      return x;
+    });
+  }
+  return o;
+}
+
+/** Corpo do POST /produtos/{id}/anexos: fotos pelo link público (o Tiny baixa de lá). */
+export function corpoAnexosV3(urls: string[]): { anexos: { url: string; externo: boolean }[] } {
+  return { anexos: urls.filter(Boolean).map((url) => ({ url, externo: true })) };
+}
+
+/** Formulário do cadastro a partir das linhas da planilha (a do pai e as variações), já com a descrição completa em HTML como saiu na planilha. */
+export function formDasLinhasTiny(pai: LinhaPlanilha, variacoes: LinhaPlanilha[]): FormTiny {
+  const col = (l: LinhaPlanilha, nome: string) => { const n = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim(); const k = Object.keys(l || {}).find((x) => n(x) === n(nome)); return k === undefined ? "" : txt(l[k]); };
+  const gradeDe = (v: string) => { const o: Record<string, string> = {}; v.split("||").forEach((x) => { const i = x.indexOf(":"); if (i > 0) { const k = x.slice(0, i).trim(), val = x.slice(i + 1).trim(); if (k && val) o[k] = val; } }); return o; };
+  const peso = col(pai, "Peso bruto (Kg)") || col(pai, "Peso líquido (Kg)");
+  return {
+    ...FORM_TINY_VAZIO,
+    sku: col(pai, "Código (SKU)"), nome: col(pai, "Descrição"), unidade: col(pai, "Unidade") || "UN", preco: col(pai, "Preço"), precoPromocional: col(pai, "Preço promocional"), precoCusto: col(pai, "Preço de custo"),
+    ncm: col(pai, "Classificação fiscal"), origem: col(pai, "Origem").slice(0, 1) || "0", gtin: col(pai, "GTIN/EAN"), cest: col(pai, "CEST"), marca: col(pai, "Marca"), categoria: col(pai, "Categoria"),
+    descricaoComplementar: col(pai, "Descrição complementar"), peso, altura: col(pai, "Altura embalagem"), largura: col(pai, "Largura embalagem"), comprimento: col(pai, "Comprimento embalagem"),
+    garantia: col(pai, "Garantia") || "30 dias", slug: col(pai, "Slug"), tituloSeo: col(pai, "Título SEO"), descricaoSeo: col(pai, "Descrição SEO"), palavrasChaveSeo: col(pai, "Palavras chave SEO"),
+    variacoes: variacoes.map((v) => ({ sku: col(v, "Código (SKU)"), grade: gradeDe(col(v, "Variações")), preco: col(v, "Preço"), precoPromocional: col(v, "Preço promocional"), gtin: col(v, "GTIN/EAN").replace(/\D/g, "") })).filter((v) => v.sku),
+  };
+}

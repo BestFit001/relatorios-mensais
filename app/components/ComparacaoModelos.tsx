@@ -22,7 +22,9 @@ const medidas = (m: ModeloResumo) => {
   return `${n(m.altura)}×${n(m.largura)}×${n(m.comprimento)} cm · ${n(m.peso)} kg`;
 };
 
-export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas = [], modo = "cadastro", onCancelar, onConfirmar }: {
+export interface RespostaBuscaTiny { modelo?: ModeloResumo; candidatos?: { id: number; sku: string; nome: string }[]; erro?: string }
+
+export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaConfigurada, linhas = [], modo = "cadastro", rotuloConfirmar, buscarNoTiny, onCancelar, onConfirmar }: {
   pais: PaiParaComparar[];
   modelos: ModeloResumo[];
   /** linhas novas do lote (ex.: "Xodo"), para separar linha e estampa no título */
@@ -31,16 +33,24 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
   modo?: "cadastro" | "correcao";
   /** false = a chave ANTHROPIC_API_KEY não está no Vercel: a opção de IA fica desligada */
   iaConfigurada: boolean;
+  /** Texto do botão que confirma (padrão: "Gerar planilha do Tiny" / "Corrigir anúncios"). */
+  rotuloConfirmar?: string;
+  /** Puxa um produto do Tiny pela API (SKU, nome ou id) e o devolve já salvo no catálogo, pronto para servir de modelo. Sem isso o botão "Buscar no Tiny" não aparece. */
+  buscarNoTiny?: (busca: { termo?: string; id?: number }) => Promise<RespostaBuscaTiny>;
   onCancelar: () => void;
   onConfirmar: (escolhas: Record<string, EscolhaTela>) => void;
 }) {
+  // modelos do catálogo + os que forem puxados do Tiny durante esta tela
+  const [importados, setImportados] = useState<ModeloResumo[]>([]);
+  const modelos = useMemo(() => [...modelosIniciais.filter((m) => !importados.some((i) => String(i.id) === String(m.id))), ...importados], [modelosIniciais, importados]);
+  const [tiny, setTiny] = useState<Record<string, { ocupado: boolean; candidatos: { id: number; sku: string; nome: string }[] }>>({});
   const inicial = useMemo(() => {
     const r: Record<string, Estado> = {};
     for (const p of pais) {
-      const parecido = modeloParecido(p.nome, p.marca, modelos, linhas);
+      const parecido = modeloParecido(p.nome, p.marca, modelosIniciais, linhas);
       const modelo = parecido;
       // correção: se o anúncio é o PRÓPRIO modelo (mesmo SKU), o padrão é não mexer nele
-      const ehOModelo = modo === "correcao" && modelos.some((m) => String(m.sku ?? "").trim() !== "" && String(m.sku).trim() === p.chave);
+      const ehOModelo = modo === "correcao" && modelosIniciais.some((m) => String(m.sku ?? "").trim() !== "" && String(m.sku).trim() === p.chave);
       const decisao: "sim" | "nao" = parecido && !ehOModelo ? "sim" : "nao";
       r[p.chave] = {
         decisao, modeloId: modelo ? String(modelo.id) : "",
@@ -49,7 +59,7 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
       };
     }
     return r;
-  }, [pais, modelos, iaConfigurada, linhas, modo]);
+  }, [pais, modelosIniciais, iaConfigurada, linhas, modo]);
   const [estado, setEstado] = useState<Record<string, Estado>>(inicial);
   // o ranking de modelos de cada anúncio só depende do nome: calcula uma vez (a tela re-renderiza a cada alteração)
   const ranques = useMemo(() => {
@@ -93,6 +103,27 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
     mudar(p.chave, (x) => ({
       ...x, decisao: "sim", modeloId: String(achou.id), usarIA: false, msgBusca: `Modelo encontrado: ${achou.titulo}`,
       titulo: x.tituloEditado ? x.titulo : compararProdutoModelo(p.nome, achou.titulo, p.marca, linhas).titulo,
+    }));
+  };
+
+  /** Puxa o produto completo do Tiny pela API, grava no catálogo e o escolhe como modelo deste produto. */
+  const buscarTiny = async (p: PaiParaComparar, busca?: { id?: number }) => {
+    if (!buscarNoTiny) return;
+    const e = estado[p.chave];
+    const termo = e.skuBusca.trim();
+    if (!busca?.id && !termo) { mudar(p.chave, (x) => ({ ...x, msgBusca: "Digite o SKU (ou parte do nome) do produto do Tiny." })); return; }
+    setTiny((t) => ({ ...t, [p.chave]: { ocupado: true, candidatos: [] } }));
+    mudar(p.chave, (x) => ({ ...x, msgBusca: "Buscando no Tiny…" }));
+    let r: RespostaBuscaTiny;
+    try { r = await buscarNoTiny(busca?.id ? { id: busca.id } : { termo }); } catch (err: any) { r = { erro: String(err?.message || err) }; }
+    if (r.candidatos?.length) { setTiny((t) => ({ ...t, [p.chave]: { ocupado: false, candidatos: r.candidatos! } })); mudar(p.chave, (x) => ({ ...x, msgBusca: "Vários produtos do Tiny combinam: escolha um abaixo." })); return; }
+    setTiny((t) => ({ ...t, [p.chave]: { ocupado: false, candidatos: [] } }));
+    if (!r.modelo) { mudar(p.chave, (x) => ({ ...x, msgBusca: r.erro || "Não consegui puxar o produto do Tiny." })); return; }
+    const m = r.modelo;
+    setImportados((l) => [...l.filter((x) => String(x.id) !== String(m.id)), m]);
+    mudar(p.chave, (x) => ({
+      ...x, decisao: "sim", modeloId: String(m.id), usarIA: false, msgBusca: `Modelo encontrado no Tiny: ${m.titulo}`,
+      titulo: x.tituloEditado ? x.titulo : compararProdutoModelo(p.nome, m.titulo, p.marca, linhas).titulo,
     }));
   };
 
@@ -189,9 +220,15 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
                         onKeyDown={(ev) => { if (ev.key === "Enter") { ev.preventDefault(); buscarSku(p); } }}
                         placeholder="SKU do modelo" className={`${campo} w-40`} />
                       <button type="button" data-comp-buscar onClick={() => buscarSku(p)} className="bg-purple-700 hover:bg-purple-600 text-white text-xs font-semibold px-3 rounded-lg cursor-pointer">Buscar</button>
+                      {buscarNoTiny && <button type="button" data-comp-buscar-tiny disabled={tiny[p.chave]?.ocupado} onClick={() => buscarTiny(p)} title="Puxa o produto completo do Tiny pela API (descrição, categoria, medidas, peso, NCM, variações) e usa como modelo" className="bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs font-semibold px-3 rounded-lg cursor-pointer whitespace-nowrap">{tiny[p.chave]?.ocupado ? "Buscando…" : "Buscar no Tiny (API)"}</button>}
                     </span>
                   </label>
                   {e.msgBusca && <p data-comp-msg-sku className={`text-xs ${e.msgBusca.startsWith("Modelo encontrado") ? "text-emerald-300" : "text-amber-300"}`}>{e.msgBusca}</p>}
+                  {(tiny[p.chave]?.candidatos || []).length > 0 && (
+                    <div data-comp-candidatos-tiny className="w-full flex flex-wrap gap-2">
+                      {tiny[p.chave].candidatos.map((c) => <button key={c.id} type="button" onClick={() => buscarTiny(p, { id: c.id })} className="text-xs bg-[#1b1f38] border border-sky-800 hover:border-sky-500 text-gray-100 rounded-lg px-3 py-1.5 cursor-pointer text-left">{c.nome}{c.sku ? ` (SKU ${c.sku})` : ""}</button>)}
+                    </div>
+                  )}
                 </div>
 
                 {e.decisao === "sim" && cmp ? (
@@ -232,7 +269,7 @@ export default function ComparacaoModelos({ pais, modelos, iaConfigurada, linhas
 
         <div className="p-5 border-t border-gray-800 flex justify-end gap-3">
           <button type="button" data-comp-cancelar onClick={onCancelar} className="bg-gray-700 hover:bg-gray-600 text-white px-5 py-2 rounded-lg text-sm cursor-pointer">Cancelar</button>
-          <button type="button" data-comp-confirmar onClick={confirmar} className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2 rounded-lg text-sm font-bold cursor-pointer">{modo === "correcao" ? "Corrigir anúncios" : "Gerar planilha do Tiny"}</button>
+          <button type="button" data-comp-confirmar onClick={confirmar} className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2 rounded-lg text-sm font-bold cursor-pointer">{rotuloConfirmar || (modo === "correcao" ? "Corrigir anúncios" : "Gerar planilha do Tiny")}</button>
         </div>
       </div>
     </div>

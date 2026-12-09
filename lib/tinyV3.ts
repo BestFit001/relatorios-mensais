@@ -128,12 +128,21 @@ export async function tokenDeAcesso(repo: Repositorio = repositorioPadrao, forca
 
 // ---------------------------------------------------------------- chamadas à API
 export type RespostaV3 = { ok: true; json: any } | { ok: false; motivo: "nao_conectado" | "venceu" | "sem_acesso" | "limite" | "erro"; status?: number; mensagem?: string; esperarS?: number };
-export async function chamarV3(caminho: string, consulta: Record<string, string | number> = {}, repo: Repositorio = repositorioPadrao): Promise<RespostaV3> {
+/** Detalhes de validação que o Tiny devolve (lista de campo/mensagem), em texto curto. */
+function detalhesDoErro(corpo: any): string {
+  const lista: any[] = Array.isArray(corpo?.detalhes) ? corpo.detalhes : Array.isArray(corpo?.errors) ? corpo.errors : Array.isArray(corpo?.erros) ? corpo.erros : [];
+  return lista.map((d) => (typeof d === "string" ? d : [d?.campo ?? d?.field ?? d?.path, d?.mensagem ?? d?.message].filter(Boolean).join(": "))).filter(Boolean).slice(0, 6).join(" | ");
+}
+export interface InitV3 { metodo?: "GET" | "POST" | "PUT" | "DELETE"; corpo?: unknown }
+export async function chamarV3(caminho: string, consulta: Record<string, string | number> = {}, repo: Repositorio = repositorioPadrao, init: InitV3 = {}): Promise<RespostaV3> {
   let t = await tokenDeAcesso(repo);
+  const metodo = init.metodo || "GET";
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     if ("erro" in t) return { ok: false, motivo: t.erro };
     const q = new URLSearchParams(Object.entries(consulta).map(([k, v]) => [k, String(v)]));
-    const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { headers: { Authorization: `Bearer ${t.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
+    const headers: Record<string, string> = { Authorization: `Bearer ${t.token}`, Accept: "application/json" };
+    if (init.corpo !== undefined) headers["Content-Type"] = "application/json";
+    const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { method: metodo, headers, body: init.corpo !== undefined ? JSON.stringify(init.corpo) : undefined, signal: AbortSignal.timeout(25000) });
     if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true, t.token); continue; }
     // 401 depois de renovar o token = o aplicativo não tem permissão para esse módulo (não é conexão vencida)
     if (r.status === 401) {
@@ -141,9 +150,17 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
       const detalhe = String(corpo?.mensagem || corpo?.message || corpo?.detail || corpo?.error_description || corpo?.error || "").slice(0, 200);
       return { ok: false, motivo: "sem_acesso", status: 401, mensagem: `O Tiny recusou o acesso (401)${detalhe ? ": " + detalhe : ""}.` };
     }
+    if (r.status === 403) {
+      const corpo: any = await r.json().catch(() => null);
+      return { ok: false, motivo: "sem_acesso", status: 403, mensagem: `O Tiny não deixou fazer isso (403): ${String(corpo?.mensagem || corpo?.message || "o aplicativo não tem permissão de escrita em produtos").slice(0, 200)}.` };
+    }
     if (r.status === 429) return { ok: false, motivo: "limite", status: 429, esperarS: Number(r.headers.get("retry-after")) || 60 };
     const json = await r.json().catch(() => null);
-    if (!r.ok) return { ok: false, motivo: "erro", status: r.status, mensagem: String(json?.mensagem || json?.message || json?.detail || `HTTP ${r.status}`).slice(0, 300) };
+    if (!r.ok) {
+      const base = String(json?.mensagem || json?.message || json?.detail || `HTTP ${r.status}`);
+      const det = detalhesDoErro(json);
+      return { ok: false, motivo: "erro", status: r.status, mensagem: (det ? `${base} (${det})` : base).slice(0, 500) };
+    }
     return { ok: true, json };
   }
   return { ok: false, motivo: "erro" };

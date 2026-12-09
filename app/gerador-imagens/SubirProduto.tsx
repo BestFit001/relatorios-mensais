@@ -40,7 +40,8 @@ export default function SubirProduto({ supabase, produtos, versaoFotos, salvando
   useEffect(() => {
     if (!produtoId || salvandoFotos > 0) return;
     let vivo = true;
-    listarFotosDoProduto(supabase, produtoId, true).then((l) => {
+    listarFotosDoProduto(supabase, produtoId, true).then((todas) => {
+      const l = todas.filter((x) => !x.variacao_sku);   // as fotos de cada variação só entram pelo envio de imagens do gerador
       if (!vivo) return;
       setItens(l);
       // as imagens geradas novas entram marcadas; as originais, não (a pessoa marca o que quiser)

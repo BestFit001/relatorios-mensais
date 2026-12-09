@@ -10,8 +10,10 @@ import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
 import CadastrosTiny from "../components/CadastrosTiny";
 import { descobrirLinhas } from "../../lib/estampa";
-import { salvarCadastrosNoGerador } from "../../lib/produtosImagens";
-import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
+import { salvarCadastrosNoGerador, linhasUnicas, gravarNoCatalogo, modelosDaPlanilha } from "../../lib/produtosImagens";
+import { formDasLinhasTiny } from "../../lib/tinyModelo";
+import { validarFormTiny } from "../../lib/tinyProduto";
+import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar, type RespostaBuscaTiny } from "../components/ComparacaoModelos";
 import Paginacao from "../components/Paginacao";
 import * as XLSX from "xlsx";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "../../lib/tarefasEmAndamento";
@@ -46,6 +48,19 @@ function Kpi({ icone, titulo, valor, detalhe, cor, barra, onClick, dataKpi }: {
 }
 
 /** Novos Cadastros. `embutido`: usado dentro da tela única (/produtos), que já traz o menu, o título e as sub-abas. */
+const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
+const dormir = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/** Chama a API de produtos do Tiny da Best Fit; espera e repete uma vez se o Tiny pedir pausa. */
+async function chamarTinyProdutos(corpo: any): Promise<{ status: number; j: any }> {
+  for (let t = 0; t < 2; t++) {
+    const r = await fetch("/api/tiny-produtos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, email: emailLogado() }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 429 && t === 0) { await dormir(Math.min(65, Number(j?.limite) || 60) * 1000); continue; }
+    return { status: r.status, j };
+  }
+  return { status: 429, j: { erro: "O Tiny pediu pausa de novo. Tente em alguns minutos." } };
+}
+
 export default function NovosCadastros({ embutido = false, onCatalogoAtualizado }: { embutido?: boolean; onCatalogoAtualizado?: () => void }) {
   const router = useRouter();
   const [subAba, setSubAba] = useState<"pendentes" | "tiny" | "periodo" | "config">("pendentes");
@@ -250,9 +265,28 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
   // 1º passo: tela comparativa (produto novo x modelo da Padronização). Só depois de confirmar é que a planilha é gerada.
   const [comparacao, setComparacao] = useState<{ pais: PaiParaComparar[]; modelos: ModeloResumo[]; iaConfigurada: boolean; linhas: string[] } | null>(null);
 
-  const baixarPlanilhaTinySelecionados = async () => {
+  /** O que fazer quando a comparação for confirmada: baixar a planilha ou criar os produtos direto no Tiny pela API. */
+  const destinoRef = useRef<"planilha" | "api">("planilha");
+
+  /** Puxa o produto completo do Tiny (API), grava no catálogo (Padronização IA) e devolve como modelo para a tela de comparação. */
+  const buscarModeloNoTiny = async (busca: { termo?: string; id?: number }): Promise<RespostaBuscaTiny> => {
+    const { j } = await chamarTinyProdutos({ acao: "modelo", ...busca });
+    if (j?.candidatos) return { candidatos: j.candidatos };
+    if (!j?.modelo) return { erro: j?.erro || "Não consegui puxar o produto do Tiny." };
+    const unicas = linhasUnicas(modelosDaPlanilha(j.modelo.linhas).modelos);
+    if (!unicas.length) return { erro: "O produto do Tiny veio sem dados que eu consiga usar." };
+    const gravado = await gravarNoCatalogo(supabase, unicas);
+    if (gravado.erro) return { erro: "Puxei o produto, mas não consegui salvar no catálogo: " + gravado.erro };
+    const { data, error } = await supabase.from("padroes_anuncios").select("id,titulo,marca,sku,categoria,altura,largura,comprimento,peso").eq("chave", unicas[0].chave).limit(1);
+    if (error || !data?.[0]) return { erro: "Puxei o produto, mas não achei no catálogo: " + (error?.message || "sem registro") };
+    onCatalogoAtualizado?.();
+    return { modelo: { ...(data[0] as any), id: String(data[0].id) } as ModeloResumo };
+  };
+
+  const baixarPlanilhaTinySelecionados = async (destino: "planilha" | "api" = "planilha") => {
+    destinoRef.current = destino;
     if (skusSelecionados.length === 0) {
-      alert("Selecione ao menos um produto na tabela para baixar a planilha do Tiny.");
+      alert("Selecione ao menos um produto na tabela para baixar a planilha ou enviar ao Tiny.");
       return;
     }
     setLoading(true);
@@ -292,7 +326,39 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
     setLoading(false);
   };
 
+  /** Cria no Tiny (API) cada produto das linhas geradas, com as variações; devolve o relatório para a mensagem final. Quem falha na conferência ou no Tiny fica de fora e é listado. */
+  const enviarCadastrosPelaApi = async (linhas: any[]): Promise<string> => {
+    const itens = linhasUnicas(modelosDaPlanilha(linhas).modelos).map((u) => ({ u, form: formDasLinhasTiny(u.cadastro_tiny?.pai || {}, u.cadastro_tiny?.variacoes || []) }));
+    const tarefa = iniciarTarefa("Criando os produtos no Tiny", `Produto 1 de ${itens.length}`, itens.length);
+    const criados: string[] = [], falhas: string[] = [], avisos: string[] = [];
+    let parou = "";
+    for (let i = 0; i < itens.length; i++) {
+      const { u, form } = itens[i];
+      const rot = `${form.sku || "sem SKU"} (${form.nome || u.titulo})`;
+      atualizarTarefa(tarefa, { detalhe: `${rot} · ${i + 1} de ${itens.length}`, feito: i });
+      const problemas = validarFormTiny(form, []);
+      if (problemas.length) { falhas.push(`${rot}: ${problemas.join(" ")}`); continue; }
+      const { j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form });
+      if (j?.ok) {
+        criados.push(`${form.sku}${j.id ? ` (id ${j.id})` : ""}, ${form.variacoes.length ? `${form.variacoes.length} variação(ões)` : "produto simples"}`);
+        (j.avisos || []).forEach((a: string) => avisos.push(`${form.sku}: ${a}`));
+        if (j.id) await supabase.from("padroes_anuncios").update({ tiny_id: String(j.id) }).eq("chave", u.chave);
+      } else {
+        falhas.push(`${rot}: ${j?.erro || "não consegui criar"}`);
+        if (j?.reconectar) { parou = j.erro; break; }
+      }
+    }
+    if (parou) falharTarefa(tarefa, parou); else if (falhas.length && !criados.length) falharTarefa(tarefa, "Nenhum produto foi criado"); else concluirTarefa(tarefa, `${criados.length} produto(s) criado(s) no Tiny`);
+    return [
+      `${criados.length ? "☁️" : "⚠️"} Tiny (API): ${criados.length} de ${itens.length} produto(s) criado(s) com as variações.`,
+      ...(criados.length ? ["Criados:", ...criados.slice(0, 15).map((x) => `• ${x}`), ...(criados.length > 15 ? [`• …e mais ${criados.length - 15}`] : []), "As fotos entram depois, em Imagens (vão para o produto e para cada variação)."] : []),
+      ...(falhas.length ? ["", "Não enviados (nada foi criado para eles):", ...falhas.slice(0, 12).map((x) => `• ${x}`), ...(falhas.length > 12 ? [`• …e mais ${falhas.length - 12}`] : []), "Corrija o que o aviso pede (ou use “Baixar Planilha Tiny”) e envie de novo."] : []),
+      ...(avisos.length ? ["", ...avisos.slice(0, 8).map((x) => `⚠️ ${x}`)] : []),
+    ].join("\n");
+  };
+
   const gerarPlanilhaTiny = async (escolhas: Record<string, EscolhaTela>) => {
+    const destino = destinoRef.current;
     const linhasDoLote = comparacao?.linhas || [];
     setComparacao(null);
     let tarefa = 0;   // andamento no painel do canto da tela
@@ -315,7 +381,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       }
       if (atual.length) lotes.push(atual);
 
-      tarefa = iniciarTarefa("Gerando a planilha do Tiny", "Preparando o primeiro lote… a IA escreve as descrições, por isso pode levar alguns minutos", lotes.length);
+      tarefa = iniciarTarefa(destino === "api" ? "Preparando os cadastros para o Tiny" : "Gerando a planilha do Tiny", "Preparando o primeiro lote… a IA escreve as descrições, por isso pode levar alguns minutos", lotes.length);
       const linhas: any[] = [];
       const resumo = {
         produtos: 0, medidasReais: 0, medidasProprias: 0, medidasDoPadrao: 0, genericas: 0, skusGenericos: [] as string[],
@@ -357,15 +423,18 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         }
       }
 
-      const worksheet = XLSX.utils.json_to_sheet(linhas);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Produtos Tiny");
-      XLSX.writeFile(workbook, `produtos_tiny_${Date.now()}.xlsx`);
+      if (destino === "planilha") {
+        const worksheet = XLSX.utils.json_to_sheet(linhas);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Produtos Tiny");
+        XLSX.writeFile(workbook, `produtos_tiny_${Date.now()}.xlsx`);
+      }
       // os mesmos produtos entram sozinhos no catálogo (sub-aba Padronização IA, de onde o gerador de imagens e o envio ao Tiny os leem); se já estavam lá, são substituídos
       atualizarTarefa(tarefa, { detalhe: "Salvando os produtos no catálogo (Padronização IA)…", feito: lotes.length });
       const noGerador = await salvarCadastrosNoGerador(supabase, linhas);
       onCatalogoAtualizado?.();
-      concluirTarefa(tarefa, "Planilha baixada e produtos salvos no catálogo");
+      concluirTarefa(tarefa, destino === "api" ? "Cadastros prontos e salvos no catálogo" : "Planilha baixada e produtos salvos no catálogo");
+      const relatorioApi = destino === "api" ? await enviarCadastrosPelaApi(linhas) : "";
 
       const d = resumo.descricoes;
       const linhasDescricao = [
@@ -377,7 +446,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       ].filter(Boolean).join("\n");
       const iaTexto = Object.entries(resumo.iaUsada).map(([nome, n]) => `${nome}: ${n}`).join(" · ");
       alert(
-        `✅ Planilha gerada com ${resumo.produtos} produto(s).\n\n` +
+        (destino === "api" ? `${relatorioApi}\n\n` : `✅ Planilha gerada com ${resumo.produtos} produto(s).\n\n`) +
         (noGerador.erro ? `⚠️ Não consegui levar os produtos para o catálogo (Padronização IA): ${noGerador.erro}\n\n` : (noGerador.novos + noGerador.atualizados) ? `🧬 Padronização IA: ${noGerador.novos} produto(s) novo(s) e ${noGerador.atualizados} substituído(s) no catálogo.\n\n` : "") +
         `Descrições:\n${linhasDescricao}` +
         (iaTexto ? `\n\n🤖 IA usada nas descrições (produtos pai) — ${iaTexto}` : "\n\n🤖 Nenhuma IA foi usada (zero tokens gastos).") +
@@ -827,6 +896,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
           {!embutido && <Navbar />}
           {comparacao && (
             <ComparacaoModelos pais={comparacao.pais} modelos={comparacao.modelos} iaConfigurada={comparacao.iaConfigurada} linhas={comparacao.linhas}
+              buscarNoTiny={buscarModeloNoTiny} rotuloConfirmar={destinoRef.current === "api" ? "Criar produtos no Tiny (API)" : undefined}
               onCancelar={() => setComparacao(null)} onConfirmar={gerarPlanilhaTiny} />
           )}
         </div>
@@ -914,8 +984,11 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
                   </span>
                   {skusSelecionados.length > 0 && (
                     <>
-                      <button onClick={baixarPlanilhaTinySelecionados} className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow cursor-pointer flex items-center gap-1.5">
+                      <button onClick={() => baixarPlanilhaTinySelecionados("planilha")} className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow cursor-pointer flex items-center gap-1.5">
                         📥 Baixar Planilha Tiny ({skusSelecionados.length})
+                      </button>
+                      <button onClick={() => baixarPlanilhaTinySelecionados("api")} data-enviar-tiny-api title="Cria o produto e as variações direto no Tiny da Best Fit pela API, sem planilha" className="bg-sky-600 hover:bg-sky-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow cursor-pointer flex items-center gap-1.5">
+                        ☁️ Enviar ao Tiny (API) ({skusSelecionados.length})
                       </button>
                       <button onClick={cadastrarSelecionados} className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow cursor-pointer">
                         🚀 Cadastrar Selecionados ({skusSelecionados.length})
