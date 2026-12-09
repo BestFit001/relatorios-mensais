@@ -15,6 +15,8 @@ import { montarReuniaoMensal, rotuloDoMes } from "../../lib/apresentacaoMes";
 import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
 import JuntarComIA from "./JuntarComIA";
+import AcrescentarComIA from "./AcrescentarComIA";
+import type { ResultadoAcrescimo } from "../../lib/acrescentarApresentacao";
 
 const CHAVE_ATUAL = "bestfit_apresentacao_atual";
 const BUCKET = "anexos";
@@ -54,6 +56,8 @@ export default function ApresentacaoTimePage() {
   const [nomeNova, setNomeNova] = useState("");
   const [painelMes, setPainelMes] = useState(false);
   const [painelJuntar, setPainelJuntar] = useState(false);
+  const [painelAcrescentar, setPainelAcrescentar] = useState(false);
+  const [desfazerAcr, setDesfazerAcr] = useState<{ antes: Slide[]; alteradoAntes: boolean; depois: Slide[]; salvou: boolean } | null>(null);
   const [mesGerar, setMesGerar] = useState(mesAnteriorIso);
   const [descritivo, setDescritivo] = useState("");
   const [emTela, setEmTela] = useState(false);
@@ -73,7 +77,7 @@ export default function ApresentacaoTimePage() {
     const { data, error } = await supabase.from("apresentacoes").select("id, titulo, slides").eq("id", id).maybeSingle();
     if (error || !data) { setAviso({ tipo: "erro", linhas: ["Não consegui abrir a apresentação" + (error ? ": " + error.message : ".")] }); return; }
     setAtualId(data.id); setTitulo(data.titulo); setSlides(normalizarSlides(data.slides));
-    setIdxEdit(0); setIdxPres(0); setAlterado(false);
+    setIdxEdit(0); setIdxPres(0); setAlterado(false); setDesfazerAcr(null);
     try { localStorage.setItem(CHAVE_ATUAL, String(id)); } catch { /* sem localStorage: só não lembra */ }
   }, []);
 
@@ -115,6 +119,25 @@ export default function ApresentacaoTimePage() {
     setAlterado(false);
     setAviso({ tipo: "ok", linhas: ["Apresentação salva."] });
     carregarLista().catch(() => {});
+  };
+
+  /** "Acrescentar com IA": coloca os slides já somados no editor (e grava, se pedido). Guarda o estado anterior para desfazer. */
+  const aplicarAcrescimo = async (r: ResultadoAcrescimo, linhas: string[], salvarJa: boolean) => {
+    if (atualId === null) throw new Error("nenhuma apresentação aberta");
+    if (salvarJa) {
+      const { error } = await supabase.from("apresentacoes").update({ titulo: titulo.trim() || "Sem título", slides: r.slides, updated_at: new Date().toISOString() }).eq("id", atualId);
+      if (error) throw new Error("não consegui salvar: " + error.message);
+      carregarLista().catch(() => {});
+    }
+    setDesfazerAcr({ antes: slides, alteradoAntes: alterado, depois: r.slides, salvou: salvarJa });
+    setSlides(r.slides); setAlterado(!salvarJa); setIdxEdit(r.primeiro); setSubAba("editar");
+    setAviso({ tipo: "ok", linhas });
+  };
+  const desfazerAcrescimo = () => {
+    if (!desfazerAcr || slides !== desfazerAcr.depois) return;
+    setSlides(desfazerAcr.antes); setAlterado(desfazerAcr.salvou || desfazerAcr.alteradoAntes); setIdxEdit(0);
+    setAviso({ tipo: "ok", linhas: [desfazerAcr.salvou ? "Acréscimo desfeito na tela. Como ele já tinha sido salvo, clique em Salvar para desfazer também no banco." : "Acréscimo desfeito."] });
+    setDesfazerAcr(null);
   };
 
   const criar = async (nome: string, conteudo: Slide[]): Promise<number | null> => {
@@ -428,9 +451,21 @@ export default function ApresentacaoTimePage() {
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setPainelMes(!painelMes)} data-gerar-mes className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">📊 Gerar apresentação do mês</button>
             <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Juntar apresentações com IA</button>
+            <button type="button" onClick={() => setPainelAcrescentar(!painelAcrescentar)} disabled={atualId === null} data-acrescentar-ia className="bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">✨ Acrescentar com IA</button>
             {seletor}
           </div>
         </div>
+
+        {painelAcrescentar && atualId !== null && (
+          <AcrescentarComIA
+            slides={slides} titulo={titulo}
+            fechar={() => setPainelAcrescentar(false)}
+            ocupadoGlobal={!!ocupado}
+            aplicar={aplicarAcrescimo}
+            podeDesfazer={!!desfazerAcr && slides === desfazerAcr.depois}
+            desfazer={desfazerAcrescimo}
+          />
+        )}
 
         {painelJuntar && (
           <JuntarComIA
