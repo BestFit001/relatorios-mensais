@@ -11,6 +11,7 @@ import { paginar } from "@/lib/cadastroCanais";
 import { carregarParaExclusao } from "@/lib/skusExclusao";
 import { carregarPaiManual } from "@/lib/skuPaiDb";
 import { paiDoSku } from "@/lib/skuPai";
+import GerarImagensSite from "./GerarImagensSite";
 
 function normalizarSku(valor: any): string {
   if (valor === null || valor === undefined) return "";
@@ -44,6 +45,7 @@ interface AjusteItem {
 }
 
 export default function AjustesSitePage() {
+  const [subAba, setSubAba] = useState<"ajustes" | "imagens">("ajustes");
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [itens, setItens] = useState<AjusteItem[]>([]);
@@ -253,6 +255,16 @@ export default function AjustesSitePage() {
           <Navbar />
         </div>
 
+        <div className="flex gap-1 border-b border-slate-800" data-site-abas>
+          {([["ajustes", "📋 Ajustes de catálogo"], ["imagens", "🖼️ Gerar imagens"]] as const).map(([k, nome]) => (
+            <button key={k} data-site-aba={k} onClick={() => setSubAba(k)}
+              className={`px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer border-b-2 -mb-px ${subAba === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>{nome}</button>
+          ))}
+        </div>
+
+        {subAba === "imagens" && <GerarImagensSite />}
+
+        {subAba === "ajustes" && (<>
         <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
             <h2 className="text-sm font-bold text-white uppercase tracking-wider">
@@ -486,6 +498,7 @@ export default function AjustesSitePage() {
           )}
         </div>
 
+        </>)}
       </div>
     </div>
   );
