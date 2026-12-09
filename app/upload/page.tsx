@@ -765,13 +765,23 @@ export default function UpdatesPage() {
       alvo.forEach((v: any) => { const ped = normalizarIdPedido(v.id_pedido); if (!ped) return; const g = porPedido.get(ped) || { bruto: String(v.id_pedido), canal: String(v.canal || ""), linhas: [] }; g.linhas.push(v); porPedido.set(ped, g); });
       resumo.pedidos = porPedido.size;
       const fila = Array.from(porPedido.keys());
-      let feitos = 0;
+      let feitos = 0, falhasSeguidas = 0, tamanho = 8;
       while (fila.length && !procuraParar.current) {
-        const lote = fila.splice(0, 15);
+        const lote = fila.splice(0, tamanho);
         setProcuraDetalhe(`Lendo no Tiny… ${feitos} de ${resumo.pedidos} pedido(s)`);
-        const r = await fetch("/api/vendas-sku", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, pedidos: lote.map((p) => ({ pedido: porPedido.get(p)!.bruto, canal: porPedido.get(p)!.canal })) }) });
-        const j: any = await r.json().catch(() => ({}));
-        if (!r.ok || !j?.ok) { aviso = j?.erro || `Erro ${r.status} ao consultar o Tiny.`; fila.unshift(...lote); break; }
+        let j: any = {}; let status = 0;
+        try {
+          const r = await fetch("/api/vendas-sku", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, pedidos: lote.map((p) => ({ pedido: porPedido.get(p)!.bruto, canal: porPedido.get(p)!.canal })) }) });
+          status = r.status; j = await r.json().catch(() => ({}));
+        } catch { status = 0; }
+        if (status !== 200 || !j?.ok) {
+          // tempo esgotado (504) ou queda de rede: devolve o lote à fila, diminui o tamanho e tenta de novo; só desiste depois de 4 falhas seguidas
+          fila.unshift(...lote); falhasSeguidas++; tamanho = Math.max(2, Math.floor(tamanho / 2));
+          if (status === 403 || falhasSeguidas >= 4) { aviso = j?.erro || `Erro ${status || "de rede"} ao consultar o Tiny; tente de novo em instantes.`; break; }
+          setProcuraDetalhe(`O Tiny demorou a responder; tentando de novo com lotes menores… (${falhasSeguidas}/4)`);
+          await new Promise((ok) => setTimeout(ok, 4000)); continue;
+        }
+        falhasSeguidas = 0;
         const naoLidos = new Set<string>((j.naoLidos || []).map((p: string) => normalizarIdPedido(p)));
         const atualizar = new Map<string, number[]>();
         for (const res of j.resultados || []) {

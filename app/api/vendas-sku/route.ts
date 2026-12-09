@@ -17,7 +17,7 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", proces
 const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status });
 const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const MAX_PEDIDOS = 40;
-const ORCAMENTO_MS = 46000;
+const ORCAMENTO_MS = 26000;   // folga grande: cada pedido sem nota guardada custa 2 chamadas ao Tiny e a função da Vercel é cortada (504) perto do limite
 
 async function pode(email: any): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
