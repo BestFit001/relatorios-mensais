@@ -14,6 +14,7 @@ import {
 import { montarReuniaoMensal, rotuloDoMes } from "../../lib/apresentacaoMes";
 import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
+import JuntarComIA from "./JuntarComIA";
 
 const CHAVE_ATUAL = "bestfit_apresentacao_atual";
 const BUCKET = "anexos";
@@ -52,6 +53,7 @@ export default function ApresentacaoTimePage() {
   const [painelNova, setPainelNova] = useState(false);
   const [nomeNova, setNomeNova] = useState("");
   const [painelMes, setPainelMes] = useState(false);
+  const [painelJuntar, setPainelJuntar] = useState(false);
   const [mesGerar, setMesGerar] = useState(mesAnteriorIso);
   const [descritivo, setDescritivo] = useState("");
   const [emTela, setEmTela] = useState(false);
@@ -425,9 +427,29 @@ export default function ApresentacaoTimePage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setPainelMes(!painelMes)} data-gerar-mes className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">📊 Gerar apresentação do mês</button>
+            <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Juntar apresentações com IA</button>
             {seletor}
           </div>
         </div>
+
+        {painelJuntar && (
+          <JuntarComIA
+            fechar={() => setPainelJuntar(false)}
+            ocupadoGlobal={!!ocupado}
+            confirmarDescarte={confirmarDescarte}
+            criarVazia={(nome) => criar(nome, [])}
+            enviar={(id, blob, nome, tipo) => enviarArquivo(id, blob, nome, tipo)}
+            descartar={async (id) => { await supabase.from("apresentacoes").delete().eq("id", id); await carregarLista().catch(() => []); }}
+            concluir={async (id, novos, linhas) => {
+              const { error } = await supabase.from("apresentacoes").update({ slides: novos, updated_at: new Date().toISOString() }).eq("id", id);
+              if (error) throw new Error(error.message);
+              await carregarLista();
+              await abrir(id);
+              setSubAba("editar");
+              setAviso({ tipo: "ok", linhas });
+            }}
+          />
+        )}
 
         {painelMes && (
           <div className="bg-slate-900 border border-emerald-900/60 rounded-2xl p-4 space-y-4" data-painel-mes>

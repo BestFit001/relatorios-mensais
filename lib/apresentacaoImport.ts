@@ -172,3 +172,50 @@ export function montarSlidesDoPptx(lidos: SlideLido[], urls: string[][]): Slide[
     return novo;
   });
 }
+
+// ---------------------------------------------------------------- PDF para "Juntar apresentações com IA"
+export interface PaginaPdfLida {
+  n: number;
+  /** a página fiel ao original (JPEG 1920 px); só é enviada ao armazenamento se a página entrar na apresentação final */
+  blob: Blob;
+  /** texto que o PDF tem na página (vazio quando a página é só imagem) */
+  texto: string;
+  /** miniatura (JPEG 640 px, base64 sem prefixo) das páginas sem texto, para a IA "ver" a página */
+  mini: string | null;
+}
+/** Lê o PDF página a página: guarda a imagem, extrai o texto e, nas páginas sem texto, faz uma miniatura (no máximo `maxMinis` por arquivo). */
+export async function lerPdfParaJuntar(file: File, aoProgredir: (feitas: number, total: number) => void, maxMinis = 24): Promise<PaginaPdfLida[]> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const paginas: PaginaPdfLida[] = [];
+  let minis = 0;
+  aoProgredir(0, pdf.numPages);
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pagina = await pdf.getPage(i);
+    const texto = ((await pagina.getTextContent()).items as any[]).map((t) => String(t?.str ?? "")).join(" ").replace(/\s+/g, " ").trim();
+    const base = pagina.getViewport({ scale: 1 });
+    const vp = pagina.getViewport({ scale: 1920 / base.width });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await pagina.render({ canvasContext: ctx, viewport: vp }).promise;
+    const blob: Blob = await new Promise((ok, erro) => canvas.toBlob((b) => (b ? ok(b) : erro(new Error("Não consegui gerar a imagem da página " + i))), "image/jpeg", 0.88));
+    let mini: string | null = null;
+    if (texto.length < 25 && minis < maxMinis) {
+      const pequeno = document.createElement("canvas");
+      pequeno.width = 640; pequeno.height = Math.round((canvas.height / canvas.width) * 640);
+      pequeno.getContext("2d")!.drawImage(canvas, 0, 0, pequeno.width, pequeno.height);
+      mini = pequeno.toDataURL("image/jpeg", 0.55).split(",")[1] || null;
+      pequeno.width = 0; pequeno.height = 0;
+      if (mini) minis++;
+    }
+    canvas.width = 0; canvas.height = 0;
+    paginas.push({ n: i, blob, texto, mini });
+    pagina.cleanup();
+    aoProgredir(i, pdf.numPages);
+  }
+  await pdf.destroy();
+  return paginas;
+}
