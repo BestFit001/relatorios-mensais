@@ -190,7 +190,19 @@
     },
     {
       "path": "/api/cron/gca-notas?conta=best",
-      "schedule": "20 14,17,20,23 * * *"
+      "schedule": "20 14 * * *"
+    },
+    {
+      "path": "/api/cron/gca-notas?conta=best",
+      "schedule": "20 17 * * *"
+    },
+    {
+      "path": "/api/cron/gca-notas?conta=best",
+      "schedule": "20 20 * * *"
+    },
+    {
+      "path": "/api/cron/gca-notas?conta=best",
+      "schedule": "20 23 * * *"
     }
   ]
 }
