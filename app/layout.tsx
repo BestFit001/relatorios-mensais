@@ -7,6 +7,7 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./globals.css";
 import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
+import BloqueioTarefaVencida from "./components/BloqueioTarefaVencida";
 import AvisoConstrucao from "./components/AvisoConstrucao";
 import ChatInterno from "./components/ChatInterno";
 import EscolherAvatar from "./components/EscolherAvatar";
@@ -41,6 +42,7 @@ export default function RootLayout({
         <PainelTarefas />
         <EscolherAvatar />
         <SessaoSync />
+        <BloqueioTarefaVencida />
       </body>
     </html>
   );

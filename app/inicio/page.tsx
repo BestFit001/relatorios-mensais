@@ -18,6 +18,8 @@ import { nomeDeExibicao, useNomes } from "../../lib/nomes";
 import { registrarPush, temAssinaturaAtiva, suportaPush } from "../../lib/push";
 import { correcoesVisiveis, correcaoConcluida, podeMarcarCanal, type Correcao, type CorrecaoCanal } from "../../lib/videoCorrecoes";
 import { campoResolucao, campoSemAcaoLinha, lerResolucoes, lerSemAcaoLinhas, resolucaoVale, rotuloStatus, serializarResolucao, type Resolucao, type StatusResolucao } from "../../lib/notifResolucao";
+import { comPrazoDe, ultimoAdiamento, type Adiamento } from "../../lib/tarefasVencidas";
+import { EVENTO_TAREFAS_ALTERADAS } from "../components/BloqueioTarefaVencida";
 import { resumirDevolucoesPorCanal, type ResumoCanalDev } from "../../lib/devolucaoMotivos";
 import { foraDePromocao, type PromoValidade, type MarcaPromovido } from "../../lib/foraPromocao";
 import { avisoPendente, type Monitorado } from "../../lib/estoqueConcorrencia/regras";
@@ -73,6 +75,7 @@ export default function InicioPage() {
   const [mapeamentos, setMapeamentos] = useState<any[]>([]);
   const [tarefas, setTarefas] = useState<any[]>([]);
   const [conclusoes, setConclusoes] = useState<Conclusao[]>([]);
+  const [adiamentos, setAdiamentos] = useState<Adiamento[]>([]);
   const [anexos, setAnexos] = useState<any[]>([]);
   const [usuariosLista, setUsuariosLista] = useState<any[]>([]);
   const [saldoFull, setSaldoFull] = useState<any[]>([]);
@@ -270,6 +273,14 @@ export default function InicioPage() {
     setCarregando(false);
   };
 
+  // o painel de tarefa vencida (em qualquer tela) avisa quando alguém troca a data: a lista daqui se atualiza
+  useEffect(() => {
+    const recarregar = () => { carregarHome(); };
+    window.addEventListener(EVENTO_TAREFAS_ALTERADAS, recarregar);
+    return () => window.removeEventListener(EVENTO_TAREFAS_ALTERADAS, recarregar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const carregarHome = async () => {
     const [m, t, c, a] = await Promise.all([
       supabase.from("home_responsaveis_canais").select("*"),
@@ -285,6 +296,9 @@ export default function InicioPage() {
     setTarefas((t.data || []).filter((x: any) => !x.legado).map((x: any) => ({ ...x, responsaveis: (x.responsaveis || []).map((e: string) => String(e).trim().toLowerCase()) })));
     setConclusoes(c.data || []);
     setAnexos(a.data || []);
+    // trocas de data feitas pelos analistas (tarefa vencida); se a tabela ainda não existir, segue sem elas
+    const ad = await supabase.from("home_tarefas_adiamentos").select("*").order("id");
+    setAdiamentos(ad.error ? [] : ad.data || []);
   };
 
   const isAdmin = acessoTotal(usuario?.perfil);
@@ -348,8 +362,9 @@ export default function InicioPage() {
 
   const minhasTarefas = useMemo(() => {
     if (!usuario) return [];
-    return tarefas.filter((t: any) => (emailRef ? (t.responsaveis || []).includes(emailRef) : isAdmin));
-  }, [tarefas, usuario, isAdmin, emailRef]);
+    // com uma pessoa em foco, vale o prazo dela (o novo, se ela trocou a data da tarefa vencida)
+    return tarefas.filter((t: any) => (emailRef ? (t.responsaveis || []).includes(emailRef) : isAdmin)).map((t: any) => (emailRef ? comPrazoDe(t, emailRef, adiamentos) : t));
+  }, [tarefas, usuario, isAdmin, emailRef, adiamentos]);
 
   // "feita": para o analista (ou admin filtrando alguém) vale o status dele; para o admin sem filtro, só quando TODOS concluíram
   const tarefaFeita = (t: any) => {
@@ -387,11 +402,13 @@ export default function InicioPage() {
       const { error } = await supabase.from("home_tarefas_conclusoes").delete().eq("tarefa_id", t.id).eq("email", email).eq("ciclo", ciclo);
       if (error) return alert("Erro ao reabrir a tarefa: " + error.message);
       setConclusoes((prev) => prev.filter((c) => !(String(c.tarefa_id) === String(t.id) && c.email === email && String(c.ciclo).slice(0, 10) === ciclo)));
+      try { window.dispatchEvent(new Event(EVENTO_TAREFAS_ALTERADAS)); } catch { /* ignora */ }
     } else {
       const nova = { tarefa_id: t.id, email, ciclo, concluida_em: new Date().toISOString(), concluida_por: usuario.email };
       const { error } = await supabase.from("home_tarefas_conclusoes").upsert(nova, { onConflict: "tarefa_id,email,ciclo" });
       if (error) return alert("Erro ao concluir a tarefa: " + error.message);
       setConclusoes((prev) => [...prev, nova]);
+      try { window.dispatchEvent(new Event(EVENTO_TAREFAS_ALTERADAS)); } catch { /* ignora */ }
     }
   };
 
@@ -426,7 +443,8 @@ export default function InicioPage() {
     setArquivosNovos((prev) => [...prev, ...novos]);
   };
 
-  const iniciarEdicao = (t: any) => {
+  const iniciarEdicao = (tVista: any) => {
+    const t = tarefas.find((x: any) => String(x.id) === String(tVista.id)) || tVista;   // edita a tarefa original, não a data trocada por um analista
     const m = Number(t.aviso_minutos) || 0;
     const unidade: "1" | "60" | "1440" = m > 0 && m % 1440 === 0 ? "1440" : m > 0 && m % 60 === 0 ? "60" : "1";
     setNovaTarefa({
@@ -1406,6 +1424,7 @@ export default function InicioPage() {
                         ) : (
                           <span className={atrasada ? "text-rose-300 font-bold" : "text-slate-400"}>Entrega: {v.data ? dataBR(v.data) : "sem prazo"}{v.hora ? ` às ${v.hora}` : ""}{atrasada ? " (atrasada)" : ""}</span>
                         )}
+                        {!cicl && emailRef && (() => { const ad = ultimoAdiamento(t.id, emailRef, adiamentos); return ad ? <span data-adiada className="px-2 py-0.5 rounded border border-amber-800/60 bg-amber-950/40 text-amber-300 font-bold" title="Data trocada depois que a tarefa venceu">📅 data trocada (era {dataBR(String(ad.data_anterior).slice(0, 10))}{ad.hora_anterior ? " às " + hhmm(ad.hora_anterior) : ""})</span> : null; })()}
                         {t.aviso_minutos ? <span className="text-slate-500" title="Aviso na tela do Windows">🔔 {textoAntecedencia(Number(t.aviso_minutos))} antes</span> : null}
                       </div>
 

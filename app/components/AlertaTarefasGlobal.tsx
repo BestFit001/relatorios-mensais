@@ -8,7 +8,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { buscarTudo } from "../../lib/buscarTudo";
 import { supabase } from "../../lib/supabase";
 import { carregarFeriadosExtras } from "../../lib/diasUteisDb";
-import { concluiu, deveAlertar, chaveAlerta, hhmm, agoraSP, type Conclusao } from "../../lib/tarefas";
+import { concluiu, deveAlertar, chaveAlerta, hhmm, agoraSP, ehCiclica, type Conclusao } from "../../lib/tarefas";
+import { comPrazoDe, type Adiamento } from "../../lib/tarefasVencidas";
 import { prepararSom, tocarAlerta } from "../../lib/som";
 import { registrarPush, temAssinaturaAtiva, suportaPush } from "../../lib/push";
 
@@ -130,17 +131,20 @@ export default function AlertaTarefasGlobal() {
       if (ocupado) return;
       ocupado = true;
       try {
-        const [tarefas, conclusoes] = await Promise.all([buscarTudo("home_tarefas", "*"), buscarTudo("home_tarefas_conclusoes", "*"), carregarFeriadosExtras(supabase)]);
+        const [tarefas, conclusoes, adiamentos] = await Promise.all([buscarTudo("home_tarefas", "*"), buscarTudo("home_tarefas_conclusoes", "*"), buscarTudo("home_tarefas_adiamentos", "*").catch(() => [] as any[]), carregarFeriadosExtras(supabase)]);
         if (!vivo) return;
         if (suportaPush() && Notification.permission === "granted") temPushRef.current = await temAssinaturaAtiva();
         const agora = new Date();
         const hoje = agoraSP(agora).data;
         const eu = String(usuario.email).trim().toLowerCase();
         const novos: Alerta[] = [];
-        tarefas.forEach((t: any) => {
-          if (t.legado || !(t.responsaveis || []).some((r: string) => String(r).trim().toLowerCase() === eu)) return;
+        tarefas.forEach((t0: any) => {
+          if (t0.legado || !(t0.responsaveis || []).some((r: string) => String(r).trim().toLowerCase() === eu)) return;
+          const t = comPrazoDe(t0, eu, adiamentos as Adiamento[]);   // vale a data nova, se a pessoa já trocou o prazo
           const alerta = deveAlertar(t, concluiu(t, usuario.email, conclusoes as Conclusao[], hoje), agora);
           if (!alerta) return;
+          // tarefa de prazo vencida não vira pop-up de aviso: quem avisa é o painel que trava o app (BloqueioTarefaVencida)
+          if (alerta.quando === "vencida" && !ehCiclica(t) && t.data_entrega) return;
           const chave = chaveAlerta(t, usuario.email, hoje) + "_tela";
           try { if (localStorage.getItem(chave)) return; localStorage.setItem(chave, String(Date.now())); } catch { /* sem armazenamento: avisa mesmo assim */ }
           const corpo = alerta.quando === "antes"
