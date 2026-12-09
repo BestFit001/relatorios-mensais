@@ -267,13 +267,24 @@ const MESES_NOMES: Record<string, string> = {
 
 type ResultadoVendasMes = { texto: string; importados: number; cancelados: number; descartados: number; foraDoMes: number; vistos: Set<string>; entraram: Set<string>; semFaturados: boolean };
 
-/** As notas da GCA (API do Tiny) valem como faturados dos pedidos da GCA. Depois de subir a planilha de NF-e da Best Fit, que pode apagar ou trocar essas linhas, o servidor as refaz. */
-async function refazerFaturadosDaGca(): Promise<void> {
-  try {
-    const email = String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase();
-    await fetch("/api/gca-faturados", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
-  } catch { /* sem a GCA conectada, ou sem rede: os faturados da planilha continuam valendo */ }
+/** As notas fiscais do Tiny (GCA e Best Fit, com o ID do pedido do e-commerce) valem como faturados. Refaz a tabela `faturados` a partir das notas JÁ guardadas (sem chamar o Tiny),
+ *  para pegar notas novas e trocar linhas de planilha. Devolve o motivo se falhar (null se deu certo); a mesma chamada não repete em menos de 1 minuto. */
+let ultimaSincNotas = 0;
+async function atualizarFaturadosDasNotas(forcar = false): Promise<string | null> {
+  if (!forcar && Date.now() - ultimaSincNotas < 60000) return null;
+  const email = (() => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } })();
+  const falhas: string[] = [];
+  for (const conta of ["gca", "best"]) {   // GCA primeiro: a nota da GCA vale mais que a da Best Fit para o mesmo pedido
+    try {
+      const r = await fetch("/api/gca-faturados", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, conta }) });
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok || j?.ok === false) { if (conta === "best" || !/não está conectad|sem_conexao|conectar/i.test(String(j?.erro || ""))) falhas.push(`${conta === "best" ? "Best Fit" : "GCA"}: ${j?.erro || `erro ${r.status}`}`); }
+    } catch (e: any) { falhas.push(`${conta === "best" ? "Best Fit" : "GCA"}: ${e?.message || "sem rede"}`); }
+  }
+  if (!falhas.length) ultimaSincNotas = Date.now();
+  return falhas.length ? falhas.join(" | ") : null;
 }
+const refazerFaturadosDaGca = async (): Promise<void> => { await atualizarFaturadosDasNotas(true); };
 
 /** "2026-03-14" -> "março de 2026" (o mesmo texto de mes_referencia que o resto do sistema usa). Datas fora de 2000-2100 não valem. */
 function rotuloMesDaData(iso: string): string {
@@ -1054,6 +1065,7 @@ export default function UpdatesPage() {
   const importarVendasMes = async (file: File, json: any[][], ctx: { mesAlvoDash: string; mesUpload: string; anoUpload: string; pularFull?: boolean }): Promise<ResultadoVendasMes> => {
     const { mesAlvoDash, mesUpload, anoUpload } = ctx;
     const idsVistos = new Set<string>();
+    const avisosNotasFaturados: string[] = [];   // por que não deu para atualizar os faturados pelas notas do Tiny (aparece no resumo)
     {
         const canalNorm = canalAlvoDash.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
         const isFisico = ehCanalClube(canalAlvoDash);
@@ -1098,6 +1110,9 @@ export default function UpdatesPage() {
         let foraDoMesData = 0;
         const hojeIso = new Date().toISOString().slice(0, 10);
 
+        // antes de cruzar: faturados = notas do Tiny já guardadas (pedido + data da NF-e) + o que veio de planilha. Assim as vendas de hoje entram sem esperar o agendador.
+        const falhaNotas = await atualizarFaturadosDasNotas();
+        if (falhaNotas) avisosNotasFaturados.push(falhaNotas);
         const faturadosBanco = await fetchTodosRegistros('faturados', 'id_pedido', 'mes_referencia', mesAlvoDash);
         
         const idsFaturadosSet = new Set<string>();
@@ -1113,7 +1128,7 @@ export default function UpdatesPage() {
         
         if (!isFisico && idsFaturadosSet.size === 0 && idxNF < 0) {
           return {
-            texto: `⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Os faturados vêm do Tiny: clique em “Puxar do Tiny agora” no Passo 1 para esse mês (ou suba a planilha de NF-e de contingência, ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}`,
+            texto: `⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Os faturados vêm do Tiny: clique em “Puxar do Tiny agora” no Passo 1 para esse mês (ou suba a planilha de NF-e de contingência, ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}${avisosNotasFaturados.length ? ` Motivo ao ler as notas do Tiny: ${avisosNotasFaturados[0]}.` : ""}`,
             importados: 0, cancelados: 0, descartados: 0, foraDoMes: 0, vistos: idsVistos, entraram: new Set<string>(), semFaturados: true,
           };
         }
@@ -1494,6 +1509,7 @@ export default function UpdatesPage() {
         ];
         if (idxStatus >= 0) linhasMsg.push(`• Cancelados (abatidos no dashboard): ${canceladosGravados}`);
         linhasMsg.push(`• Descartados (${idxNF >= 0 ? 'sem faturamento nem Nota Fiscal' : 'não faturados'}): ${ignoradosForaDoMes}${exemplosDescartados.length ? ` (ex.: ${exemplosDescartados.join(', ')})` : ''}`);
+        if (avisosNotasFaturados.length) linhasMsg.push(`⚠️ Não consegui atualizar os faturados pelas notas do Tiny (${avisosNotasFaturados[0]}). Pedidos com nota só dos últimos dias podem ter ficado de fora: puxe do Tiny no Passo 1 e reenvie.`);
         if (novosFaturados.size > 0) linhasMsg.push(`• Faturados registrados pela Nota Fiscal da planilha: ${novosFaturados.size}`);
         if (foraDoMesData > 0) linhasMsg.push(`• Fora do mês escolhido (pela data do pedido): ${foraDoMesData}`);
         if (isFisico) linhasMsg.push(`• Linha de total da planilha ignorada: ${ignoradosTotalClube > 0 ? 'sim' : 'não encontrada'}`);
