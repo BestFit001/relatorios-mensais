@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { supabase } from "../../lib/supabase";
@@ -78,6 +79,8 @@ export default function DevolucoesPage() {
   const [subAba, setSubAba] = useState<"registros" | "plano_acao">("registros");
   const [loading, setLoading] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo a planilha de devoluções…" : salvando ? "Gravando as devoluções…" : "", "Devoluções");
 
   const hojeIso = new Date().toISOString().split("T")[0];
   const [dataGlobalRetorno, setDataGlobalRetorno] = useState(hojeIso);

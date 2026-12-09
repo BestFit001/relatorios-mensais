@@ -1,6 +1,7 @@
 "use client";
 // Compras > Upload: os 5 envios da rotina semanal (estoque e vendas das lojas físicas pelo Shop9; saldos e vendas do e-commerce pelo Tiny).
 // Cada envio mostra uma prévia (linhas, unidades, valores, avisos) antes de gravar.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import {
@@ -100,6 +101,9 @@ export default function UploadCompras({ aoGravar }: { aoGravar: () => void }) {
   const [confirmacao, setConfirmacao] = useState("");
   const [apagarMsg, setApagarMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const [apagarOcupado, setApagarOcupado] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  const slotAtivo = Object.values(slots).find((x) => x.estado === "lendo" || x.estado === "enviando");
+  useTarefaDoEstado(slotAtivo ? (slotAtivo.prog || (slotAtivo.estado === "lendo" ? "Lendo o arquivo…" : "Gravando…")) : apagarOcupado ? "Apagando dados…" : "", "Compras: planilhas");
   const brutos = useRef<Partial<Record<SlotId, any[][]>>>({});
   const analises = useRef<Partial<Record<SlotId, any>>>({});
 

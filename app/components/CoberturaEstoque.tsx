@@ -1,6 +1,7 @@
 "use client";
 // Curva ABC > Cobertura de Estoque (mesma lógica da planilha "Relatório Curva ABC"):
 // vendas do período (já filtradas pela página) + estoque do Tiny (base "Sede") => média diária, cobertura e STATUS.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "@/lib/supabase";
@@ -114,6 +115,8 @@ export default function CoberturaEstoque({
   const [colQtd, setColQtd] = useState(-1);
   const [confirmoRemocao, setConfirmoRemocao] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(enviando ? "Enviando a planilha de estoque…" : "", "Cobertura de estoque");
   const [padraoRegras, setPadraoRegras] = useState<{ sku: string; estoque: string }>({ sku: "", estoque: "" });
 
   const carregarEstoque = useCallback(async () => {

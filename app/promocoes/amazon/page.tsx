@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -60,6 +61,8 @@ interface ItemAmazon {
 export default function PromocoesAmazonPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo as planilhas e montando as promoções da Amazon…" : "", "Promoções Amazon");
 
   const [margemAlvo, setMargemAlvo] = useState("10");
   const [unidadesPadrao, setUnidadesPadrao] = useState("10");

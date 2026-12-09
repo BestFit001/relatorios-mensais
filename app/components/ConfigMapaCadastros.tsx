@@ -4,6 +4,7 @@
 //   • Status (Normal / Obsoleto)                         -> status_skus_catalogo
 //   • Planilhas por canal (coluna do SKU por canal)      -> mapeamento_canais_skus
 // Mesma lógica de antes; a diferença é que as colunas (letras) podem ser conferidas e alteradas aqui mesmo.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useCallback, useEffect, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "@/lib/supabase";
@@ -58,6 +59,8 @@ export default function ConfigMapaCadastros({
   const [letras, setLetras] = useState<Letras>(LETRAS_PADRAO);
   const [canais, setCanais] = useState<RegraCanal[]>([]);
   const [ocupado, setOcupado] = useState("");
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(ocupado, "Mapa de cadastros: planilhas");
   const [aviso, setAviso] = useState<Aviso>(null);
   const [novoCanal, setNovoCanal] = useState("");
   const [totalExclusao, setTotalExclusao] = useState<number | null>(null);

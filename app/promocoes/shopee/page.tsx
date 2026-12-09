@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useMemo, useState, useEffect } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -42,6 +43,8 @@ const formatarMoeda = (valor: number) =>
 export default function PromocoesShopeePage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo as planilhas e montando as promoções da Shopee…" : "", "Promoções Shopee");
   
   const [margemAlvo, setMargemAlvo] = useState("10");
   const [dadosEstoqueRaw, setDadosEstoqueRaw] = useState<any[][] | null>(null);

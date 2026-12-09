@@ -16,6 +16,7 @@ import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
 import JuntarComIA from "./JuntarComIA";
 import AcrescentarComIA from "./AcrescentarComIA";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import type { ResultadoAcrescimo } from "../../lib/acrescentarApresentacao";
 
 const CHAVE_ATUAL = "bestfit_apresentacao_atual";
@@ -52,6 +53,8 @@ export default function ApresentacaoTimePage() {
   const [idxPres, setIdxPres] = useState(0);
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [aviso, setAviso] = useState<Aviso>(null);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta) para tudo o que demora aqui: criar, importar, gerar, enviar imagens
+  useTarefaDoEstado(ocupado, "Apresentação Time", aviso?.tipo === "erro" ? aviso.linhas[0] : null);
   const [painelNova, setPainelNova] = useState(false);
   const [nomeNova, setNomeNova] = useState("");
   const [painelMes, setPainelMes] = useState(false);
@@ -232,12 +235,12 @@ export default function ApresentacaoTimePage() {
   const enviarImagens = async (arquivos: File[]): Promise<string[]> => {
     if (atualId === null) return [];
     const urls: string[] = [];
-    setOcupado(`Enviando imagem 0/${arquivos.length}…`);
+    setOcupado(`Enviando imagem (0 de ${arquivos.length} prontas)…`);
     try {
       for (const a of arquivos) {
         if (!a.type.startsWith("image/")) { setAviso({ tipo: "erro", linhas: [`“${a.name}” não é uma imagem.`] }); continue; }
         urls.push(await enviarArquivo(atualId, a, a.name));
-        setOcupado(`Enviando imagem ${urls.length}/${arquivos.length}…`);
+        setOcupado(`Enviando imagem (${urls.length} de ${arquivos.length} prontas)…`);
       }
     } catch (e: any) { setAviso({ tipo: "erro", linhas: ["Erro ao enviar imagem: " + (e?.message || e)] }); }
     setOcupado(null);
@@ -261,7 +264,7 @@ export default function ApresentacaoTimePage() {
       let novos: Slide[] = [];
       const linhas: string[] = [];
       if (ext === "pdf") {
-        const urls = await pdfParaUrls(arquivo, (blob, n) => enviarArquivo(id!, blob, `pagina-${n}.jpg`, "image/jpeg"), (f, t) => setOcupado(`Convertendo páginas… ${f}/${t}`));
+        const urls = await pdfParaUrls(arquivo, (blob, n) => enviarArquivo(id!, blob, `pagina-${n}.jpg`, "image/jpeg"), (f, t) => setOcupado(`Convertendo páginas do PDF (${f} de ${t} prontas)…`));
         novos = slidesDeImagens(urls);
         linhas.push(`${novos.length} página(s) do PDF viraram slides (imagem fiel ao original).`);
       } else {
@@ -273,7 +276,7 @@ export default function ApresentacaoTimePage() {
           naoConv += s.naoConvertidos;
           const doSlide: string[] = [];
           for (const im of s.imagens) {
-            setOcupado(`Enviando imagens do PowerPoint… ${++n}/${total}`);
+            setOcupado(`Enviando imagens do PowerPoint (${++n} de ${total})…`);
             doSlide.push(await enviarArquivo(id, new Blob([im.dados as BlobPart], { type: mimeDaExtensao(im.ext) }), `imagem.${im.ext}`, mimeDaExtensao(im.ext)));
           }
           urls.push(doSlide);

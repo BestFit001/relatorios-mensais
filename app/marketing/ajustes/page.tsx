@@ -2,6 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import Navbar from "@/app/components/Navbar";
@@ -48,6 +49,8 @@ export default function AjustesSitePage() {
   const [subAba, setSubAba] = useState<"ajustes" | "imagens">("ajustes");
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(salvando ? "Salvando os ajustes…" : "", "Marketing: ajustes");
   const [itens, setItens] = useState<AjusteItem[]>([]);
   const [custosMap, setCustosMap] = useState<Record<string, string>>({});
   // Informações do Mapa de Cadastros (mesmas bases): status (Normal/Obsoleto), estoque no Tiny e lista "Para exclusão"

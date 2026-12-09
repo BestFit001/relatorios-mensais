@@ -1,6 +1,7 @@
 "use client";
 // Adsense de um canal: envia a planilha da campanha + a planilha de anúncios, localiza o SKU do vendedor de cada
 // anúncio, busca o custo e calcula a margem líquida por produto (com paginação). As colunas vêm da aba Configurações.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { calcularRoas, calcularRoi, formatarRoas, formatarRoi } from "../../lib/roi";
@@ -42,6 +43,8 @@ export default function ImportarAds({ canal, mes, setMes, meses, custosMap, regr
   const [processando, setProcessando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro" | "aviso"; texto: string } | null>(null);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(processando ? "Lendo a planilha de Ads…" : salvando ? "Gravando os lançamentos de Ads…" : "", "Ads: importar planilha", msg?.tipo === "erro" ? msg.texto : null);
   // tabela
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<"todos" | "negativos" | "sem_custo">("todos");

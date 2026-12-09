@@ -3,6 +3,7 @@
 // Sobe a planilha de um canal, indica a coluna do pedido, a coluna do status e as palavras procuradas;
 // os pedidos cujo status contém essas palavras são registrados com a escrita definida em Configurações (ex.: "cancelado")
 // e podem ser baixados em Excel.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
@@ -45,6 +46,8 @@ export default function ChecagemCanceladosPage() {
   const [soFaturados, setSoFaturados] = useState(true);
   const [carregando, setCarregando] = useState(true);
   const [processando, setProcessando] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(processando ? "Cruzando as planilhas de cancelados e notas…" : "", "Checagem de cancelados");
   const [aviso, setAviso] = useState<{ tipo: "ok" | "erro" | "info"; linhas: string[] } | null>(null);
 
   const [canal, setCanal] = useState("");

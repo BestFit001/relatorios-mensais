@@ -2,6 +2,7 @@
 // Envio da planilha "Relatório de ADS" para os KPIs antigo e gestor.
 // Os dados ficam na tabela kpi_ads_planilha e só essas duas sub-abas leem (nenhuma outra tela, nem o KPI dos analistas).
 // Antes do mês de corte (padrão outubro/2026) vale a planilha; do corte em diante vale o Ads dos canais do app.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { rotuloMes } from "../../lib/ranking";
@@ -51,6 +52,8 @@ export default function AdsPlanilha({ db, email, gravar, recarregar }: {
   const [corte, setCorte] = useState(corteSalvo);
   const [leitura, setLeitura] = useState<(LeituraAds & { arquivo: string }) | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(ocupado ? (leitura ? "Gravando os Ads nos KPIs…" : "Lendo a planilha de Ads…") : "", "KPI: planilha de Ads");
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const entrada = useRef<HTMLInputElement>(null);
   const gravados: any[] = db.kpi_ads_planilha || [];

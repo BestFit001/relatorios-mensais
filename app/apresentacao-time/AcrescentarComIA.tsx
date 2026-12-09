@@ -3,6 +3,7 @@
 // mais itens/linhas/texto num bloco que já existe). Você marca o que aceita e aplica; nada que já existe é apagado ou reescrito.
 import React, { useMemo, useState } from "react";
 import type { Slide } from "../../lib/apresentacao";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import {
   MAX_INSTRUCAO_ACR, aplicarAcrescimos, descreverAcrescimo, resumirApresentacao,
   type PlanoAcrescimo, type ResultadoAcrescimo, type SlideResumo,
@@ -78,6 +79,7 @@ export default function AcrescentarComIA({ slides, titulo, fechar, ocupadoGlobal
   };
 
   const ocupado = etapa === "analisando" || etapa === "aplicando";
+  useTarefaDoEstado(etapa === "analisando" ? "A IA está lendo a apresentação e decidindo onde acrescentar…" : etapa === "aplicando" ? "Aplicando os acréscimos…" : "", "Acrescentar com IA", erro || null);
 
   return (
     <div className="bg-slate-900 border border-violet-900/60 rounded-2xl p-4 space-y-4" data-painel-acrescentar>

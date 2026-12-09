@@ -1,6 +1,7 @@
 "use client";
 // Checagem de Cancelados > Conferência: sobe os cancelados e as notas (NF-e) de meses que não estão na base de Faturados,
 // guarda tudo numa base SEPARADA (nada entra em faturados, então dashboards e totais não mudam) e cruza pelo número do pedido.
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "../../../lib/supabase";
@@ -42,6 +43,8 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   const [totalItens, setTotalItens] = useState(0);
   const [carregando, setCarregando] = useState(true);
   const [processando, setProcessando] = useState<"" | "cancelados" | "notas" | "itens">("");
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(processando === "cancelados" ? "Cruzando a planilha de cancelados…" : processando === "notas" ? "Lendo a planilha de notas…" : processando === "itens" ? "Lendo a planilha de itens…" : "", "Conferência de cancelados");
   const [aviso, setAviso] = useState<Aviso>(null);
 
   const [canal, setCanal] = useState("");

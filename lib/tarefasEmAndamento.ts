@@ -48,17 +48,22 @@ export function useTarefas(): Tarefa[] {
  * Espelha um texto de "ocupado" da tela numa tarefa: enquanto o texto não for vazio a tarefa fica rodando (com o texto como detalhe); quando esvazia, conclui.
  * Um trecho "(3 de 8)" ou "(3 de 8 prontas)" no texto vira barra de progresso.
  */
-export function useTarefaDoEstado(texto: string | false | null | undefined, rotulo: string) {
+export function useTarefaDoEstado(texto: string | false | null | undefined, rotulo: string, erro?: string | null) {
   const id = useRef<number | null>(null);
+  const erroAoIniciar = useRef<string | null>(null);
   useEffect(() => {
     const t = texto || "";
     if (t) {
       // "(2 de 5 prontas)" = 2 terminadas; "(2 de 5)" = está na 2ª, então 1 terminada
       const m = t.match(/(\d+)\s+de\s+(\d+)(\s+prontas)?/); const total = m ? Number(m[2]) : undefined;
       const feito = m ? (m[3] ? Number(m[1]) : Math.max(0, Number(m[1]) - 1)) : undefined;
-      if (id.current === null) id.current = iniciarTarefa(rotulo, t, total);
+      if (id.current === null) { id.current = iniciarTarefa(rotulo, t, total); erroAoIniciar.current = erro || null; }
       atualizarTarefa(id.current, { detalhe: t, feito, total });
-    } else if (id.current !== null) { concluirTarefa(id.current, "Concluído"); id.current = null; }
-  }, [texto, rotulo]);
+    } else if (id.current !== null) {
+      // terminou: se apareceu um erro novo enquanto rodava, mostra a falha (fica na tela até fechar); senão, concluído
+      if (erro && erro !== erroAoIniciar.current) falharTarefa(id.current, erro); else concluirTarefa(id.current, "Concluído");
+      id.current = null;
+    }
+  }, [texto, rotulo, erro]);
   useEffect(() => () => { if (id.current !== null) { concluirTarefa(id.current); id.current = null; } }, []);
 }

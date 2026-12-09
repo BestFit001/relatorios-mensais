@@ -1,5 +1,6 @@
 "use client";
 
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
@@ -62,6 +63,8 @@ export default function RelatorioLivesPage() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Processando as planilhas de lives…" : "", "Lives");
   const [subAba, setSubAba] = useState<"dados" | "analise" | "config" | "colab" | "escala" | "comparativo">("dados");
   const [escala, setEscala] = useState<EscalaLives>(ESCALA_VAZIA);   // quem faz a live: titular do mês + reservas por dia
   const [perfil, setPerfil] = useState("");

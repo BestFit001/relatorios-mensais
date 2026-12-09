@@ -10,6 +10,7 @@ import React, { useRef, useState } from "react";
 import { novoId, type Slide } from "../../lib/apresentacao";
 import { lerPdfParaJuntar, lerPptx, mimeDaExtensao, montarSlidesDoPptx, type PaginaPdfLida, type SlideLido } from "../../lib/apresentacaoImport";
 import { montarReuniaoMensal, rotuloDoMes } from "../../lib/apresentacaoMes";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import {
   CANAIS_POR_LOTE, juntarLotes, montarFinal, textosDoResultado, type ResultadoLote,
 } from "../../lib/criarDasFontes";
@@ -90,6 +91,8 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
   const totalSlides = fontes.reduce((t, f) => t + f.slides.length, 0);
   const ocupado = etapa === "analisando" || etapa === "criando" || !!trabalho;
   const sugestoes = modo === "criar" ? SUGESTOES_CRIAR : SUGESTOES_JUNTAR;
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(trabalho || (etapa === "analisando" ? "A IA está lendo todos os slides e decidindo o que fica…" : ""), modo === "criar" ? "Criar apresentação com IA" : "Juntar apresentações", erros[0] || null);
 
   // ------------------------------------------------------------ ler os arquivos
   const adicionar = async (arquivos: File[]) => {
@@ -103,7 +106,7 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
         let f: Fonte;
         if (ext === "pdf") {
           setTrabalho(`Lendo “${arq.name}”…`);
-          const paginas = await lerPdfParaJuntar(arq, (feitas, total) => setTrabalho(`Lendo “${arq.name}”: página ${feitas}/${total}…`), MAX_IMAGENS_IA);
+          const paginas = await lerPdfParaJuntar(arq, (feitas, total) => setTrabalho(`Lendo “${arq.name}”, páginas (${feitas} de ${total} prontas)…`), MAX_IMAGENS_IA);
           if (!paginas.length) throw new Error("Nenhuma página encontrada.");
           const slides: Slide[] = paginas.map((p) => ({ id: novoId(), layout: "imagem", titulo: "", subtitulo: "", blocos: [], imagem: pendente("pagina", p.n) }));
           f = { id: novoId(), nome: arq.name, formato: "pdf", instrucao: "", slides, paginas };
@@ -205,9 +208,9 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
         const j = await chamar("/api/apresentacao-criar", { ...pedidos[i], fatos: base.fatos, fontes: fontesIA, instrucaoGeral });
         resultados[i] = j.resultado as ResultadoLote;
       } catch (e: any) { falhas.push(`${pedidos[i].tipo === "geral" ? "parte geral" : "canais " + (pedidos[i] as any).chaves.join(", ")}: ${e?.message || e}`); }
-      prontos++; setTrabalho(`A IA está lendo as apresentações e comparando com o banco… ${prontos}/${pedidos.length}`);
+      prontos++; setTrabalho(`A IA está lendo as apresentações e comparando com o banco (${prontos} de ${pedidos.length} partes prontas)…`);
     };
-    setTrabalho(`A IA está lendo as apresentações e comparando com o banco… 0/${pedidos.length}`);
+    setTrabalho(`A IA está lendo as apresentações e comparando com o banco (0 de ${pedidos.length} partes prontas)…`);
     let proximo = 0;
     await Promise.all(Array.from({ length: Math.min(3, pedidos.length) }, async () => { while (proximo < pedidos.length) { const i = proximo++; await rodar(i); } }));
     if (falhas.length) throw new Error("A IA não conseguiu terminar: " + falhas.join(" | ") + ". Tente de novo.");
@@ -256,7 +259,7 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
       const mantidos = achados ? achados.manter.map((m) => m.origem) : Array.from(new Set((plano?.slides || []).filter((s) => s.origem).map((s) => s.origem as string)));
       let n = 0;
       for (const ref of mantidos) {
-        setTrabalho(`Enviando imagens dos slides que ficaram… ${++n}/${mantidos.length}`);
+        setTrabalho(`Enviando imagens dos slides que ficaram (${++n} de ${mantidos.length})…`);
         const s = await subirOrigem(id, ref); if (s) origens.set(ref, s);
       }
       if (achados) {

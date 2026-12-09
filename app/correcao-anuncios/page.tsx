@@ -2,6 +2,7 @@
 // Correção de anúncios: sobe a planilha de produtos do Tiny, escolhe com qual modelo da Padronização cada anúncio deve se parecer e baixa a
 // planilha corrigida (título, descrição, SEO, slug, categoria, medidas e peso) para subir de volta no Tiny. Nada é salvo no banco.
 
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
@@ -39,6 +40,8 @@ export default function CorrecaoAnunciosPage() {
   const [msg, setMsg] = useState("");
   const [opcoes, setOpcoes] = useState<OpcoesCorrecao>(OPCOES_PADRAO);
   const [ocupado, setOcupado] = useState("");
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(ocupado, "Correção de anúncios");
   const [escolha, setEscolha] = useState<ParaEscolha | null>(null);
   const [resultado, setResultado] = useState<Resultado | null>(null);
 

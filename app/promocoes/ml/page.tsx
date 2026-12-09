@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -100,6 +101,8 @@ export default function PromocoesMlPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [salvandoBanco, setSalvandoBanco] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo as planilhas e montando as promoções do Mercado Livre…" : salvandoBanco ? "Gravando no banco…" : "", "Promoções Mercado Livre");
   const [margemAlvo, setMargemAlvo] = useState("20");
   const [arquivoUpload, setArquivoUpload] = useState<File | null>(null);
   // Inventário do Tiny (colunas do SKU e do saldo em Configurações): só entra na precificação o que tem estoque

@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -125,6 +126,8 @@ export default function CalculadoraPage() {
   const [canalLote, setCanalLote] = useState("Mercado Livre 1 Clássico");
   const [margemLote, setMargemLote] = useState("30");
   const [processandoLote, setProcessandoLote] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(processandoPdv ? "Lendo a planilha de PDV e conferindo os preços…" : processandoRev ? "Calculando a margem de cada anúncio da planilha…" : processandoLote ? "Precificando a planilha em lote…" : salvandoCusto ? "Salvando o custo…" : loading ? "Processando a planilha de SKUs…" : "", "Calculadora");
   const [resultadoLote, setResultadoLote] = useState<{ nomeArquivo: string; canal: string; margem: number; linhas: any[][]; total: number; calculados: number; semCusto: number; inviaveis: number; comRegra: number; porMarca: number; forasMarca: number; marcaAtiva: boolean; alertas: { sku: string; pdv: number; minimo: number; falta: number }[] } | null>(null);
   const [erroLote, setErroLote] = useState("");
   const [cfgMarcas, setCfgMarcas] = useCfgMarcas("calculadora_lote");

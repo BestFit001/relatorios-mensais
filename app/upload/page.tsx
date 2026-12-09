@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { useState, ChangeEvent, useEffect, useRef } from "react";
 import { extrairIdPedidoDaObservacao } from "../../lib/idPedidoFaturados";
 import * as XLSX from "xlsx";
@@ -357,6 +358,8 @@ export default function UpdatesPage() {
   // Vários meses de uma vez: cada NF-e vai para o mês da SUA data e os pedidos seguem a NF-e (em vez de tudo cair no mês escolhido)
   const [variosMeses, setVariosMeses] = useState(false);
   const [progressoMeses, setProgressoMeses] = useState("");
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? (progressoMeses || "Lendo e gravando a planilha…") : loadingDelete ? "Apagando os dados…" : loadingDownloadCustos ? "Gerando a planilha de custos…" : "", "Upload de planilhas");
 
   const [canalAlvoDash, setCanalAlvoDash] = useState("Mercado Livre 1");
   const [canaisDashList, setCanaisDashList] = useState<string[]>([

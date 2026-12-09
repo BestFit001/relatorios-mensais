@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { supabase } from "../../lib/supabase";
@@ -142,6 +143,8 @@ export default function RegrasPage() {
   const [novaTarifaFixa, setNovaTarifaFixa] = useState("4.00");
   const [novoFrete, setNovoFrete] = useState("0.00");
   const [salvandoTarifa, setSalvandoTarifa] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(processandoMetas ? "Lendo a planilha de metas…" : loading ? "Processando…" : salvando || salvandoImposto || salvandoTarifa ? "Salvando as regras…" : "", "Regras");
 
   // Canais que podem ter regra de tarifação: os de sempre + TODOS os canais cadastrados (inclui as contas da GCA e canais novos).
   // O Mercado Livre não entra: a comissão dele vem do anúncio (MLB), não desta tabela.

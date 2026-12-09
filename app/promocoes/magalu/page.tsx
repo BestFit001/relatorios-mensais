@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
 import React, { useMemo, useState, useEffect } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -47,6 +48,8 @@ export default function PromocoesMagaluPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [salvandoBanco, setSalvandoBanco] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo as planilhas e montando as promoções do Magalu…" : salvandoBanco ? "Gravando no banco…" : "", "Promoções Magalu");
   
   const [margemAlvo, setMargemAlvo] = useState("20");
   const [nomePromocao, setNomePromocao] = useState("Campanha Magalu");

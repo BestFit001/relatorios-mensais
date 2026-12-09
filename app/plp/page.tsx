@@ -1,4 +1,5 @@
 "use client";
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useState, useEffect } from "react";
 import { supabase } from "../../lib/supabase";
 import { useRouter } from "next/navigation";
@@ -111,6 +112,8 @@ export default function PlpPage() {
   const [loading, setLoading] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [salvandoConfig, setSalvandoConfig] = useState(false);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(loading ? "Lendo a planilha de PLP…" : salvando ? "Gravando os pedidos de PLP…" : salvandoConfig ? "Salvando a configuração…" : "", "PLP");
 
   // 2 Abas: Entrada | Manifesto
   const [abaAtiva, setAbaAtiva] = useState<"entrada" | "manifesto">("manifesto");

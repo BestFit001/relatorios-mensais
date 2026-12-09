@@ -1,6 +1,7 @@
 "use client";
 // Adsense do Mercado Livre: envio das duas planilhas (Anúncios patrocinados e Relatório de vendas). Salva o mês, cruza e
 // espelha os anúncios na Análise global. Os lançamentos manuais e as Sugestões de Ads continuam como estavam.
+import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import React, { useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "../../lib/supabase";
@@ -36,6 +37,8 @@ export default function ImportarAdsML({ canal, mes, setMes, meses, onMudou }: Pr
   const [lendo, setLendo] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro" | "aviso"; texto: string } | null>(null);
+  // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
+  useTarefaDoEstado(lendo ? "Lendo a planilha de Ads do Mercado Livre…" : salvando ? "Gravando os lançamentos de Ads…" : "", "Ads ML: importar planilha", msg?.tipo === "erro" ? msg.texto : null);
   const [forcarMes, setForcarMes] = useState(false);   // true: o envio entra na competência escolhida acima, em vez da que vem do período do arquivo
   const [campSel, setCampSel] = useState<string>("todas");   // "todas" = Geral (soma das campanhas)
 
