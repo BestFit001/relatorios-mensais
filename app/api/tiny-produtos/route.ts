@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3 } from "../../../lib/tinyModelo";
+import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -88,6 +88,46 @@ async function marcaPorNome(nome: string): Promise<number | null> {
   return m && Number.isFinite(Number(m.id)) ? Number(m.id) : null;
 }
 
+/**
+ * O pai já existe no Tiny: lê o pai, compara as variações e inclui (POST /produtos/{id}/variacoes) só as que faltam.
+ * Não mexe nos dados do próprio pai nem nas variações que já existem. Pode ser chamada de novo: cada chamada recalcula o que ainda falta.
+ */
+async function completarPai(idPai: number, f: FormTiny, conhecidos: Map<string, number>, c: any) {
+  const rp = await chamarV3(`/produtos/${idPai}`, {}, repo);
+  if (!rp.ok) return json(falha(rp, "ler o produto pai"), rp.motivo === "limite" ? 429 : 422);
+  const pai = rp.json;
+  const tv = txtV(pai?.tipoVariacao), tp = txtV(pai?.tipo);
+  if (tv === "V") return json({ erro: `O SKU ${f.sku} é uma variação de outro produto no Tiny, não um pai. Nada foi alterado.` }, 409);
+  const ehPai = tv === "P" || tp === "V" || (Array.isArray(pai?.variacoes) && pai.variacoes.length > 0);
+  if (!ehPai) return json({ erro: `O SKU ${f.sku} já existe no Tiny como produto simples (sem variações). Não dá para incluir variações nele por aqui: transforme em produto com variações no Tiny ou use outro SKU. Nada foi alterado.` }, 409);
+  const plano = planejarVariacoes(pai, f.variacoes);
+  if (plano.problemas.length) return json({ erro: `${plano.problemas.join(" ")} Nada foi alterado.`, problemas: plano.problemas }, 422);
+  // SKU que o app já conhece no Tiny mas que não é variação deste pai: não cria duplicado
+  const fora = plano.faltam.filter((v) => conhecidos.has(v.sku.trim().toLowerCase()));
+  if (fora.length) return json({ existe: true, existentes: fora.map((v) => v.sku), erro: `${fora.length === 1 ? "O SKU" : "Os SKUs"} ${fora.slice(0, 8).map((v) => v.sku).join(", ")} já ${fora.length === 1 ? "existe" : "existem"} no Tiny, mas ${fora.length === 1 ? "não é variação" : "não são variações"} do pai ${f.sku}. Nada foi alterado.` }, 409);
+  const base = { id: idPai, sku: f.sku, atualizado: true, variacoes: f.variacoes.length, jaTinha: plano.existentes.length };
+  if (!plano.faltam.length) return json({ ok: true, ...base, adicionadas: 0, jaCompleto: true, avisos: [] });
+  const corpos = plano.faltam.map((v) => ({ sku: v.sku, corpo: corpoVariacaoV3(v, f.preco) }));
+  if (c?.simular === true) return json({ simulacao: true, atualizacao: true, ...base, caminho: `/produtos/${idPai}/variacoes`, corpos });
+  if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
+  const adicionadas: string[] = [], erros: string[] = [];
+  const inicio = Date.now();
+  let restantes = 0;
+  for (let i = 0; i < corpos.length; i++) {
+    if (Date.now() - inicio > 40000) { restantes = corpos.length - i; break; }
+    const r = await chamarV3(`/produtos/${idPai}/variacoes`, {}, repo, { metodo: "POST", corpo: corpos[i].corpo });
+    if (r.ok) adicionadas.push(corpos[i].sku);
+    else {
+      if (r.motivo === "sem_acesso" || r.motivo === "nao_conectado" || r.motivo === "venceu") return json(await falhaEscrita(r, "incluir a variação no produto pai"), 422);
+      if (r.motivo === "limite") { restantes = corpos.length - i; break; }
+      erros.push(`${corpos[i].sku}: ${r.mensagem || "o Tiny recusou"}`);
+    }
+    if (i < corpos.length - 1) await pausa(2100);
+  }
+  if (!adicionadas.length && erros.length) return json({ erro: `O Tiny não aceitou as variações novas do pai ${f.sku}: ${erros.slice(0, 4).join(" | ")}. Nada foi incluído.`, status: 422 }, 422);
+  return json({ ok: true, ...base, adicionadas: adicionadas.length, listaAdicionadas: adicionadas, restantes, parcial: restantes > 0, avisos: erros.map((e) => `Variação não incluída, ${e}`) });
+}
+
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
   if (!(await pode(c?.email))) return json({ erro: "Você não tem acesso a produtos do Tiny. Peça a liberação de Novos Cadastros ao administrador." }, 403);
@@ -143,6 +183,9 @@ export async function POST(req: Request) {
       const conhecidos = await idsConhecidos(todos);
       const jaTem = todos.filter((s) => conhecidos.has(s.trim().toLowerCase()));
       const noPai = await acharPorSku(f.sku); if (ehFalha(noPai)) return json(noPai, noPai.limite ? 429 : 422);
+      const idPai = conhecidos.get(f.sku.trim().toLowerCase()) || noPai?.id || 0;
+      // o pai já existe no Tiny e o cadastro tem variações: edita o pai e inclui só as variações que ele ainda não tem
+      if (idPai && f.variacoes.length) return await completarPai(idPai, f, conhecidos, c);
       if (noPai && !jaTem.includes(f.sku)) jaTem.push(f.sku);
       if (jaTem.length) return json({ existe: true, existentes: jaTem, erro: `${jaTem.length === 1 ? "O SKU" : "Os SKUs"} ${jaTem.slice(0, 8).join(", ")}${jaTem.length > 8 ? "…" : ""} já ${jaTem.length === 1 ? "existe" : "existem"} no Tiny. Nada foi criado.` }, 409);
       const avisos: string[] = [];

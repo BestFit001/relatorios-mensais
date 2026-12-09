@@ -4,7 +4,7 @@
 //  3) fotos de uma variação                          ->  corpo do POST /produtos/{id}/anexos.
 // Os campos seguem o schema de resposta documentado do GET /produtos/{id}; o corpo do POST usa os mesmos nomes. O Tiny aponta o campo com problema
 // na resposta, e a tela mostra esse texto.
-import { FORM_TINY_VAZIO, numeroTiny, type FormTiny } from "./tinyProduto";
+import { FORM_TINY_VAZIO, numeroTiny, type FormTiny, type VariacaoTiny } from "./tinyProduto";
 
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
 const num = (v: any): number | undefined => { const n = typeof v === "number" ? v : Number(numeroTiny(v, 4)); return Number.isFinite(n) && n !== 0 ? n : undefined; };
@@ -93,6 +93,58 @@ export function corpoCriarProdutoV3(f: FormTiny, ids: { categoriaId?: number | n
     });
   }
   return o;
+}
+
+/** Corpo do POST /produtos/{idPai}/variacoes: uma variação nova num pai que já existe no Tiny (mesmos campos da variação dentro do POST /produtos). */
+export function corpoVariacaoV3(v: VariacaoTiny, precoPadrao: string = ""): Record<string, any> {
+  const x: Record<string, any> = { sku: txt(v.sku), grade: Object.entries(v.grade).map(([chave, valor]) => ({ chave, valor })) };
+  const g = txt(v.gtin).replace(/\D/g, ""); if (g) x.gtin = g;
+  const p = num(v.preco) ?? num(precoPadrao), pp = num(v.precoPromocional);
+  const pv: Record<string, number> = {}; if (p !== undefined) pv.preco = p; if (pp !== undefined) pv.precoPromocional = pp;
+  if (Object.keys(pv).length) x.precos = pv;
+  return x;
+}
+
+const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+export interface PlanoVariacoes {
+  /** SKUs que o pai já tem no Tiny */
+  existentes: string[];
+  /** variações do cadastro que o pai ainda não tem, já com os nomes da grade iguais aos do pai (Tamanho, Cor…) */
+  faltam: VariacaoTiny[];
+  /** o que impede de incluir (grade diferente da do pai, grade repetida) */
+  problemas: string[];
+}
+/**
+ * Compara as variações do cadastro com as que o pai já tem no Tiny (`pai` = JSON do GET /produtos/{id}).
+ * Só entram as que faltam. A grade segue os nomes que o pai já usa (sem diferenciar acento e maiúscula); grade com outro campo, ou igual à de uma variação existente, vira problema.
+ */
+export function planejarVariacoes(pai: any, variacoes: VariacaoTiny[]): PlanoVariacoes {
+  const filhas: any[] = Array.isArray(pai?.variacoes) ? pai.variacoes : [];
+  const existentes = filhas.map((f) => txt(f?.sku ?? f?.codigo)).filter(Boolean);
+  const tem = new Set(existentes.map((s) => s.toLowerCase()));
+  const nomesDoPai = new Map<string, string>();   // nome sem acento -> nome como o pai usa
+  const gradesDoPai = new Map<string, string>();   // combinação de valores -> SKU
+  filhas.forEach((f) => {
+    const g: any[] = Array.isArray(f?.grade) ? f.grade : [];
+    g.forEach((x) => { if (txt(x?.chave)) nomesDoPai.set(semAcento(txt(x.chave)), txt(x.chave)); });
+    if (g.length) gradesDoPai.set(g.map((x) => `${semAcento(txt(x?.chave))}=${semAcento(txt(x?.valor))}`).sort().join("|"), txt(f?.sku ?? f?.codigo));
+  });
+  const problemas: string[] = [];
+  const faltam: VariacaoTiny[] = [];
+  variacoes.filter((v) => !tem.has(txt(v.sku).toLowerCase())).forEach((v) => {
+    const grade: Record<string, string> = {};
+    for (const [k, val] of Object.entries(v.grade)) {
+      const nome = nomesDoPai.size ? nomesDoPai.get(semAcento(k)) : k;
+      if (!nome) { problemas.push(`A variação ${v.sku} usa “${k}” na grade, mas o pai usa ${[...nomesDoPai.values()].join(" e ")}.`); continue; }
+      grade[nome] = val;
+    }
+    if (nomesDoPai.size && Object.keys(grade).length !== nomesDoPai.size && !problemas.some((p) => p.includes(v.sku))) problemas.push(`A variação ${v.sku} não tem todos os campos da grade do pai (${[...nomesDoPai.values()].join(" e ")}).`);
+    const chave = Object.entries(grade).map(([k, val]) => `${semAcento(k)}=${semAcento(val)}`).sort().join("|");
+    const igual = gradesDoPai.get(chave);
+    if (igual && chave) problemas.push(`A variação ${v.sku} tem a mesma grade da variação ${igual}, que já existe no pai.`);
+    faltam.push({ ...v, grade });
+  });
+  return { existentes, faltam, problemas };
 }
 
 /** Corpo do POST /produtos/{id}/anexos: fotos pelo link público (o Tiny baixa de lá). */

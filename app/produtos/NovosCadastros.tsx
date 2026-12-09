@@ -331,7 +331,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
   const enviarCadastrosPelaApi = async (linhas: any[]): Promise<string> => {
     const itens = linhasUnicas(modelosDaPlanilha(linhas).modelos).map((u) => ({ u, form: formDasLinhasTiny(u.cadastro_tiny?.pai || {}, u.cadastro_tiny?.variacoes || []) }));
     const tarefa = iniciarTarefa("Criando os produtos no Tiny", `Produto 1 de ${itens.length}`, itens.length);
-    const criados: string[] = [], falhas: string[] = [], avisos: string[] = [];
+    const criados: string[] = [], atualizados: string[] = [], falhas: string[] = [], avisos: string[] = [];
     let parou = "";
     for (let i = 0; i < itens.length; i++) {
       const { u, form } = itens[i];
@@ -339,8 +339,23 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       atualizarTarefa(tarefa, { detalhe: `${rot} · ${i + 1} de ${itens.length}`, feito: i });
       const problemas = validarFormTiny(form, []);
       if (problemas.length) { falhas.push(`${rot}: ${problemas.join(" ")}`); continue; }
-      const { j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form });
-      if (j?.ok) {
+      let { j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form });
+      // pai que já existia: o servidor inclui só as variações que faltam e, se o tempo acabar no meio, é só chamar de novo (ele recalcula o que falta)
+      let somadas = j?.adicionadas || 0;
+      for (let volta = 0; j?.ok && j?.parcial && volta < 8; volta++) {
+        atualizarTarefa(tarefa, { detalhe: `${rot} · incluindo variações no pai (${somadas} já incluídas, faltam ${j.restantes})` });
+        ({ j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form }));
+        somadas += j?.adicionadas || 0;
+      }
+      if (j?.ok && j?.atualizado) {
+        j.adicionadas = somadas;
+        atualizados.push(j.jaCompleto
+          ? `${form.sku}${j.id ? ` (id ${j.id})` : ""}: o pai e as ${form.variacoes.length} variação(ões) já estavam no Tiny, nada a incluir`
+          : `${form.sku}${j.id ? ` (id ${j.id})` : ""}: pai já existia, incluí ${somadas} variação(ões) nova(s) (${(j.listaAdicionadas || []).slice(0, 6).join(", ")}${(j.listaAdicionadas || []).length > 6 ? "…" : ""}); as ${j.jaTinha} que ele já tinha ficaram como estavam`);
+        (j.avisos || []).forEach((a: string) => avisos.push(`${form.sku}: ${a}`));
+        if (j.restantes) avisos.push(`${form.sku}: ainda faltam ${j.restantes} variação(ões); envie de novo.`);
+        if (j.id) await supabase.from("padroes_anuncios").update({ tiny_id: String(j.id) }).eq("chave", u.chave);
+      } else if (j?.ok) {
         criados.push(`${form.sku}${j.id ? ` (id ${j.id})` : ""}, ${form.variacoes.length ? `${form.variacoes.length} variação(ões)` : "produto simples"}`);
         (j.avisos || []).forEach((a: string) => avisos.push(`${form.sku}: ${a}`));
         if (j.id) await supabase.from("padroes_anuncios").update({ tiny_id: String(j.id) }).eq("chave", u.chave);
@@ -349,10 +364,13 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         if (j?.reconectar) { parou = j.erro; reconectarTinyRef.current = true; break; }
       }
     }
-    if (parou) falharTarefa(tarefa, parou); else if (falhas.length && !criados.length) falharTarefa(tarefa, "Nenhum produto foi criado"); else concluirTarefa(tarefa, `${criados.length} produto(s) criado(s) no Tiny`);
+    const enviados = criados.length + atualizados.length;
+    if (parou) falharTarefa(tarefa, parou); else if (falhas.length && !enviados) falharTarefa(tarefa, "Nenhum produto foi criado"); else concluirTarefa(tarefa, `${criados.length} produto(s) criado(s)${atualizados.length ? ` e ${atualizados.length} pai(s) atualizado(s)` : ""} no Tiny`);
     return [
-      `${criados.length ? "☁️" : "⚠️"} Tiny (API): ${criados.length} de ${itens.length} produto(s) criado(s) com as variações.`,
-      ...(criados.length ? ["Criados:", ...criados.slice(0, 15).map((x) => `• ${x}`), ...(criados.length > 15 ? [`• …e mais ${criados.length - 15}`] : []), "As fotos entram depois, em Imagens (vão para o produto e para cada variação)."] : []),
+      `${enviados ? "☁️" : "⚠️"} Tiny (API): ${enviados} de ${itens.length} produto(s) enviado(s)${atualizados.length ? ` (${criados.length} novo(s), ${atualizados.length} pai(s) que já existia(m) e recebeu(ram) as variações que faltavam)` : " com as variações"}.`,
+      ...(atualizados.length ? ["Pai atualizado:", ...atualizados.slice(0, 15).map((x) => `• ${x}`)] : []),
+      ...(criados.length ? ["Criados:", ...criados.slice(0, 15).map((x) => `• ${x}`), ...(criados.length > 15 ? [`• …e mais ${criados.length - 15}`] : [])] : []),
+      ...(enviados ? ["As fotos entram depois, em Imagens (vão para o produto e para cada variação)."] : []),
       ...(falhas.length ? ["", "Não enviados (nada foi criado para eles):", ...falhas.slice(0, 12).map((x) => `• ${x}`), ...(falhas.length > 12 ? [`• …e mais ${falhas.length - 12}`] : []), "Corrija o que o aviso pede (ou use “Baixar Planilha Tiny”) e envie de novo."] : []),
       ...(avisos.length ? ["", ...avisos.slice(0, 8).map((x) => `⚠️ ${x}`)] : []),
     ].join("\n");
