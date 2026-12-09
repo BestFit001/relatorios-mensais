@@ -4,6 +4,7 @@ import { extrairIdPedidoDaObservacao } from "../../lib/idPedidoFaturados";
 import * as XLSX from "xlsx";
 import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
+import FaturadosPelaApi from "../components/FaturadosPelaApi";
 import { useRouter } from "next/navigation";
 import { lerArquivoComoMatriz, lerArquivoComoLinhas } from "../../lib/lerArquivo";
 import { mesNoNomeDoArquivo } from "../../lib/mesNoNomeDoArquivo";
@@ -1112,7 +1113,7 @@ export default function UpdatesPage() {
         
         if (!isFisico && idsFaturadosSet.size === 0 && idxNF < 0) {
           return {
-            texto: `⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Suba os faturados no Passo 1 primeiro (ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}`,
+            texto: `⚠️ ATENÇÃO: Nenhum pedido faturado encontrado na tabela 'faturados' para o mês [${mesAlvoDash}]. Os faturados vêm do Tiny: clique em “Puxar do Tiny agora” no Passo 1 para esse mês (ou suba a planilha de NF-e de contingência, ou informe a coluna da Nota Fiscal nesta planilha).${msgFull ? `\n\n${msgFull}` : ""}`,
             importados: 0, cancelados: 0, descartados: 0, foraDoMes: 0, vistos: idsVistos, entraram: new Set<string>(), semFaturados: true,
           };
         }
@@ -1539,7 +1540,7 @@ export default function UpdatesPage() {
       if (error) throw new Error("ao conferir os faturados: " + error.message);
       if ((count || 0) > 0) meses.push(c);
     }
-    if (meses.length === 0) return "⚠️ Não há faturados salvos para cruzar. Suba as NF-e no Passo 1 (com 'Vários meses de uma vez' ligado) antes das vendas.";
+    if (meses.length === 0) return "⚠️ Não há faturados salvos para cruzar. Puxe os faturados do Tiny no Passo 1 (um mês de cada vez) ou, se a API falhar, suba as NF-e em planilha antes das vendas.";
 
     const linhas: string[] = [];
     const vistos = new Set<string>(), entraram = new Set<string>();
@@ -1556,7 +1557,7 @@ export default function UpdatesPage() {
     setProgressoMeses("");
     const sem = Array.from(vistos).filter((id) => !entraram.has(id));
     const topo = totalItens === 0
-      ? `⚠️ Nada foi importado em ${canalAlvoDash}. Confira se os faturados do Passo 1 foram enviados com 'Vários meses de uma vez' e a coluna do ID do pedido.`
+      ? `⚠️ Nada foi importado em ${canalAlvoDash}. Confira se os faturados do mês foram puxados do Tiny no Passo 1 (ou enviados pela planilha de contingência) e a coluna do ID do pedido.`
       : `✅ Vendas de ${canalAlvoDash} importadas em ${mesesComVendas} mês(es), cada pedido no mês da sua NF-e: ${totalItens} itens${totalCancelados ? `, ${totalCancelados} cancelados (abatidos no dashboard)` : ""}.`;
     return [topo, ...linhas,
       `• Pedidos da planilha sem NF-e em nenhum mês (não entram, como sempre): ${sem.length}${sem.length ? ` (ex.: ${sem.slice(0, 6).join(", ")})` : ""}`,
@@ -2591,6 +2592,8 @@ export default function UpdatesPage() {
             <div className="grid grid-cols-1 gap-6 max-w-xl">
               <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4">
                 <h3 className="text-sm font-black text-white uppercase tracking-wider">Passo 1: Faturados (NFes Saída)</h3>
+                <FaturadosPelaApi />
+                <p className="text-[11px] font-bold text-slate-300 pt-1" data-faturados-contingencia>Contingência: planilha de NF-e (só se a API do Tiny falhar)</p>
                 <div className="space-y-3">
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Mês de Referência dos Faturados</label>

@@ -4,7 +4,7 @@ import { supabaseServidor } from "./concorrentes/servidor";
 import { linhaDaNota, SITUACOES_NOTA, type NotaGca } from "./tinyGca";
 import { chamarV3, repositorioDa } from "./tinyV3";
 import { CONTAS, mesAtual, periodoDoMes, type ContaTiny } from "./contasTiny";
-import { faturadosDasNotas, ORIGEM_NOTA_GCA, planejarFaturados, type FaturadoExistente } from "./notasNosFaturados";
+import { faturadosDasNotas, ORIGEM_NOTA_GCA, ORIGEM_POR_CONTA, planejarFaturados, type FaturadoExistente } from "./notasNosFaturados";
 
 export const POR_PAGINA_NOTAS = 100;
 export type ResultadoPagina = { ok: true; lidos: number; total: number; proximo: number | null } | { ok: false; motivo: string; mensagem?: string; esperarS?: number };
@@ -64,12 +64,13 @@ export async function notasSalvas(conta: ContaTiny = "gca", ano?: number, mes?: 
   return { notas, ultima: todas.reduce((mx: string | null, r) => (!mx || r.atualizado_em > mx ? r.atualizado_em : mx), null), ano: a, mes: m, meses: Array.from(meses).sort().reverse() };
 }
 
-/** Passa as notas guardadas (gca_notas) para a tabela faturados, para o dashboard e o upload de vendas enxergarem os pedidos faturados pela GCA. Pode rodar quantas vezes quiser. */
-export async function refletirNotasNosFaturados(): Promise<{ notas: number; inseridos: number; removidos: number }> {
+/** Passa as notas guardadas de uma conta (gca_notas / best_notas) para a tabela faturados, para o dashboard e o upload de vendas enxergarem os pedidos faturados. Pode rodar quantas vezes quiser. */
+export async function refletirNotasNosFaturados(conta: ContaTiny = "gca"): Promise<{ notas: number; inseridos: number; removidos: number }> {
   const sb = supabaseServidor();
+  const origem = ORIGEM_POR_CONTA[conta];
   const notas: any[] = [];
   for (let de = 0; ; de += 1000) {
-    const { data, error } = await sb.from("gca_notas").select("tipo,situacao,data_emissao,pedido_ecommerce").order("id").range(de, de + 999);
+    const { data, error } = await sb.from(CONTAS[conta].tabelas.notas).select("tipo,situacao,data_emissao,pedido_ecommerce").order("id").range(de, de + 999);
     if (error) throw new Error("Não consegui ler as notas salvas: " + error.message);
     notas.push(...(data || [])); if (!data || data.length < 1000) break;
   }
@@ -77,7 +78,7 @@ export async function refletirNotasNosFaturados(): Promise<{ notas: number; inse
   const colunas = "id,id_pedido,data_faturamento,mes_referencia,origem";
   const existentes = new Map<number, FaturadoExistente>();
   for (let de = 0; ; de += 1000) {
-    const { data, error } = await sb.from("faturados").select(colunas).eq("origem", ORIGEM_NOTA_GCA).order("id").range(de, de + 999);
+    const { data, error } = await sb.from("faturados").select(colunas).eq("origem", origem).order("id").range(de, de + 999);
     if (error) throw new Error("Não consegui ler os faturados: " + error.message);
     (data || []).forEach((r: any) => existentes.set(r.id, r)); if (!data || data.length < 1000) break;
   }
@@ -87,13 +88,13 @@ export async function refletirNotasNosFaturados(): Promise<{ notas: number; inse
     if (error) throw new Error("Não consegui ler os faturados: " + error.message);
     (data || []).forEach((r: any) => existentes.set(r.id, r));
   }
-  const { apagar, inserir } = planejarFaturados(desejados, Array.from(existentes.values()));
+  const { apagar, inserir } = planejarFaturados(desejados, Array.from(existentes.values()), origem, conta === "best" ? [ORIGEM_NOTA_GCA] : []);
   for (let i = 0; i < apagar.length; i += 100) {
     const { error } = await sb.from("faturados").delete().in("id", apagar.slice(i, i + 100));
     if (error) throw new Error("Não consegui atualizar os faturados: " + error.message);
   }
   for (let i = 0; i < inserir.length; i += 500) {
-    const { error } = await sb.from("faturados").insert(inserir.slice(i, i + 500).map((r) => ({ ...r, origem: ORIGEM_NOTA_GCA })));
+    const { error } = await sb.from("faturados").insert(inserir.slice(i, i + 500).map((r) => ({ ...r, origem })));
     if (error) throw new Error("Não consegui gravar os faturados: " + error.message);
   }
   return { notas: desejados.size, inseridos: inserir.length, removidos: apagar.length };

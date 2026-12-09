@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   const conta = contaDe(c?.conta); const info = CONTAS[conta]; const repo = repositorioDa(conta);
   const acao = String(c?.acao || "");
   // a ficha técnica (IA) fica em Correção de anúncios: quem tem essa página também usa as ações dela, sem precisar do mapa
-  const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : undefined;
+  const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : acao === "sincronizar_notas" ? "/upload" : undefined;
   if (!(await podeVer(c?.email, conta, daFicha))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
 
   try {
@@ -141,13 +141,16 @@ export async function POST(req: Request) {
       return json(await notasSalvas(conta, ano, mes));
     }
 
-    // "Atualizar agora": lê uma página das notas do MÊS ATUAL no Tiny e grava. Meses anteriores não são relidos (o servidor ignora qualquer outro período).
+    // "Atualizar agora": lê uma página das notas de UM mês (o atual, se não vier outro; nunca um mês futuro) no Tiny e grava. Na última página, as notas viram faturados.
     if (acao === "sincronizar_notas") {
       const offset = Math.max(0, Number(c?.offset) || 0);
-      const r = await sincronizarPaginaNotas(offset, conta);
+      const hoje = mesAtual();
+      const pedido = mesValido(c?.ano, c?.mes) ? { ano: Number(c.ano), mes: Number(c.mes) } : hoje;
+      if (pedido.ano * 12 + pedido.mes > hoje.ano * 12 + hoje.mes) return json({ erro: "Esse mês ainda não começou." }, 422);
+      const r = await sincronizarPaginaNotas(offset, conta, pedido);
       if (r.ok) {
-        // última página lida: na GCA, as notas passam a valer como faturados dos pedidos da GCA (a Best Fit já tem os faturados pelo fluxo normal)
-        if (r.proximo === null && conta === "gca") { try { return json({ ...r, faturados: await refletirNotasNosFaturados() }); } catch (e: any) { return json({ ...r, faturadosErro: String(e?.message || e) }); } }
+        // última página lida: as notas passam a valer como faturados dos pedidos da conta (planilha de NF-e só como contingência)
+        if (r.proximo === null) { try { return json({ ...r, faturados: await refletirNotasNosFaturados(conta) }); } catch (e: any) { return json({ ...r, faturadosErro: String(e?.message || e) }); } }
         return json(r);
       }
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });

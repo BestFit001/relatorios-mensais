@@ -1,6 +1,10 @@
 // As notas fiscais da GCA (lidas do Tiny pela API v3) valem como "faturados" dos pedidos da GCA: o dashboard e o upload de vendas só enxergam pedido faturado,
 // e a planilha de NF-e que a Best Fit sobe não traz as notas da GCA. Só lógica (sem rede), para poder testar.
 export const ORIGEM_NOTA_GCA = "gca_nota";
+/** Notas da Best Fit (API do Tiny) valem como faturados dos pedidos da Best Fit: o upload da planilha de NF-e vira só contingência. */
+export const ORIGEM_NOTA_BEST = "best_nota";
+/** Origem gravada em faturados.origem para cada conta do Tiny. */
+export const ORIGEM_POR_CONTA: Record<"gca" | "best", string> = { gca: ORIGEM_NOTA_GCA, best: ORIGEM_NOTA_BEST };
 /** Situações da nota que contam como faturada: emitida, autorizada, emitida com Danfe e registrada (as mesmas "Autorizadas / emitidas" do Mapa GCA). */
 export const SITUACOES_FATURADAS = [2, 6, 7, 8];
 
@@ -33,19 +37,26 @@ export function faturadosDasNotas(notas: NotaParaFaturado[]): Map<string, RegFat
 }
 
 /**
- * O que mudar em `faturados` para refletir as notas: apaga as linhas da GCA que não valem mais (nota cancelada ou sumida) e as linhas de outra origem
- * com o mesmo pedido (a nota da GCA é a venda de verdade), e insere o que falta. Linha da GCA que já está certa não é tocada.
+ * O que mudar em `faturados` para refletir as notas de UMA conta (`origem`): apaga as linhas dessa origem que não valem mais (nota cancelada ou sumida) e as
+ * linhas de outra origem (planilha) com o mesmo pedido, e insere o que falta. Linha que já está certa não é tocada.
+ * `soberanas`: origens que mandam mais (a nota da GCA vale mais que a da Best Fit para o mesmo pedido): pedido que já tem linha delas fica como está.
  */
-export function planejarFaturados(desejados: Map<string, RegFaturado>, existentes: FaturadoExistente[]): { apagar: number[]; inserir: RegFaturado[] } {
+export function planejarFaturados(desejados: Map<string, RegFaturado>, existentes: FaturadoExistente[], origem: string = ORIGEM_NOTA_GCA, soberanas: string[] = []): { apagar: number[]; inserir: RegFaturado[] } {
   const porPedido = new Map<string, FaturadoExistente[]>();
   for (const e of existentes) { const k = idPedidoFaturado(e.id_pedido); porPedido.set(k, [...(porPedido.get(k) || []), e]); }
   const apagar: number[] = [], inserir: RegFaturado[] = [];
+  const cedidos = new Set<string>();
   for (const [id, d] of desejados) {
     const linhas = porPedido.get(id) || [];
-    const certa = linhas.find((l) => l.origem === ORIGEM_NOTA_GCA && String(l.data_faturamento ?? "").slice(0, 10) === d.data_faturamento && l.mes_referencia === d.mes_referencia);
+    if (linhas.some((l) => l.origem && soberanas.includes(l.origem))) {      // outra conta já faturou este pedido: a nota dela vale, a desta não entra
+      cedidos.add(id);
+      for (const l of linhas) if (l.origem === origem) apagar.push(l.id);
+      continue;
+    }
+    const certa = linhas.find((l) => l.origem === origem && String(l.data_faturamento ?? "").slice(0, 10) === d.data_faturamento && l.mes_referencia === d.mes_referencia);
     for (const l of linhas) if (l !== certa) apagar.push(l.id);
     if (!certa) inserir.push(d);
   }
-  for (const e of existentes) if (e.origem === ORIGEM_NOTA_GCA && !desejados.has(idPedidoFaturado(e.id_pedido))) apagar.push(e.id);
+  for (const e of existentes) if (e.origem === origem && !desejados.has(idPedidoFaturado(e.id_pedido))) apagar.push(e.id);
   return { apagar: Array.from(new Set(apagar)), inserir };
 }
