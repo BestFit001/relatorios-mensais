@@ -67,6 +67,11 @@ const SUGESTOES_CRIAR = [
   "Manter como estão os slides de Marketing, Cadastros e Tendência da apresentação A.",
 ];
 
+type Pedido = { tipo: "canais"; chaves: string[] } | { tipo: "geral" };
+interface ContextoCriar { base: ReturnType<typeof montarReuniaoMensal>; fontesIA: FonteParaIA[]; instrucaoGeral: string; imagens: { ref: string; base64: string }[]; titulos: string[] }
+const nomePedido = (p: Pedido) => (p.tipo === "geral" ? "parte geral (devoluções, próximos passos, slides a manter)" : `canal ${p.chaves.join(", ")}`);
+const resumoErro = (m: string) => { const t = String(m || "").replace(/\s+/g, " "); return t.length > 220 ? t.slice(0, 220) + "…" : t; };
+
 const pendente = (...partes: (string | number)[]) => `pendente:${partes.join(":")}`;
 const ehPendente = (u: string) => u.startsWith("pendente:");
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -84,12 +89,16 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
   const [achados, setAchados] = useState<ResultadoLote | null>(null);        // modo criar
   const [resumoCriar, setResumoCriar] = useState<{ canais: number; slides: number; avisos: string[] } | null>(null);
   const banco = useRef<Record<string, any[]> | null>(null);
+  const ctxCriar = useRef<ContextoCriar | null>(null);                      // dados da última análise (para refazer só o que faltou)
+  const [faltando, setFaltando] = useState<Pedido[]>([]);                    // partes que a IA não conseguiu (modo criar)
+  const [motivosFalta, setMotivosFalta] = useState<string[]>([]);
+  const [completando, setCompletando] = useState(false);
   const [rotulos, setRotulos] = useState<Map<string, RotuloRef>>(new Map());
   const [imagensVistas, setImagensVistas] = useState(0);
   const entrada = useRef<HTMLInputElement>(null);
 
   const totalSlides = fontes.reduce((t, f) => t + f.slides.length, 0);
-  const ocupado = etapa === "analisando" || etapa === "criando" || !!trabalho;
+  const ocupado = etapa === "analisando" || etapa === "criando" || completando || !!trabalho;
   const sugestoes = modo === "criar" ? SUGESTOES_CRIAR : SUGESTOES_JUNTAR;
   // aviso de carregamento no canto da tela (barra, tempo e quanto falta)
   useTarefaDoEstado(trabalho || (etapa === "analisando" ? "A IA está lendo todos os slides e decidindo o que fica…" : ""), modo === "criar" ? "Criar apresentação com IA" : "Juntar apresentações", erros[0] || null);
@@ -159,18 +168,18 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
     return true;
   };
 
-  /** Chama a rota (com uma nova tentativa se falhar) e devolve o JSON. */
-  const chamar = async (url: string, corpo: unknown): Promise<any> => {
+  /** Chama a rota (com novas tentativas se falhar) e devolve o JSON. Erro que repetir não resolve (pedido inválido, sem chave) vem com `definitivo`. */
+  const chamar = async (url: string, corpo: unknown, tentativas = 2): Promise<any> => {
     let ultimo = "";
-    for (let t = 0; t < 2; t++) {
+    for (let t = 0; t < tentativas; t++) {
       try {
         const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
         const j = await resp.json().catch(() => ({}));
         if (resp.ok) return j;
         ultimo = j?.erro || `erro ${resp.status}`;
-        if (resp.status === 400 || resp.status === 403 || resp.status === 503) break;   // repetir não adianta
-      } catch (e: any) { ultimo = e?.message || String(e); }
-      await espera(800);
+        if (resp.status === 400 || resp.status === 403 || resp.status === 503) throw Object.assign(new Error(ultimo), { definitivo: true });   // repetir não adianta
+      } catch (e: any) { if (e?.definitivo) throw e; ultimo = e?.message || String(e); }
+      if (t < tentativas - 1) await espera(800);
     }
     throw new Error(ultimo);
   };
@@ -184,6 +193,55 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
     setNomeFinal((n) => n.trim() || p.titulo || "Apresentação unificada");
   };
 
+  /**
+   * Roda as partes do modo criar sem deixar uma falha derrubar tudo: cada parte tenta; se um lote de canais falhar (tempo esgotado ou resposta fora do
+   * formato) ele é dividido em um canal por chamada (resposta menor, mais rápida), cada uma com nova tentativa. O que mesmo assim não vier é devolvido
+   * em `faltou`, com o motivo, e o resto do trabalho segue: a pessoa pode refazer só aquilo depois.
+   */
+  const rodarPartes = async (ctx: ContextoCriar, pedidos: Pedido[], rotuloEtapa: string) => {
+    const lotes: ResultadoLote[] = [];
+    const faltou: Pedido[] = [];
+    const motivos: string[] = [];
+    let unidades = 0; const totalUnidades = pedidos.reduce((t, p) => t + (p.tipo === "geral" ? 1 : p.chaves.length), 0);
+    let abortou = false;
+    const progresso = () => setTrabalho(`${rotuloEtapa} (${unidades} de ${totalUnidades} prontas)…`);
+    const pedir = async (p: Pedido, tentativas: number): Promise<ResultadoLote> => {
+      const corpo = p.tipo === "geral"
+        ? { tipo: "geral", titulosGerados: ctx.titulos, imagens: ctx.imagens }
+        : { tipo: "canais", chaves: p.chaves };
+      const j = await chamar("/api/apresentacao-criar", { ...corpo, fatos: ctx.base.fatos, fontes: ctx.fontesIA, instrucaoGeral: ctx.instrucaoGeral }, tentativas);
+      return j.resultado as ResultadoLote;
+    };
+    const rodar = async (p: Pedido) => {
+      if (abortou) return;
+      const unidade = p.tipo === "geral" ? 1 : p.chaves.length;
+      try {
+        // lote com mais de um canal: uma tentativa só; se falhar, divide. Canal sozinho e parte geral: duas tentativas.
+        lotes.push(await pedir(p, p.tipo === "canais" && p.chaves.length > 1 ? 1 : 2));
+        unidades += unidade; progresso();
+      } catch (e: any) {
+        if (e?.definitivo) { abortou = true; motivos.push(e.message); faltou.push(p); return; }
+        if (p.tipo === "canais" && p.chaves.length > 1) {
+          for (const k of p.chaves) await rodar({ tipo: "canais", chaves: [k] });
+          return;
+        }
+        faltou.push(p); motivos.push(`${nomePedido(p)}: ${resumoErro(e?.message || String(e))}`);
+        unidades += unidade; progresso();
+      }
+    };
+    progresso();
+    let proximo = 0;
+    await Promise.all(Array.from({ length: Math.min(3, pedidos.length) }, async () => { while (proximo < pedidos.length) { const i = proximo++; await rodar(pedidos[i]); } }));
+    return { lotes, faltou, motivos, definitivo: abortou };
+  };
+
+  const pedidosDoCriar = (ctx: ContextoCriar): Pedido[] => {
+    const chaves = ctx.base.fatos.canais.map((c) => c.chave);
+    const lotes: Pedido[] = [];
+    for (let i = 0; i < chaves.length; i += CANAIS_POR_LOTE) lotes.push({ tipo: "canais", chaves: chaves.slice(i, i + CANAIS_POR_LOTE) });
+    return [...lotes, { tipo: "geral" }];
+  };
+
   const analisarCriar = async () => {
     setTrabalho("Lendo os números do banco do aplicativo…");
     const db = await carregarBanco();
@@ -192,32 +250,32 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
     const base = montarReuniaoMensal(db, mes);
     if (!base.fatos.canais.length) throw new Error(`Não há vendas de canais digitais em ${rotuloDoMes(mes)} no banco. Escolha outro mês ou confira os uploads de vendas.`);
     const { mapa, imagens, fontesIA } = prepararFontes(3500);
-    const titulos = base.slides.map((s) => s.titulo);
-    const chaves = base.fatos.canais.map((c) => c.chave);
-    const lotes: string[][] = [];
-    for (let i = 0; i < chaves.length; i += CANAIS_POR_LOTE) lotes.push(chaves.slice(i, i + CANAIS_POR_LOTE));
-    const pedidos = [
-      ...lotes.map((ch) => ({ tipo: "canais", chaves: ch })),
-      { tipo: "geral", titulosGerados: titulos, imagens },
-    ];
-    let prontos = 0;
-    const resultados: (ResultadoLote | null)[] = pedidos.map(() => null);
-    const falhas: string[] = [];
-    const rodar = async (i: number) => {
-      try {
-        const j = await chamar("/api/apresentacao-criar", { ...pedidos[i], fatos: base.fatos, fontes: fontesIA, instrucaoGeral });
-        resultados[i] = j.resultado as ResultadoLote;
-      } catch (e: any) { falhas.push(`${pedidos[i].tipo === "geral" ? "parte geral" : "canais " + (pedidos[i] as any).chaves.join(", ")}: ${e?.message || e}`); }
-      prontos++; setTrabalho(`A IA está lendo as apresentações e comparando com o banco (${prontos} de ${pedidos.length} partes prontas)…`);
-    };
-    setTrabalho(`A IA está lendo as apresentações e comparando com o banco (0 de ${pedidos.length} partes prontas)…`);
-    let proximo = 0;
-    await Promise.all(Array.from({ length: Math.min(3, pedidos.length) }, async () => { while (proximo < pedidos.length) { const i = proximo++; await rodar(i); } }));
-    if (falhas.length) throw new Error("A IA não conseguiu terminar: " + falhas.join(" | ") + ". Tente de novo.");
-    const r = juntarLotes(resultados as ResultadoLote[]);
+    const ctx: ContextoCriar = { base, fontesIA, instrucaoGeral, imagens, titulos: base.slides.map((s) => s.titulo) };
+    ctxCriar.current = ctx;
+    const { lotes, faltou, motivos, definitivo } = await rodarPartes(ctx, pedidosDoCriar(ctx), "A IA está lendo as apresentações e comparando com o banco");
+    if (definitivo || !lotes.length) throw new Error("A IA não conseguiu terminar: " + Array.from(new Set(motivos)).join(" | ") + ". Tente de novo.");
+    const r = juntarLotes(lotes);
     setAchados(r); setPlano(null); setRotulos(mapa);
+    setFaltando(faltou); setMotivosFalta(motivos);
     setResumoCriar({ canais: Object.keys(r.canais).length, slides: base.slides.length, avisos: base.avisos });
     setNomeFinal((n) => n.trim() || `Reunião mensal – ${rotuloDoMes(mes)}`);
+  };
+
+  /** Refaz só as partes que a IA não conseguiu e junta com o que já veio. */
+  const completarCriar = async () => {
+    const ctx = ctxCriar.current;
+    if (!ctx || !achados || !faltando.length) return;
+    setCompletando(true); setErros([]);
+    try {
+      const { lotes, faltou, motivos, definitivo } = await rodarPartes(ctx, faltando, "A IA está refazendo só o que faltou");
+      if (lotes.length) {
+        const r = juntarLotes([achados, ...lotes]);
+        setAchados(r);
+        setResumoCriar((x) => (x ? { ...x, canais: Object.keys(r.canais).length } : x));
+      }
+      setFaltando(faltou); setMotivosFalta(motivos);
+      if (definitivo) setErros(["A IA não conseguiu: " + Array.from(new Set(motivos)).join(" | ")]);
+    } finally { setCompletando(false); setTrabalho(""); }
   };
 
   const analisar = async () => {
@@ -398,6 +456,15 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
             <span className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">{achados.naoEncaixou.length} texto(s) para revisar</span>
           </div>
 
+          {faltando.length > 0 && (
+            <div className="p-3 rounded-xl border border-rose-900/60 bg-rose-950/30 text-rose-200 text-xs space-y-2" data-criar-faltou>
+              <p className="font-black uppercase text-[10px] tracking-wider">A IA não conseguiu uma parte do trabalho</p>
+              <p>Faltou o texto de: <strong>{faltando.map((p) => (p.tipo === "geral" ? "parte geral (devoluções, próximos passos, slides a manter)" : p.chaves.join(", "))).join("; ")}</strong>. Você pode criar a apresentação assim mesmo (esses campos ficam em vermelho para escrever) ou pedir de novo só essa parte, sem refazer o resto.</p>
+              {motivosFalta.length > 0 && <details className="text-[11px] text-rose-300/80"><summary className="cursor-pointer">Motivo</summary>{motivosFalta.map((m, i) => <p key={i} className="mt-1">• {m}</p>)}</details>}
+              <button type="button" onClick={completarCriar} disabled={ocupado || ocupadoGlobal} data-criar-refazer className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-700 hover:bg-rose-600 text-white disabled:opacity-40 cursor-pointer">{completando ? "Refazendo…" : "Tentar de novo só o que faltou"}</button>
+            </div>
+          )}
+
           {achados.observacoes.length > 0 && (
             <div className="p-3 rounded-xl border border-amber-900/60 bg-amber-950/30 text-amber-200 text-xs space-y-1" data-criar-observacoes>
               <p className="font-black uppercase text-[10px] tracking-wider">Observações da IA</p>
@@ -537,8 +604,8 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
             <label className={rotuloCls}>Nome da apresentação final</label>
             <input type="text" value={nomeFinal} disabled={etapa === "criando"} onChange={(e) => setNomeFinal(e.target.value)} data-juntar-nome className={campo + " font-bold"} />
           </div>
-          <button type="button" onClick={criar} disabled={etapa === "criando" || ocupadoGlobal} data-juntar-criar className={botaoPrimario}>✔ Criar apresentação</button>
-          <button type="button" onClick={() => { setEtapa("montar"); setPlano(null); setAchados(null); }} disabled={etapa === "criando"} data-juntar-voltar className={botaoSecundario}>Voltar e ajustar as instruções</button>
+          <button type="button" onClick={criar} disabled={etapa === "criando" || completando || ocupadoGlobal} data-juntar-criar className={botaoPrimario}>✔ Criar apresentação</button>
+          <button type="button" onClick={() => { setEtapa("montar"); setPlano(null); setAchados(null); setFaltando([]); setMotivosFalta([]); }} disabled={etapa === "criando"} data-juntar-voltar className={botaoSecundario}>Voltar e ajustar as instruções</button>
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { mesmaOrigem } from "../../../lib/concorrentes/servidor";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
-import { MAX_SLIDES_CRIAR, lerLoteCanais, lerLoteGeral, pedidoLoteCanais, pedidoLoteGeral, sanearFontes } from "../../../lib/criarDasFontes";
+import { MAX_SLIDES_CRIAR, SEPARADOR_TAREFA, lerLoteCanais, lerLoteGeral, pedidoLoteCanais, pedidoLoteGeral, sanearFontes } from "../../../lib/criarDasFontes";
 import type { FatosMes } from "../../../lib/iaApresentacao";
 
 export const runtime = "nodejs";
@@ -42,12 +42,19 @@ export async function POST(req: Request) {
     const chaves: string[] = (Array.isArray(corpo?.chaves) ? corpo.chaves : []).map(String).filter((k: string) => validas.has(k)).slice(0, 6);
     if (!chaves.length) return NextResponse.json({ erro: "nenhum canal para preencher" }, { status: 400 });
     prompt = pedidoLoteCanais(fatos, fontes, instrucaoGeral, chaves, imagens.map((i: any) => i.ref));
-    ler = (t) => lerLoteCanais(t, chaves, refs);
+    const nomes: Record<string, string> = {}; for (const c of fatos.canais) nomes[String(c?.chave || "")] = String(c?.canal || "");
+    ler = (t) => lerLoteCanais(t, chaves, refs, nomes);
   }
   aceitar = (t) => ler(t) !== null;
 
+  // A parte comum (fontes + fatos) vai num bloco à parte, guardado no cache da IA: as chamadas seguintes do mesmo pedido leem do cache (mais rápido, e não pesa no limite por minuto).
+  const corte = prompt.indexOf(SEPARADOR_TAREFA);
+  const prefixo = corte > 0 ? prompt.slice(0, corte) : undefined;
+  const tarefa = corte > 0 ? prompt.slice(corte + SEPARADOR_TAREFA.length) : prompt;
+
   // Sem limite prático de tokens (16 mil, bem acima do que um pedido deste tamanho escreve) e uma tentativa com o prazo inteiro; a nova tentativa em caso de falha é do navegador.
-  const res = await gerarTexto(provedores, prompt, {
+  const res = await gerarTexto(provedores, tarefa, {
+    prefixo,
     json: true, maxTokens: 16000, prazoFinal: Date.now() + 56_000, pesos: [1], aceitar,
     imagens: imagens.length ? imagens.map((i: any) => ({ base64: i.base64, mimeType: i.mimeType })) : undefined,
   });

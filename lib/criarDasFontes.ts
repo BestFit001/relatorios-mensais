@@ -11,7 +11,9 @@ import type { EstrategiaIA, FatosMes, TextoCanalIA, TextosIA } from "./iaApresen
 import { extrairJson } from "./iaPosts";
 import type { FonteParaIA } from "./juntarApresentacoes";
 
-export const CANAIS_POR_LOTE = 3;
+export const CANAIS_POR_LOTE = 2;
+/** Separa a parte comum do pedido (fontes + fatos: igual em todas as chamadas, vai para o cache da IA) da tarefa daquela chamada. */
+export const SEPARADOR_TAREFA = "\n#####TAREFA#####\n";
 export const MAX_ESTRATEGIAS = 4;
 export const MAX_OPORTUNIDADES = 3;
 
@@ -61,12 +63,12 @@ const REGRAS_COMUNS = `REGRAS:
 3. SEM DUPLICAÇÃO: a mesma informação em dois slides, ou nas duas apresentações, entra UMA vez só, na versão mais completa e atual (se o gestor disse qual fonte vale, siga). Cada duplicado descartado vai em "duplicados" (frase curta, ex.: "Cupom de frete grátis do TikTok aparece em A12 e B14; usei A12").
 4. CONFERÊNCIA COM O BANCO: sempre que uma fonte trouxer um número que também está nos FATOS (faturamento, variação, margem, pedidos, investimento e retorno de Ads, ROAS, ACOS, produto mais vendido, devoluções, budget...), compare. Diferença só de arredondamento ou formato (R$ 482,3 mil = 482.310) NÃO é divergência. Se divergir, registre em "divergencias" ("onde": canal ou assunto; "item": o que é; "naFonte": como está na fonte; "noBanco": o valor dos FATOS; "fonte": a referência, ex.: A5). Se o número divergente aparecer num texto que você copia, troque-o pelo do banco (no mesmo formato do texto): é a correção. Números que NÃO estão nos FATOS (ex.: pico de uma semana, conversão de uma campanha) ficam exatamente como na fonte.
 5. O que for relevante mas não couber em nenhum campo (ex.: uma 5ª estratégia quando só cabem 4) vai em "naoEncaixou", copiado literalmente, com a fonte. Nada se perde.
-6. Sem emojis. Sem markdown.`;
+6. Sem emojis. Sem markdown.
+7. TAMANHO DA RESPOSTA (respostas enxutas são mais rápidas e seguras): no máximo 8 divergências (as mais importantes), 6 duplicados, 6 itens em "naoEncaixou" e 3 observações, cada um numa frase curta. Não repita o mesmo achado.`;
 
 export function pedidoLoteCanais(fatos: FatosMes, fontes: FonteParaIA[], instrucaoGeral: string, chaves: string[], refsComImagem: string[] = []): string {
   const nomes = fatos.canais.filter((c) => chaves.includes(c.chave)).map((c) => `"${c.chave}" (${c.canal})`).join(", ");
-  return `${BASE(fatos, fontes, instrucaoGeral, refsComImagem)}
-TAREFA (este pedido cobre só estes canais, usando a "chave" como chave do JSON): ${nomes}.
+  return `${BASE(fatos, fontes, instrucaoGeral, refsComImagem)}${SEPARADOR_TAREFA}TAREFA (este pedido cobre só estes canais, usando a "chave" como chave do JSON): ${nomes}.
 Para cada canal, procure nas fontes tudo que fala dele (o nome varia: "ML 1.0", "Mercado Livre", "TikTok Shop"...) e preencha:
 - "estrategias": até ${MAX_ESTRATEGIAS} ações do mês, na ordem de importância. "titulo": a ação, como escrita na fonte. "resultado": o efeito medido que a fonte traz para essa ação ("" se não traz). Ações além de ${MAX_ESTRATEGIAS} vão em "naoEncaixou".
 - "maiorEfeito": a estratégia de maior efeito, SÓ se a fonte indicar. "titulo", "destaque" (o número-chave curto, como na fonte) e "explicacao" (como na fonte). Senão null.
@@ -76,13 +78,12 @@ Canal sem nada nas fontes: listas vazias e null.
 
 ${REGRAS_COMUNS}
 
-Responda SOMENTE com JSON neste formato, sem texto antes ou depois:
+Responda SOMENTE com JSON neste formato, sem texto antes ou depois. "canais" é um OBJETO (não uma lista) e cada chave é exatamente uma das chaves pedidas acima:
 {"canais":{"<chave>":{"estrategias":[{"titulo":"","resultado":""}],"maiorEfeito":{"titulo":"","destaque":"","explicacao":""},"produto":{"tags":[""],"motivo":""},"oportunidades":[""]}},"divergencias":[{"onde":"","item":"","naFonte":"","noBanco":"","fonte":""}],"duplicados":[""],"naoEncaixou":[{"canal":"","texto":"","fonte":""}],"observacoes":[""]}`;
 }
 
 export function pedidoLoteGeral(fatos: FatosMes, fontes: FonteParaIA[], instrucaoGeral: string, titulosGerados: string[], refsComImagem: string[] = []): string {
-  return `${BASE(fatos, fontes, instrucaoGeral, refsComImagem)}
-SLIDES QUE O APP VAI GERAR (títulos, na ordem): ${JSON.stringify(titulosGerados)}
+  return `${BASE(fatos, fontes, instrucaoGeral, refsComImagem)}${SEPARADOR_TAREFA}SLIDES QUE O APP VAI GERAR (títulos, na ordem): ${JSON.stringify(titulosGerados)}
 (Os três slides de cada canal, "RESULTADO DO MÊS – <CANAL>", "ESTRATÉGIAS DO MÊS – <CANAL>" e "ADS E OPORTUNIDADES – <CANAL>", são tratados à parte: ignore o conteúdo por canal.)
 
 TAREFA GERAL (o que não é por canal):
@@ -117,20 +118,51 @@ function lerComuns(j: any, r: ResultadoLote, refs: Set<string>) {
   r.observacoes.push(...lista(j.observacoes, 8, 300));
 }
 
-/** Resposta de um lote de canais. null = fora do formato (a chamada tenta de novo). */
-export function lerLoteCanais(texto: string, chaves: string[], refs: Set<string>): ResultadoLote | null {
+/**
+ * Acha o objeto de cada canal na resposta, tolerando as variações que o Claude produz: "canais" como objeto (o pedido), como lista de objetos
+ * ({"shein":{...}} ou {"chave":"shein",...}), ou os canais direto na raiz. Casa pela chave ou pelo nome do canal (sem acento/caixa).
+ */
+function acharCanais(j: any, chaves: string[], nomes: Record<string, string>): Record<string, any> {
+  const achados: Record<string, any> = {};
+  const qual = (nome: unknown): string | null => {
+    const n = norm(nome); if (!n) return null;
+    return chaves.find((k) => norm(k) === n) || chaves.find((k) => norm(nomes[k]) === n) || null;
+  };
+  const guardar = (nome: unknown, dados: any) => { const k = qual(nome); if (k && dados && typeof dados === "object" && !Array.isArray(dados) && !(k in achados)) achados[k] = dados; };
+  const varrer = (v: any) => {
+    if (Array.isArray(v)) {
+      for (const it of v) {
+        if (!it || typeof it !== "object") continue;
+        const nomeProprio = it.chave ?? it.canal ?? it.nome;
+        if (nomeProprio !== undefined && qual(nomeProprio)) guardar(nomeProprio, it);
+        else for (const [nome, dados] of Object.entries(it)) guardar(nome, dados);   // {"shein":{...}}
+      }
+    } else if (v && typeof v === "object") {
+      for (const [nome, dados] of Object.entries(v)) guardar(nome, dados);
+    }
+  };
+  varrer(j?.canais);
+  if (!Object.keys(achados).length) varrer(j);     // canais direto na raiz
+  return achados;
+}
+
+const listaDeItens = (v: unknown): any[] => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? [v] : []);
+
+/** Resposta de um lote de canais. null = fora do formato (a chamada tenta de novo). `nomes` = nome de cada canal por chave (ajuda a casar a resposta). */
+export function lerLoteCanais(texto: string, chaves: string[], refs: Set<string>, nomes: Record<string, string> = {}): ResultadoLote | null {
   const j = extrairJson(texto);
-  if (!j || typeof j !== "object" || typeof j.canais !== "object" || j.canais === null || Array.isArray(j.canais)) return null;
+  if (!j || typeof j !== "object") return null;
+  const dados = acharCanais(j, chaves, nomes);
   const r = loteVazio();
   for (const k of chaves) {
-    const c = (j.canais as Record<string, any>)[k];
-    if (!c || typeof c !== "object") continue;
-    const todas: EstrategiaIA[] = (Array.isArray(c.estrategias) ? c.estrategias : []).map((e: any) => ({ titulo: limpo(e?.titulo, 260), resultado: limpo(e?.resultado, 320) })).filter((e: EstrategiaIA) => e.titulo);
+    const c = dados[k];
+    if (!c) continue;
+    const todas: EstrategiaIA[] = listaDeItens(c.estrategias).map((e: any) => typeof e === "string" ? { titulo: limpo(e, 260), resultado: "" } : { titulo: limpo(e?.titulo ?? e?.acao, 260), resultado: limpo(e?.resultado, 320) }).filter((e: EstrategiaIA) => e.titulo);
     todas.slice(MAX_ESTRATEGIAS).forEach((e) => r.naoEncaixou.push({ canal: k, texto: e.titulo + (e.resultado ? " — " + e.resultado : ""), fonte: "" }));
-    const ops = lista(c.oportunidades, 30, 320);
+    const ops = lista(listaDeItens(c.oportunidades), 30, 320);
     ops.slice(MAX_OPORTUNIDADES).forEach((t) => r.naoEncaixou.push({ canal: k, texto: t, fonte: "" }));
     const me = c.maiorEfeito && typeof c.maiorEfeito === "object" ? { titulo: limpo(c.maiorEfeito.titulo, 120), destaque: limpo(c.maiorEfeito.destaque, 40), explicacao: limpo(c.maiorEfeito.explicacao, 420) } : null;
-    const pr = c.produto && typeof c.produto === "object" ? { tags: lista(c.produto.tags, 2, 22).map((t) => t.toUpperCase()), motivo: limpo(c.produto.motivo, 420) } : null;
+    const pr = c.produto && typeof c.produto === "object" ? { tags: lista(listaDeItens(c.produto.tags), 2, 22).map((t) => t.toUpperCase()), motivo: limpo(c.produto.motivo, 420) } : null;
     r.canais[k] = { estrategias: todas.slice(0, MAX_ESTRATEGIAS), maiorEfeito: me && (me.titulo || me.destaque || me.explicacao) ? me : null, produto: pr && pr.motivo ? pr : null, oportunidades: ops.slice(0, MAX_OPORTUNIDADES) };
   }
   if (Object.keys(r.canais).length === 0) return null;

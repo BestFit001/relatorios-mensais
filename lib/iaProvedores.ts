@@ -25,6 +25,8 @@ export interface OpcoesGerar {
   imagem?: { base64: string; mimeType: string };
   /** várias imagens na mesma pergunta (vão antes do texto, na ordem) */
   imagens?: { base64: string; mimeType: string }[];
+  /** parte inicial do pedido que se repete entre chamadas: vai num bloco à parte, guardado no cache da Anthropic (cache_control) */
+  prefixo?: string;
 }
 
 export interface ProvedorIA {
@@ -59,6 +61,7 @@ function criarClaude(apiKey: string): ProvedorIA {
       const restante = Math.max(o.limiteMs, 1000);
       const conteudo: any[] = [];
       for (const im of [...(o.imagem ? [o.imagem] : []), ...(o.imagens || [])]) conteudo.push({ type: "image", source: { type: "base64", media_type: im.mimeType || "image/jpeg", data: im.base64 } });
+      if (o.prefixo) conteudo.push({ type: "text", text: o.prefixo, cache_control: { type: "ephemeral" } });
       conteudo.push({ type: "text", text: prompt });
       const corpo: any = { model: modelo, max_tokens: o.maxTokens ?? MAX_TOKENS_PADRAO, messages: [{ role: "user", content: conteudo }] };
       if (o.json) corpo.system = "Responda SOMENTE com um objeto JSON válido, sem texto antes ou depois e sem cercas de código.";
@@ -77,7 +80,7 @@ function criarClaude(apiKey: string): ProvedorIA {
         try { j = JSON.parse(bruto); } catch { throw new Error("resposta que não é JSON: " + bruto.slice(0, 100)); }
         // resposta cortada pelo limite de tokens: nunca aproveitar texto pela metade (uma descrição que acaba em "Confe" vai para o Tiny)
         if (j?.stop_reason === "max_tokens") throw Object.assign(new Error("resposta da IA cortada pelo limite de tokens"), { cortada: true });
-        const uso = j?.usage ? ` (${j.usage.input_tokens ?? "?"} tokens de entrada, ${j.usage.output_tokens ?? "?"} de saída)` : "";
+        const uso = j?.usage ? ` (${j.usage.input_tokens ?? "?"} tokens de entrada${j.usage.cache_read_input_tokens ? `, ${j.usage.cache_read_input_tokens} lidos do cache` : ""}, ${j.usage.output_tokens ?? "?"} de saída)` : "";
         console.log(`IA Claude (${modelo}): resposta em ${Date.now() - inicio} ms${uso}`);
         return (Array.isArray(j?.content) ? j.content : []).filter((b: any) => b?.type === "text").map((b: any) => String(b.text ?? "")).join("");
       } catch (e: any) {
@@ -114,6 +117,8 @@ export async function gerarTexto(
     aceitar?: (texto: string) => boolean;
     /** divisão do prazo entre as tentativas (padrão [3, 2]); [1] = uma tentativa só, com o prazo inteiro (respostas longas que não cabem em meio prazo) */
     pesos?: number[];
+    /** parte comum do pedido, enviada num bloco com cache (ver OpcoesGerar.prefixo) */
+    prefixo?: string;
   }
 ): Promise<ResultadoIA> {
   const falhas: FalhaIA[] = [];
@@ -127,7 +132,7 @@ export async function gerarTexto(
     const limiteMs = Math.floor((restante * pesos[0]) / pesos.reduce((s, x) => s + x, 0));
     pesos = pesos.slice(1);
     try {
-      const texto = await p.gerar(prompt, { json: !!o.json, limiteMs, imagem: o.imagem, imagens: o.imagens, maxTokens: o.maxTokens });
+      const texto = await p.gerar(prompt, { json: !!o.json, limiteMs, imagem: o.imagem, imagens: o.imagens, maxTokens: o.maxTokens, prefixo: o.prefixo });
       if (o.aceitar ? o.aceitar(texto) : texto.trim() !== "") return { texto, provedor: p.nome, falhas };
       falhas.push({ provedor: p.nome, motivo: motivoRespostaInvalida(texto, p.nome) });
       console.error(`IA ${p.nome}: resposta fora do formato:`, String(texto).slice(0, 300));
