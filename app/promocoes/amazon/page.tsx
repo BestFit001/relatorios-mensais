@@ -9,7 +9,8 @@ import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, lerPercentual, lerUnidades, type MarcaInfo } from "../../../lib/precificacaoMarcas";
 import { anuncioMlDe, pdvComoMlPremium, skuValidoMl, type AnuncioMl } from "../../../lib/pdvMlPremium";
-import { carregarConfigPromoTiny, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import { carregarConfigPromoTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import FonteEstoquePromo, { useEstoquePromo } from "../../components/FonteEstoquePromo";
 
 // A Amazon só aceita até 500 SKUs por arquivo de Desconto no preço
 const LIMITE_SKUS_AMAZON = 500;
@@ -65,6 +66,8 @@ export default function PromocoesAmazonPage() {
   const [dadosEstoqueRaw, setDadosEstoqueRaw] = useState<any[][] | null>(null);
   const [aba, setAba] = useState<"campanha" | "config">("campanha");
   const [cfgTiny, setCfgTiny] = useState<CfgPromoTiny>(PADRAO_PROMO_TINY);
+  const planilhaEstoque = useMemo(() => (dadosEstoqueRaw ? { nome: "planilha", linhas: dadosEstoqueRaw } : null), [dadosEstoqueRaw]);
+  const estoquePromo = useEstoquePromo(normalizarSku, cfgTiny, planilhaEstoque);
   const [itens, setItens] = useState<ItemAmazon[]>([]);
   const [processado, setProcessado] = useState(false);
 
@@ -199,10 +202,6 @@ export default function PromocoesAmazonPage() {
   };
 
   const processarCampanhaAmazon = () => {
-    if (!dadosEstoqueRaw) {
-      alert("Suba a planilha de estoque do Tiny: só o que tem estoque entra na promoção.");
-      return;
-    }
     const margemPadraoPct = lerPercentual(margemAlvo);
     const soMarcas = cfgMarcas.ativo && cfgMarcas.semRegra === "excluir";
     if (margemPadraoPct === null && !soMarcas) {
@@ -218,9 +217,9 @@ export default function PromocoesAmazonPage() {
     setLoading(true);
     try {
       // SKU e saldo nas colunas definidas na aba Configurações (padrão C e F); SKU repetido soma os saldos
-      const lido = lerEstoqueTiny(dadosEstoqueRaw, cfgTiny, normalizarSku);
-      if (lido.mapa.size === 0) {
-        alert("⚠️ " + (lido.aviso || "Nenhum SKU foi lido na planilha de estoque."));
+      const lido = estoquePromo.valido;   // API do Tiny (padrão) ou planilha de contingência, conforme a escolha na tela
+      if (!lido || lido.mapa.size === 0) {
+        alert("⚠️ " + (lido?.aviso || (estoquePromo.modo === "api" ? "O estoque da API do Tiny ainda não foi lido. Use a planilha de contingência." : "Suba a planilha de estoque do Tiny (contingência).")));
         setLoading(false);
         return;
       }
@@ -379,12 +378,12 @@ export default function PromocoesAmazonPage() {
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Planilha de Estoque do Tiny (SKU col. {cfgTiny.sku}, saldo col. {cfgTiny.estoque}):</label>
+                  <FonteEstoquePromo estoque={estoquePromo} planilha={planilhaEstoque} cfg={cfgTiny} normalizar={normalizarSku}>
                   <input
                     type="file" accept=".xlsx, .xls, .csv" onChange={handleEstoqueUpload} data-amazon-estoque
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-slate-300 outline-none file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-600 file:text-white cursor-pointer"
                   />
-                  {!dadosEstoqueRaw && <p className="mt-1 text-[10px] text-amber-400">Obrigatório: só o que tem estoque entra na promoção.</p>}
+                  </FonteEstoquePromo>
                 </div>
               </div>
 

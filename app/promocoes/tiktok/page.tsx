@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
 import Navbar from "../../components/Navbar";
@@ -8,7 +8,8 @@ import { escolherRegraPorPreco } from "../../../lib/faixaTarifa";
 import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, type MarcaInfo } from "../../../lib/precificacaoMarcas";
-import { carregarConfigPromoTiny, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import { carregarConfigPromoTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import FonteEstoquePromo, { useEstoquePromo } from "../../components/FonteEstoquePromo";
 import { regrasTarifacaoDoCanal } from "../../../lib/canalBase";
 
 function normalizarSku(valor: any): string {
@@ -46,6 +47,8 @@ export default function PromocoesTiktokPage() {
   const [dadosEstoqueRaw, setDadosEstoqueRaw] = useState<any[][] | null>(null);
   const [aba, setAba] = useState<"campanha" | "config">("campanha");
   const [cfgTiny, setCfgTiny] = useState<CfgPromoTiny>(PADRAO_PROMO_TINY);
+  const planilhaEstoque = useMemo(() => (dadosEstoqueRaw ? { nome: "planilha", linhas: dadosEstoqueRaw } : null), [dadosEstoqueRaw]);
+  const estoquePromo = useEstoquePromo(normalizarSku, cfgTiny, planilhaEstoque);
   const [dadosTiktokRaw, setDadosTiktokRaw] = useState<any[][] | null>(null);
   const [dadosProcessados, setDadosProcessados] = useState<any[]>([]);
 
@@ -164,17 +167,17 @@ export default function PromocoesTiktokPage() {
   };
 
   const processarCampanhaTiktok = () => {
-    if (!dadosEstoqueRaw || !dadosTiktokRaw) {
-      alert("Por favor, selecione tanto a Planilha de Estoque quanto a Planilha do TikTok Seller Center.");
+    if (!dadosTiktokRaw) {
+      alert("Por favor, selecione a Planilha do TikTok Seller Center.");
       return;
     }
 
     setLoading(true);
     try {
       // SKU e saldo nas colunas definidas na aba Configurações (padrão C e F); SKU repetido soma os saldos
-      const lidoEstoque = lerEstoqueTiny(dadosEstoqueRaw, cfgTiny, normalizarSku);
-      if (lidoEstoque.mapa.size === 0) {
-        alert("⚠️ " + (lidoEstoque.aviso || "Nenhum SKU foi lido na planilha de estoque."));
+      const lidoEstoque = estoquePromo.valido;   // API do Tiny (padrão) ou planilha de contingência, conforme a escolha na tela
+      if (!lidoEstoque || lidoEstoque.mapa.size === 0) {
+        alert("⚠️ " + (lidoEstoque?.aviso || (estoquePromo.modo === "api" ? "O estoque da API do Tiny ainda não foi lido. Use a planilha de contingência." : "Suba a planilha de estoque do Tiny (contingência).")));
         setLoading(false);
         return;
       }
@@ -369,13 +372,14 @@ export default function PromocoesTiktokPage() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">1. Planilha de Estoque do Tiny (SKU col. {cfgTiny.sku}, saldo col. {cfgTiny.estoque}):</label>
-              <input
+              <FonteEstoquePromo estoque={estoquePromo} planilha={planilhaEstoque} cfg={cfgTiny} normalizar={normalizarSku}>
+                <input
                 type="file"
                 accept=".xlsx, .xls, .csv"
                 onChange={handleEstoqueUpload}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-slate-300 outline-none file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-600 file:text-white cursor-pointer"
               />
+              </FonteEstoquePromo>
             </div>
 
             <div>

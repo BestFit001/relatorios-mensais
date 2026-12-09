@@ -9,6 +9,7 @@ import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, type MarcaInfo } from "../../../lib/precificacaoMarcas";
 import { carregarConfigPromoTiny, indiceColuna, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import FonteEstoquePromo, { useEstoquePromo } from "../../components/FonteEstoquePromo";
 import { lerValidadesDaPlanilha, validadeEmTexto, type Validade } from "../../../lib/validadePromo";
 import { resumoSkusPromocionados, type PromoValidade, type MarcaPromovido } from "../../../lib/foraPromocao";
 
@@ -106,11 +107,9 @@ export default function PromocoesMlPage() {
   const conta = CONTAS_ML.find((c) => c.chave === contaChave) || CONTAS_ML[0];
   const [cfgTiny, setCfgTiny] = useState<CfgPromoTiny>(PADRAO_PROMO_TINY);
   const [estoqueTinyRaw, setEstoqueTinyRaw] = useState<{ nome: string; linhas: any[][] } | null>(null);
-  const estoqueTiny = useMemo(() => {
-    if (!estoqueTinyRaw) return null;
-    const lido = lerEstoqueTiny(estoqueTinyRaw.linhas, cfgTiny, normalizarSku);
-    return { nome: estoqueTinyRaw.nome, mapa: lido.mapa, comEstoque: lido.comEstoque, aviso: lido.aviso };
-  }, [estoqueTinyRaw, cfgTiny]);
+  // Estoque: API do Tiny (padrão, guardado pelo app a cada hora) ou, como contingência, o inventário em planilha
+  const estoquePromo = useEstoquePromo(normalizarSku, cfgTiny, estoqueTinyRaw);
+  const estoqueTiny = estoquePromo.valido;
   const [dadosProcessados, setDadosProcessados] = useState<any>(null);
   const [promocoesAtivas, setPromocoesAtivas] = useState<any[]>([]);
   const [termoBusca, setTermoBusca] = useState("");
@@ -294,7 +293,7 @@ export default function PromocoesMlPage() {
       return;
     }
     if (!estoqueTiny) {
-      alert(`Por favor, selecione o Inventário do Tiny (SKU na coluna ${cfgTiny.sku}, saldo na coluna ${cfgTiny.estoque}): só o que tem estoque é precificado.`);
+      alert(estoquePromo.modo === "api" ? "O estoque da API do Tiny ainda não foi lido. Use o inventário em planilha (contingência)." : `Suba o Inventário do Tiny (SKU na coluna ${cfgTiny.sku}, saldo na coluna ${cfgTiny.estoque}): só o que tem estoque é precificado.`);
       return;
     }
 
@@ -497,7 +496,7 @@ export default function PromocoesMlPage() {
       return;
     }
     if (!estoqueTiny) {
-      alert(`Por favor, selecione o Inventário do Tiny (SKU na coluna ${cfgTiny.sku}, saldo na coluna ${cfgTiny.estoque}): só o que tem estoque entra na análise.`);
+      alert(estoquePromo.modo === "api" ? "O estoque da API do Tiny ainda não foi lido. Use o inventário em planilha (contingência)." : `Suba o Inventário do Tiny (SKU na coluna ${cfgTiny.sku}, saldo na coluna ${cfgTiny.estoque}): só o que tem estoque entra na análise.`);
       return;
     }
 
@@ -807,7 +806,7 @@ export default function PromocoesMlPage() {
               </button>
             ))}
           </div>
-          <span className="text-[11px] text-slate-500">Inventário Tiny (igual para as 3 contas): SKU na coluna <b className="text-slate-300">{cfgTiny.sku}</b> e saldo na <b className="text-slate-300">{cfgTiny.estoque}</b></span>
+          <span className="text-[11px] text-slate-500">Estoque pela API do Tiny (igual para as 3 contas). Planilha de contingência: SKU na coluna <b className="text-slate-300">{cfgTiny.sku}</b> e saldo na <b className="text-slate-300">{cfgTiny.estoque}</b></span>
         </div>
 
         <div className="flex bg-slate-900 p-1.5 rounded-2xl border border-slate-800 w-fit">
@@ -892,7 +891,7 @@ export default function PromocoesMlPage() {
             </div>
 
             <div data-estoque-tiny>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Inventário do Tiny (SKU col. {cfgTiny.sku}, saldo col. {cfgTiny.estoque}):</label>
+              <FonteEstoquePromo estoque={estoquePromo} planilha={estoqueTinyRaw} cfg={cfgTiny} normalizar={normalizarSku}>
               <input
                 key={"est-" + contaChave}
                 type="file"
@@ -900,11 +899,7 @@ export default function PromocoesMlPage() {
                 onChange={handleEstoqueUpload}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-slate-300 outline-none file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-500 cursor-pointer"
               />
-              {estoqueTiny
-                ? (estoqueTiny.aviso
-                    ? <p data-estoque-aviso className="mt-1 text-[10px] font-bold text-amber-400">⚠️ {estoqueTiny.aviso}</p>
-                    : <p data-estoque-ok className="mt-1 text-[10px] font-bold text-emerald-400">✓ {estoqueTiny.nome}: {estoqueTiny.mapa.size} SKUs, {estoqueTiny.comEstoque} com estoque (SKU col. {cfgTiny.sku}, saldo col. {cfgTiny.estoque})</p>)
-                : <p className="mt-1 text-[10px] text-amber-400">Obrigatório: só o que tem estoque é precificado.</p>}
+              </FonteEstoquePromo>
             </div>
 
             <div>

@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { supabase } from "../../../lib/supabase";
 import { useRouter } from "next/navigation";
 import Navbar from "../../components/Navbar";
@@ -8,7 +8,8 @@ import { abaPrincipal } from "../../../lib/lerArquivo";
 import ConfigPromoTiny from "../../components/ConfigPromoTiny";
 import PrecificacaoPorMarca, { useCfgMarcas } from "../../components/PrecificacaoPorMarca";
 import { aplicarMarca, listarMarcas, type MarcaInfo } from "../../../lib/precificacaoMarcas";
-import { carregarConfigPromoTiny, lerEstoqueTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import { carregarConfigPromoTiny, PADRAO_PROMO_TINY, type ConfigPromoTiny as CfgPromoTiny } from "../../../lib/promoTiny";
+import FonteEstoquePromo, { useEstoquePromo } from "../../components/FonteEstoquePromo";
 
 function normalizarSku(valor: any): string {
   if (valor === null || valor === undefined) return "";
@@ -58,6 +59,8 @@ export default function PromocoesMagaluPage() {
   const [termoBusca, setTermoBusca] = useState("");
   const [abaAtiva, setAbaAtiva] = useState<"precificar" | "ativas" | "config">("precificar");
   const [cfgTiny, setCfgTiny] = useState<CfgPromoTiny>(PADRAO_PROMO_TINY);
+  const planilhaEstoque = useMemo(() => (dadosEstoqueRaw ? { nome: "planilha", linhas: dadosEstoqueRaw } : null), [dadosEstoqueRaw]);
+  const estoquePromo = useEstoquePromo(normalizarSku, cfgTiny, planilhaEstoque);
 
   const [custosMap, setCustosMap] = useState<Map<string, number>>(new Map());
   const [skusMagaluBaseSet, setSkusMagaluBaseSet] = useState<Set<string>>(new Set());
@@ -179,17 +182,12 @@ export default function PromocoesMagaluPage() {
   };
 
   const processarCampanhaMagalu = () => {
-    if (!dadosEstoqueRaw) {
-      alert("Por favor, selecione a Planilha de Estoque do Tiny.");
-      return;
-    }
-
-    setLoading(true);
+        setLoading(true);
     try {
       // SKU e saldo nas colunas definidas na aba Configurações (padrão C e F); SKU repetido soma os saldos
-      const lidoEstoque = lerEstoqueTiny(dadosEstoqueRaw, cfgTiny, normalizarSku);
-      if (lidoEstoque.mapa.size === 0) {
-        alert("⚠️ " + (lidoEstoque.aviso || "Nenhum SKU foi lido na planilha de estoque."));
+      const lidoEstoque = estoquePromo.valido;   // API do Tiny (padrão) ou planilha de contingência, conforme a escolha na tela
+      if (!lidoEstoque || lidoEstoque.mapa.size === 0) {
+        alert("⚠️ " + (lidoEstoque?.aviso || (estoquePromo.modo === "api" ? "O estoque da API do Tiny ainda não foi lido. Use a planilha de contingência." : "Suba a planilha de estoque do Tiny (contingência).")));
         setLoading(false);
         return;
       }
@@ -438,14 +436,15 @@ export default function PromocoesMagaluPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-800 items-end">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Planilha de Estoque do Tiny (SKU na Col. {cfgTiny.sku}, Qtd na Col. {cfgTiny.estoque}):</label>
-                  <input
+              <FonteEstoquePromo estoque={estoquePromo} planilha={planilhaEstoque} cfg={cfgTiny} normalizar={normalizarSku}>
+                <input
                     type="file"
                     accept=".xlsx, .xls, .csv"
                     onChange={handleEstoqueUpload}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-slate-300 outline-none file:mr-4 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-purple-600 file:text-white cursor-pointer"
                   />
-                </div>
+              </FonteEstoquePromo>
+            </div>
 
                 <div className="flex gap-2">
                   <button
