@@ -158,6 +158,20 @@ export default function ApresentacaoTimePage() {
     setSubAba("editar");
   };
 
+  /** Lê do banco as tabelas usadas nos cálculos do mês (vendas, metas, Ads…), as mesmas das telas do aplicativo. */
+  const carregarBanco = async (): Promise<Record<string, any[]>> => {
+    const [tabelas, lanc] = await Promise.all([
+      Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
+      buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs, nome_anuncio, sku")
+        .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs")
+          .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]))),
+    ]);
+    const db: Record<string, any[]> = {};
+    tabelas.forEach(([t, linhas]) => { db[t] = linhas; });
+    db.ads_campanhas_lancamentos = lanc;
+    return db;
+  };
+
   /** "Gerar apresentação do mês": lê o banco do aplicativo, monta os slides da reunião mensal já preenchidos e abre para editar. */
   const gerarDoMes = async () => {
     if (!/^\d{4}-\d{2}$/.test(mesGerar)) return setAviso({ tipo: "erro", linhas: ["Escolha o mês da apresentação."] });
@@ -165,15 +179,7 @@ export default function ApresentacaoTimePage() {
     setAviso(null);
     try {
       setOcupado("Lendo vendas, metas e Ads do banco…");
-      const [tabelas, lanc] = await Promise.all([
-        Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
-        buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs, nome_anuncio, sku")
-          .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento, retorno_bruto, faturamento_total, unidades_vendidas, margem_liquida_rs")
-            .catch(() => buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]))),
-      ]);
-      const db: Record<string, any[]> = {};
-      tabelas.forEach(([t, linhas]) => { db[t] = linhas; });
-      db.ads_campanhas_lancamentos = lanc;
+      const db = await carregarBanco();
       setOcupado("Montando os slides…");
       await new Promise((r) => setTimeout(r, 30));   // deixa a mensagem aparecer antes do cálculo pesado
       let r = montarReuniaoMensal(db, mesGerar);
@@ -450,7 +456,7 @@ export default function ApresentacaoTimePage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => setPainelMes(!painelMes)} data-gerar-mes className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">📊 Gerar apresentação do mês</button>
-            <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Juntar apresentações com IA</button>
+            <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Criar com IA a partir de várias</button>
             <button type="button" onClick={() => setPainelAcrescentar(!painelAcrescentar)} disabled={atualId === null} data-acrescentar-ia className="bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">✨ Acrescentar com IA</button>
             {seletor}
           </div>
@@ -471,6 +477,8 @@ export default function ApresentacaoTimePage() {
           <JuntarComIA
             fechar={() => setPainelJuntar(false)}
             ocupadoGlobal={!!ocupado}
+            mesInicial={mesGerar}
+            carregarBanco={carregarBanco}
             confirmarDescarte={confirmarDescarte}
             criarVazia={(nome) => criar(nome, [])}
             enviar={(id, blob, nome, tipo) => enviarArquivo(id, blob, nome, tipo)}

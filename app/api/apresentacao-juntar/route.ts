@@ -52,7 +52,7 @@ export async function POST(req: Request) {
   if (provedores.length === 0) return NextResponse.json({ erro: "A IA de texto não está configurada: falta a chave ANTHROPIC_API_KEY na Vercel." }, { status: 503 });
 
   const res = await gerarTexto(provedores, pedidoJuntar(instrucaoGeral, fontes, imagens.map((i: any) => i.ref)), {
-    json: true, maxTokens: 6000, prazoFinal: Date.now() + 56_000, pesos: [1],
+    json: true, maxTokens: 16000, prazoFinal: Date.now() + 56_000, pesos: [1],
     imagens: imagens.length ? imagens.map((i: any) => ({ base64: i.base64, mimeType: i.mimeType })) : undefined,
     aceitar: (t) => lerPlano(t, refs) !== null,
   });

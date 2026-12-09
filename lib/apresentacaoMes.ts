@@ -277,7 +277,13 @@ export function montarReuniaoMensal(db: BancoDash, mesIso: string, agora: Date =
       produtosAds: adsPorProduto(db, mesIso, k, r),
     };
   });
-  const fatos: FatosMes = { mes: mesRotulo, canais: fatosCanais, devolucoesValor: Math.round(devMes), devolucoesPct: bruto > 0 ? (devMes / bruto) * 100 : null };
+  const fatos: FatosMes = {
+    mes: mesRotulo, canais: fatosCanais, devolucoesValor: Math.round(devMes), devolucoesPct: bruto > 0 ? (devMes / bruto) * 100 : null,
+    totais: {
+      faturamentoBruto: Math.round(bruto), faturamentoBrutoMesAnterior: brutoAnt > 0 ? Math.round(brutoAnt) : null, margemLiquidaPct: margemMes, margemLiquidaRs: Math.round(lucro), pedidos,
+      metaDoMes: Math.round(metaMes), investimentoAds: Math.round(adsMes), budgetAnual: Math.round(anual.metaAno), acumuladoNoAno: Math.round(anual.acumulado), investimentoAdsNoAno: Math.round(adsAno),
+    },
+  };
   const textoDe = (k: string): TextoCanalIA | undefined => textos?.canais?.[k];
 
   // 4) CADASTROS e PRÓXIMOS PASSOS (como no modelo)

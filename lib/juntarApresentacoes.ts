@@ -39,12 +39,13 @@ const limpo = (v: unknown, max = 220) => String(v ?? "").replace(/\s+/g, " ").tr
 const limparTexto = (v: unknown, max: number) => String(v ?? "").replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 
 /** Resumo de um slide do app para a IA. `textoPdf` só para páginas de PDF. */
-export function resumirSlide(s: Slide, ref: string, n: number, extra: { textoPdf?: string } = {}): SlideParaIA {
-  const textos = s.blocos.map((b, i) => (b.tipo === "texto" && b.texto.trim() ? { b: i, texto: limparTexto(b.texto, MAX_TEXTO_SLIDE) } : null)).filter(Boolean) as { b: number; texto: string }[];
+export function resumirSlide(s: Slide, ref: string, n: number, extra: { textoPdf?: string; limite?: number } = {}): SlideParaIA {
+  const lim = extra.limite ?? MAX_TEXTO_SLIDE;
+  const textos = s.blocos.map((b, i) => (b.tipo === "texto" && b.texto.trim() ? { b: i, texto: limparTexto(b.texto, lim) } : null)).filter(Boolean) as { b: number; texto: string }[];
   const imagens = s.blocos.reduce((t, b) => t + (b.tipo === "imagens" ? b.urls.length : 0), 0) + (s.imagem ? 1 : 0);
   const ehPdf = s.layout === "imagem";
   const r: SlideParaIA = { ref, n, tipo: s.layout === "imagem" ? "imagem_pdf" : s.layout, titulo: limpo(s.titulo, 160), subtitulo: limpo(s.subtitulo, 160), textos, imagens };
-  if (ehPdf) { const t = limparTexto(extra.textoPdf, MAX_TEXTO_SLIDE); r.textoPdf = t; if (t.length < 25) r.semTexto = true; }
+  if (ehPdf) { const t = limparTexto(extra.textoPdf, lim); r.textoPdf = t; if (t.length < 25) r.semTexto = true; }
   return r;
 }
 

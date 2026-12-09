@@ -20,7 +20,12 @@ export interface FatosCanal {
   ads: { investimento: number; faturamentoAds: number; roas: number | null; acosPct: number | null; tacosPct: number | null; pctDoCanal: number | null } | null;
   produtosAds: FatosProdutoAds[];
 }
-export interface FatosMes { mes: string; canais: FatosCanal[]; devolucoesValor: number; devolucoesPct: number | null }
+/** Números do mês todo (somados dos canais) e do ano, do mesmo cálculo dos slides: servem para conferir o que está escrito nas apresentações enviadas. */
+export interface FatosTotais {
+  faturamentoBruto: number; faturamentoBrutoMesAnterior: number | null; margemLiquidaPct: number | null; margemLiquidaRs: number; pedidos: number;
+  metaDoMes: number; investimentoAds: number; budgetAnual: number; acumuladoNoAno: number; investimentoAdsNoAno: number;
+}
+export interface FatosMes { mes: string; canais: FatosCanal[]; devolucoesValor: number; devolucoesPct: number | null; totais?: FatosTotais }
 
 export interface EstrategiaIA { titulo: string; resultado: string }
 export interface TextoCanalIA {
