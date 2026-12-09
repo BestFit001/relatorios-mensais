@@ -188,6 +188,41 @@ export async function POST(req: Request) {
       };
       return json(out);
     }
+    // Consulta por SKU: uma página de notas (tipo E ou S), da mais nova para a mais antiga, com os itens que vierem na lista. Só leitura.
+    // Nas notas de SAÍDA o nome do cliente nunca sai daqui (só canal e número do pedido interessam à consulta).
+    if (acao === "notas_pagina") {
+      const tipo = c?.tipo === "S" ? "S" : "E";
+      const offset = Math.max(0, Number(c?.offset) || 0); const limite = Math.min(100, Math.max(10, Number(c?.limite) || 100));
+      const r = await chamarV3("/notas", { tipo, limit: limite, offset, orderBy: "desc" }, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
+        if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Confira a permissão de Leitura em Notas Fiscais no aplicativo do Tiny.` }, 403);
+        return json({ erro: `O Tiny recusou a lista de notas (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
+      const notas = itens.map((n) => ({
+        id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), serie: String(n?.serie ?? ""), situacao: n?.situacao ?? null, dataEmissao: String(n?.dataEmissao ?? "").slice(0, 10),
+        canal: String(n?.ecommerce?.canalVenda || n?.ecommerce?.nome || ""), temItens: Array.isArray(n?.itens) && n.itens.length > 0,
+        linhas: linhasDaNota(n).map((l) => (tipo === "S" ? { ...l, fornecedor: "" } : l)),
+      })).filter((n) => n.id);
+      const total = Number(r.json?.paginacao?.total) || 0;
+      return json({ tipo, offset, notas, total, campos: caminhos(itens[0]), proximo: itens.length === limite && offset + itens.length < total ? offset + itens.length : null });
+    }
+
+    // Consulta por SKU: o EAN guardado no Tiny para um produto (quando o cadastro do app ainda não tem).
+    if (acao === "produto_gtin") {
+      const id = String(c?.id || "");
+      if (!/^\d{1,15}$/.test(id)) return json({ erro: "Produto inválido." }, 400);
+      const r = await chamarV3(`/produtos/${id}`, {}, repo);
+      if (!r.ok) {
+        if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
+        return json({ erro: `O Tiny recusou a leitura do produto (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
+      }
+      return json({ gtin: String(r.json?.gtin ?? "").replace(/\D/g, "") });
+    }
+
     // Histórico de entrada (teste): uma página de notas de ENTRADA (tipo E), da mais nova para a mais antiga, com os itens que vieram na lista.
     // A tela chama página por página e lê o detalhe das notas que vierem sem itens; só leitura, nada é gravado.
     if (acao === "entradas_pagina") {
@@ -253,7 +288,8 @@ export async function POST(req: Request) {
         if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.`, reconectar: true }, 401);
         return json({ erro: `O Tiny recusou a leitura da nota (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
       }
-      return json({ id, linhas: linhasDaNota(r.json), campos: caminhos(r.json) });
+      const saida = String(r.json?.tipo ?? "") === "S";
+      return json({ id, tipo: String(r.json?.tipo ?? ""), canal: String(r.json?.ecommerce?.canalVenda || r.json?.ecommerce?.nome || ""), linhas: linhasDaNota(r.json).map((l) => (saida ? { ...l, fornecedor: "" } : l)), campos: caminhos(r.json) });
     }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e: any) {

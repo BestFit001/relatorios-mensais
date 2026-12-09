@@ -25,6 +25,8 @@ export interface LinhaEntrada {
   unidade: string;
   quantidade: number | null;
   valorUnitario: number | null;
+  /** natureza da operação do item (ex.: Venda de mercadoria), quando o Tiny informa */
+  natureza?: string;
 }
 
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
@@ -48,7 +50,7 @@ export function linhasDaNota(n: any): LinhaEntrada[] {
     notaId: txt(n?.id), numero: txt(n?.numero), serie: txt(n?.serie), situacao: sit, situacaoNome: sit !== null ? SITUACOES_NOTA[sit] || `Situação ${sit}` : "—",
     dataEmissao: soData(n?.dataEmissao), dataInclusao: soData(n?.dataInclusao), fornecedor: txt(n?.cliente?.nome || n?.cliente?.fantasia),
     idItem: txt(i.idItem ?? i.id), idProduto: txt(i.idProduto), codigo: txt(i.codigo), gtin: soDigitos(i.gtin), descricao: txt(i.descricao), unidade: txt(i.unidade),
-    quantidade: numero(i.quantidade), valorUnitario: numero(i.valorUnitario),
+    quantidade: numero(i.quantidade), valorUnitario: numero(i.valorUnitario), natureza: txt(i.naturezaOperacao),
   }));
 }
 

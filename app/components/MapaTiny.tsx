@@ -9,6 +9,7 @@ import { buscarTudo } from "../../lib/buscarTudo";
 import { SITUACOES_NOTA, lerMapeamentos, nomeDoCanal, type NotaGca, type ProdutoGca } from "../../lib/tinyGca";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "../../lib/tarefasEmAndamento";
 import Navbar from "./Navbar";
+import ConsultaSkuTiny from "./ConsultaSkuTiny";
 import Paginacao from "./Paginacao";
 import { paginar } from "../../lib/cadastroCanais";
 import { CONTAS, mesAtual, nomeDoMes, type ContaTiny } from "../../lib/contasTiny";
@@ -51,7 +52,8 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   const cancelar = useRef(false);
   const [sonda, setSonda] = useState<any[] | null>(null);
   const [sondando, setSondando] = useState(false);
-  const [aba, setAba] = useState<"produtos" | "notas" | "entradas">("produtos");
+  const [aba, setAba] = useState<"produtos" | "notas" | "entradas" | "consulta">("produtos");
+  const [pedidoConsulta, setPedidoConsulta] = useState<{ id: number; skus: string } | null>(null);
   const [notas, setNotas] = useState<any | null>(null);
   const [consultandoNotas, setConsultandoNotas] = useState(false);
   const [nfDe, setNfDe] = useState(""); const [nfAte, setNfAte] = useState(""); const [nfSit, setNfSit] = useState("");
@@ -391,7 +393,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
         )}
 
         <div className="flex gap-2" data-abas>
-          {([["produtos", "Produtos"], ["notas", "Notas e pedidos"], ...(conta === "best" ? [["entradas", "Histórico de entrada"] as const] : [])] as const).map(([id, nome]) => (
+          {([["produtos", "Produtos"], ["notas", "Notas e pedidos"], ...(conta === "best" ? [["entradas", "Histórico de entrada"] as const, ["consulta", "Consulta por SKU"] as const] : [])] as const).map(([id, nome]) => (
             <button key={id} data-aba={id} onClick={() => setAba(id)} className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer border ${aba === id ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-500"}`}>{nome}</button>
           ))}
         </div>
@@ -477,6 +479,10 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
           </div>
         )}
 
+        {aba === "consulta" && conta === "best" && (
+          <ConsultaSkuTiny chamar={chamar} produtos={produtos} pronto={prontoParaLer} nomeConta={info.nome} pedido={pedidoConsulta} />
+        )}
+
         {aba === "entradas" && conta === "best" && (
           <div data-painel-entradas className="space-y-4">
             <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800 space-y-3">
@@ -492,6 +498,12 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
               </p>
             </div>
 
+            {entLinhas && entLinhas.length > 0 && !entRodando && (() => {
+              const skus = Array.from(new Set(entLinhas.flatMap((l) => acharProduto(l).itens.map((p) => p.sku)).filter(Boolean)));
+              return skus.length > 0 ? (
+                <button data-ver-saida onClick={() => { setPedidoConsulta({ id: Date.now(), skus: skus.join("\n") }); setAba("consulta"); }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Ver a última saída destes {skus.length} SKU(s)</button>
+              ) : null;
+            })()}
             {entLinhas && entLinhas.length > 0 && (
               <div className="bg-slate-900/90 rounded-2xl border border-slate-800 overflow-x-auto">
                 <table className="w-full text-xs" data-tabela-entradas>
