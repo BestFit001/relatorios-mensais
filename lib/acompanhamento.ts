@@ -432,6 +432,8 @@ export function analisarDashboard(o: EntradaDashboard, topo = 10) {
     faturamentoTotal, unidadesTotal, pedidosTotal,
     produtos: porProduto.slice(0, topo), skus: porSku.slice(0, topo),
     totalProdutos: porProduto.length, totalSkus: porSku.length,
+    /** listas completas (sem o corte do topo), para cruzar com outros dados, como o ADS */
+    produtosTodos: porProduto, skusTodos: porSku,
     modalidades, palavras, porDia,
     canais: Array.from(porCanal.values()).sort((a, b) => b.faturamento - a.faturamento),
     semModalidadePct: pedidosTotal > 0 ? ((modalidades.find((m) => m.modalidade === SEM_MODALIDADE)?.pedidos ?? 0) / pedidosTotal) * 100 : 0,

@@ -8,6 +8,7 @@ import { carregarPaiManual } from "../../lib/skuPaiDb";
 import { campoCarrinho, lerCarrinho, PREFIXO_CARRINHO, serializarCarrinho, type MarcaCarrinho } from "../../lib/prejuizoCarrinho";
 import { montarCustosMap, montarLinhasBase, normalizarSkuLinha, normalizarTextoLinha } from "../../lib/vendasLinhas";
 import { herdarConfigDosCanais } from "../../lib/canalBase";
+import { analisarAdsNoFaturamento, type ItemComAds } from "../../lib/adsNoFaturamento";
 import {
   AMOSTRA_MIN_DEV, DIAS_ESTOQUE_PARADO, LIMITE_DEV_ATENCAO, LIMITE_DEV_CRITICO, PRESETS_PERIODO, SEM_MODALIDADE,
   analisarCanais, analisarDashboard, analisarEmergencias, analisarEstoqueParado, analisarMargens, listarVendasNoPrejuizo, mapaEstoque, periodoDoPreset,
@@ -51,7 +52,7 @@ function Kpi({ titulo, valor, detalhe, cor = "text-white" }: { titulo: string; v
 export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar, usuarioEmail = "" }: { sub: SubAnalitica; canaisPermitidos: string[] | null; ocultar: boolean; usuarioEmail?: string }) {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
-  const [dados, setDados] = useState<{ vendas: any[]; faturados: any[]; custos: any[]; devolucoes: any[]; cancelados: any[]; plp: any[]; tarifas: any[]; regras: any[]; estoque: any[]; status: any[]; impostoPct: number } | null>(null);
+  const [dados, setDados] = useState<{ vendas: any[]; faturados: any[]; custos: any[]; devolucoes: any[]; cancelados: any[]; plp: any[]; tarifas: any[]; regras: any[]; estoque: any[]; status: any[]; impostoPct: number; ads: any[] | null } | null>(null);
   const [paiManual, setPaiManual] = useState<Map<string, string>>(new Map());
   const [carrinho, setCarrinho] = useState<Map<string, MarcaCarrinho>>(new Map());
 
@@ -68,7 +69,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
     (async () => {
       setCarregando(true); setErro("");
       try {
-        const [vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras, estoque, status, cfg, pai, marcas] = await Promise.all([
+        const [vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras, estoque, status, ads, cfg, pai, marcas] = await Promise.all([
           buscarTudo("vendas_canais", "id, id_pedido, sku, canal, produto, preco_venda, repasse_liquido, quantidade"),
           buscarTudo("faturados", "id, id_pedido, data_faturamento"),
           buscarTudo("tabela_custos_skus", "id, sku, marca, produto, custo_unitario"),
@@ -79,13 +80,15 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
           buscarTudo("config_regras_canais", "id, canal, col_pdv, col_quantidade, formula_excel"),
           buscarTudo("cadastros_base_tiny", "id, sku, estoque"),
           buscarTudo("status_skus_catalogo", "id, sku, status"),
+          // lançamentos de ADS (aba Ads): se falhar, só o bloco de ADS avisa; o resto do painel segue
+          buscarTudo("ads_campanhas_lancamentos", "id, canal, mes_referencia, sku, unidades_vendidas, investimento, retorno_bruto").catch(() => null),
           supabase.from("config_regras_tiny").select("campo, coluna").eq("campo", "imposto_global").maybeSingle(),
           carregarPaiManual(),
           supabase.from("config_regras_tiny").select("campo, coluna").like("campo", `${PREFIXO_CARRINHO}%`),
         ]);
         if (!vivo) return;
         const imp = parseFloat(String(cfg?.data?.coluna ?? "").replace(",", "."));
-        setDados({ vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras: herdarConfigDosCanais(regras), estoque, status, impostoPct: Number.isFinite(imp) ? imp : 6 });
+        setDados({ vendas, faturados, custos, devolucoes, cancelados, plp, tarifas, regras: herdarConfigDosCanais(regras), estoque, status, ads: ads as any[] | null, impostoPct: Number.isFinite(imp) ? imp : 6 });
         setPaiManual(pai);
         setCarrinho(lerCarrinho(marcas?.data));
       } catch (e: any) {
@@ -172,7 +175,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
       {!semPermissao && sub === "canais" && <PainelCanais base={base} $={$} $c={$c} />}
       {!semPermissao && sub === "prejuizo" && <PainelPrejuizo base={base} carrinho={carrinho} alternar={alternarCarrinho} $={$} $c={$c} />}
       {!semPermissao && sub === "margem" && <PainelMargem base={base} $={$} $c={$c} />}
-      {!semPermissao && sub === "vendas" && <PainelVendas base={{ ...base, plp: dados.plp, paiManual }} $={$} $c={$c} />}
+      {!semPermissao && sub === "vendas" && <PainelVendas base={{ ...base, plp: dados.plp, paiManual }} ads={dados.ads} hoje={hoje} $={$} $c={$c} />}
       {!semPermissao && sub === "estoque" && (
         <PainelEstoque linhas={linhasBase} custosMap={custosMap} estoqueBruto={dados.estoque} status={dados.status} canaisPermitidos={canaisPermitidos} canaisDisponiveis={canaisDisponiveis} hoje={hoje} $={$} $c={$c} />
       )}
@@ -600,7 +603,7 @@ function PainelMargem({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
 // =====================================================================================================================
 // DASHBOARD DE VENDAS
 // =====================================================================================================================
-function PainelVendas({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
+function PainelVendas({ base, ads, hoje, $, $c }: { base: any; ads: any[] | null; hoje: string; $: Moeda; $c: Moeda }) {
   const d = useMemo(() => analisarDashboard(base, 10), [base]);
   const [rank, setRank] = useState<"produto" | "sku">("produto");
   const [metrica, setMetrica] = useState<"qtd" | "faturamento">("qtd");
@@ -698,6 +701,8 @@ function PainelVendas({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
         </div>
       </div>
 
+      <PainelAds d={d} base={base} ads={ads} hoje={hoje} $={$} $c={$c} />
+
       <div className={`${caixa} p-5`} data-palavras-chave>
         <h3 className="text-sm font-black text-white mb-1">🔑 Palavras-chave dos títulos que mais vendem</h3>
         <p className="text-[10px] text-slate-500 mb-4">Conta as unidades vendidas de todos os produtos cujo título tem a palavra (cada palavra conta uma vez por venda; sem artigos, números, “kit”, “original” etc.). Mostra o que o cliente está comprando, como “bolsa”, “farm” ou “pochete”.</p>
@@ -713,6 +718,133 @@ function PainelVendas({ base, $, $c }: { base: any; $: Moeda; $c: Moeda }) {
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================================================================
+// ADS NO FATURAMENTO (dentro do Dashboard de vendas)
+// =====================================================================================================================
+const COR_SEM_ADS = "bg-sky-500", COR_ADS = "bg-amber-400";
+const mesBR = (iso: string) => iso.slice(5, 7) + "/" + iso.slice(0, 4);
+
+function BarraAds({ semAds, ads, max, titulo }: { semAds: number; ads: number; max: number; titulo: string }) {
+  const total = semAds + ads;
+  const w = max > 0 ? Math.max(total > 0 ? 2 : 0, Math.min(100, (total / max) * 100)) : 0;
+  return (
+    <div className="h-3 rounded-full bg-slate-800 overflow-hidden" data-barra-ads>
+      <div className="h-full flex gap-[2px]" style={{ width: `${w}%` }} role="img" aria-label={titulo} title={titulo}>
+        {semAds > 0 && <div className={`h-full ${COR_SEM_ADS}`} style={{ width: `${(semAds / total) * 100}%` }} data-segmento="sem-ads" />}
+        {ads > 0 && <div className={`h-full ${COR_ADS}`} style={{ width: `${(ads / total) * 100}%` }} data-segmento="ads" />}
+      </div>
+    </div>
+  );
+}
+
+function LegendaAds() {
+  return (
+    <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300" data-legenda-ads>
+      <span className="inline-flex items-center gap-1.5"><span className={`inline-block w-3 h-3 rounded-sm ${COR_SEM_ADS}`} />Sem ADS (venda orgânica e demais)</span>
+      <span className="inline-flex items-center gap-1.5"><span className={`inline-block w-3 h-3 rounded-sm ${COR_ADS}`} />Venda via ADS</span>
+    </div>
+  );
+}
+
+function PainelAds({ d, base, ads, hoje, $, $c }: { d: ReturnType<typeof analisarDashboard>; base: any; ads: any[] | null; hoje: string; $: Moeda; $c: Moeda }) {
+  const [rank, setRank] = useState<"produto" | "sku">("produto");
+  const [ordem, setOrdem] = useState<"faturamento" | "ads">("faturamento");
+  const { periodo, canal, canaisPermitidos, paiManual } = base;
+  const r = useMemo(() => (ads ? analisarAdsNoFaturamento(d, { periodo, canal, canaisPermitidos, paiManual, hoje }, ads) : null), [d, periodo, canal, canaisPermitidos, paiManual, hoje, ads]);
+
+  const titulo = <h3 className="text-sm font-black text-white">📣 ADS no faturamento bruto</h3>;
+  if (!r) return <div className={`${caixa} p-5 space-y-1`} data-ads-bloco>{titulo}<p className="text-xs text-amber-200" data-ads-erro>Não consegui ler os lançamentos de ADS agora. Recarregue a página; se continuar, avise o administrador.</p></div>;
+  if (!r.temAds) {
+    return (
+      <div className={`${caixa} p-5 space-y-1`} data-ads-bloco>
+        {titulo}
+        <p className="text-xs text-slate-400" data-ads-vazio>Não há ADS lançado (aba Ads) para os canais e o período escolhidos{r.mesesSemAds.length ? `: ${r.mesesSemAds.slice(0, 6).map(mesBR).join(", ")}` : ""}.</p>
+      </div>
+    );
+  }
+
+  const lista: ItemComAds[] = (rank === "produto" ? r.produtos : r.skus)
+    .filter((i) => i.faturamento > 0 && (ordem === "faturamento" || i.ads > 0))
+    .slice().sort((a, b) => (ordem === "ads" ? b.ads - a.ads || b.faturamento - a.faturamento : b.faturamento - a.faturamento || b.ads - a.ads))
+    .slice(0, 10);
+  const maxItem = Math.max(...lista.map((i) => i.faturamento), 1);
+  const canais = r.canais.filter((c) => c.faturamento > 0);
+  const maxCanal = Math.max(...canais.map((c) => c.faturamento), 1);
+  const roasTxt = (v: number | null) => (v === null ? "sem investimento" : `ROAS ${v.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}x`);
+  const resumo = (x: { faturamento: number; semAds: number; ads: number; pctAds: number }) => `Sem ADS ${$(x.semAds)} (${pctBR(100 - x.pctAds, 0)}) · ADS ${$(x.ads)} (${pctBR(x.pctAds, 0)})`;
+
+  return (
+    <div className="space-y-5" data-ads-bloco>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4" data-kpis-ads>
+        <Kpi titulo="Venda via ADS" valor={$c(r.ads)} detalhe={`${pctBR(r.pctAds)} do faturamento bruto`} cor="text-amber-300" />
+        <Kpi titulo="Sem ADS" valor={$c(r.semAds)} detalhe={`${pctBR(100 - r.pctAds)} do faturamento bruto`} cor="text-sky-300" />
+        <Kpi titulo="Investimento em ADS" valor={$c(r.investimento)} detalhe={r.faturamento > 0 ? `${pctBR((r.investimento / r.faturamento) * 100)} do faturamento bruto` : undefined} />
+        <Kpi titulo="Retorno do ADS (ROAS)" valor={r.roas === null ? "—" : r.roas.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "x"} detalhe="venda informada pela plataforma ÷ investimento" />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className={`${caixa} p-5`} data-ads-produtos>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h3 className="text-sm font-black text-white">🏆 Produtos: quanto do faturamento vem de ADS</h3>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => setRank("produto")} className={botaoPill(rank === "produto")}>Produto (SKU pai)</button>
+              <button type="button" onClick={() => setRank("sku")} className={botaoPill(rank === "sku")}>SKU</button>
+              <button type="button" onClick={() => setOrdem(ordem === "faturamento" ? "ads" : "faturamento")} className={botaoPill(false)} data-ads-ordem>{ordem === "faturamento" ? "por faturamento" : "por venda via ADS"} ⇄</button>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-500 mb-3">O comprimento da barra é o faturamento bruto do produto; a parte amarela é o que veio de ADS. {ordem === "ads" ? "Só produtos com venda via ADS." : ""}</p>
+          <div className="mb-4"><LegendaAds /></div>
+          {lista.length === 0 ? <p className="text-xs text-slate-500">Nenhum produto com venda via ADS neste período.</p> : (
+            <ol className="space-y-3">
+              {lista.map((i, n) => (
+                <li key={i.chave} data-ads-produto={i.chave}>
+                  <div className="flex items-baseline gap-2 text-[11px]">
+                    <span className="text-slate-500 w-5 text-right">{n + 1}</span>
+                    <span className="text-slate-200 truncate flex-1" title={i.nome}>{i.nome}</span>
+                    <span className="font-black text-white flex-shrink-0">{$(i.faturamento)}</span>
+                  </div>
+                  <div className="pl-7"><BarraAds semAds={i.semAds} ads={i.ads} max={maxItem} titulo={`${i.nome}: ${resumo(i)}`} /></div>
+                  <div className="pl-7 text-[10px] text-slate-400" data-ads-produto-detalhe>
+                    <span className="text-sky-300">Sem ADS {$(i.semAds)}</span> · <span className="text-amber-300 font-bold">ADS {$(i.ads)} ({pctBR(i.pctAds, 0)})</span>
+                    {i.investimento > 0 ? <span className="text-slate-500"> · investiu {$(i.investimento)} · {roasTxt(i.roas)}</span> : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+
+        <div className={`${caixa} p-5`} data-ads-canais>
+          <h3 className="text-sm font-black text-white mb-1">🛒 Canais: faturamento sem ADS × com ADS</h3>
+          <p className="text-[10px] text-slate-500 mb-3">Quanto de cada canal veio de ADS e quanto custou.</p>
+          <div className="mb-4"><LegendaAds /></div>
+          <ul className="space-y-3.5">
+            {canais.map((c) => (
+              <li key={c.canal} data-ads-canal={c.canal}>
+                <div className="flex items-baseline justify-between text-[11px]"><span className="text-slate-200 font-bold">{c.canal}</span><span className="text-slate-300"><strong className="text-white">{$(c.faturamento)}</strong></span></div>
+                <BarraAds semAds={c.semAds} ads={c.ads} max={maxCanal} titulo={`${c.canal}: ${resumo(c)}`} />
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  {c.ads > 0 || c.investimento > 0
+                    ? <><span className="text-sky-300">Sem ADS {$(c.semAds)}</span> · <span className="text-amber-300 font-bold">ADS {$(c.ads)} ({pctBR(c.pctAds, 0)})</span><span className="text-slate-500"> · investiu {$(c.investimento)} · {roasTxt(c.roas)}</span></>
+                    : <span className="text-slate-500">Sem ADS lançado neste canal no período.</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="text-[10px] text-slate-500 space-y-1" data-ads-notas>
+        {r.mesesSemAds.length > 0 && <p className="text-amber-300" data-ads-aviso-meses>⚠️ Sem ADS lançado em {r.mesesSemAds.slice(0, 6).map(mesBR).join(", ")}{r.mesesSemAds.length > 6 ? ` e mais ${r.mesesSemAds.length - 6} mês(es)` : ""} nos canais escolhidos: a parte de ADS pode estar maior na realidade.</p>}
+        {r.proporcional && <p>O ADS é lançado por mês. Neste período que não é mês fechado, ele entra proporcional aos dias (no mês em andamento, do dia 1 até hoje, entra inteiro).</p>}
+        {r.adsSemProduto > 0 && <p data-ads-sem-produto>{$(r.adsSemProduto)} de venda via ADS é de SKUs sem venda neste período e canais: está nos canais e no total, mas não aparece em nenhum produto.</p>}
+        {r.canaisLimitados.length > 0 && <p>{r.canaisLimitados.join(", ")}: o ADS informado pela plataforma passou do faturamento do canal e foi limitado ao faturamento.</p>}
+        <p>Venda via ADS = “retorno bruto” dos lançamentos da aba Ads. Faturamento bruto = o mesmo do restante deste painel (pedidos faturados, sem cancelados).</p>
       </div>
     </div>
   );
