@@ -7,7 +7,7 @@ import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
 import { notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { CONTAS, contaDe, mesAtual, mesValido, type ContaTiny } from "../../../lib/contasTiny";
-import { linhasDaNota } from "../../../lib/tinyEntradas";
+import { linhasDaNota, notaEDevolucao } from "../../../lib/tinyEntradas";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
 import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
@@ -203,7 +203,7 @@ export async function POST(req: Request) {
       const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
       const notas = itens.map((n) => ({
         id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), serie: String(n?.serie ?? ""), situacao: n?.situacao ?? null, dataEmissao: String(n?.dataEmissao ?? "").slice(0, 10),
-        canal: String(n?.ecommerce?.canalVenda || n?.ecommerce?.nome || ""), temItens: Array.isArray(n?.itens) && n.itens.length > 0,
+        devolucao: notaEDevolucao({ ...n, tipo }), canal: String(n?.ecommerce?.canalVenda || n?.ecommerce?.nome || ""), temItens: Array.isArray(n?.itens) && n.itens.length > 0,
         linhas: linhasDaNota(n).map((l) => (tipo === "S" ? { ...l, fornecedor: "" } : l)),
       })).filter((n) => n.id);
       const total = Number(r.json?.paginacao?.total) || 0;
@@ -235,7 +235,7 @@ export async function POST(req: Request) {
         return json({ erro: `O Tiny recusou a lista de notas de entrada (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
       }
       const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : [];
-      const notas = itens.map((n) => ({ id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), situacao: n?.situacao ?? null, temItens: Array.isArray(n?.itens) && n.itens.length > 0, linhas: linhasDaNota(n) })).filter((n) => n.id);
+      const notas = itens.map((n) => ({ id: String(n?.id ?? ""), numero: String(n?.numero ?? ""), situacao: n?.situacao ?? null, devolucao: notaEDevolucao({ ...n, tipo: "E" }), temItens: Array.isArray(n?.itens) && n.itens.length > 0, linhas: linhasDaNota(n) })).filter((n) => n.id);
       const total = Number(r.json?.paginacao?.total) || 0;
       return json({ offset, notas, total, campos: caminhos(itens[0]), proximo: itens.length === limite && offset + itens.length < total ? offset + itens.length : null });
     }
@@ -289,7 +289,7 @@ export async function POST(req: Request) {
         return json({ erro: `O Tiny recusou a leitura da nota (${r.status ?? "?"}): ${r.mensagem || "sem detalhe"}` }, 422);
       }
       const saida = String(r.json?.tipo ?? "") === "S";
-      return json({ id, tipo: String(r.json?.tipo ?? ""), canal: String(r.json?.ecommerce?.canalVenda || r.json?.ecommerce?.nome || ""), linhas: linhasDaNota(r.json).map((l) => (saida ? { ...l, fornecedor: "" } : l)), campos: caminhos(r.json) });
+      return json({ id, tipo: String(r.json?.tipo ?? ""), devolucao: notaEDevolucao(r.json), canal: String(r.json?.ecommerce?.canalVenda || r.json?.ecommerce?.nome || ""), linhas: linhasDaNota(r.json).map((l) => (saida ? { ...l, fornecedor: "" } : l)), campos: caminhos(r.json) });
     }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e: any) {

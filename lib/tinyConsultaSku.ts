@@ -34,7 +34,7 @@ export const casaPorNome = (l: Pick<LinhaEntrada, "descricao">, p: ProdutoConsul
 
 export interface ResultadoEntradaSku {
   /** data em que a nota foi lançada no Tiny (ou, sem ela, a de emissão) */
-  data: string; daEmissao: boolean; numero: string; serie: string; quantidade: number | null; unidade: string; fornecedor: string;
+  data: string; daEmissao: boolean; numero: string; serie: string; quantidade: number | null; unidade: string; fornecedor: string; natureza?: string;
   como: "vinculo" | "ean" | "nome";
 }
 export interface ResultadoSaidaSku {

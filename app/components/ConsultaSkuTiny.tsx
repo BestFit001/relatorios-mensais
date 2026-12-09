@@ -73,7 +73,7 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
       for (const nota of pg.notas as any[]) {
         if (!pendentes().length || cancelar.current) break;
         v.notasLidas++;
-        if (!notaContaEntrada(nota)) continue;
+        if (!notaContaEntrada(nota) || nota.devolucao) continue;   // só entrada de fornecedor: devolução de cliente não conta
         let linhasNota: LinhaEntrada[] = nota.linhas || []; let det: any = detalhes.current.get(nota.id) || null;
         if (!nota.temItens || !linhasNota.length) {
           if (chamadas >= CHAMADAS_POR_RODADA) { v.notasLidas--; return; }
@@ -81,6 +81,7 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
           if (!detalhes.current.has(nota.id)) { chamadas++; v.chamadas++; detalhes.current.set(nota.id, det); }
           linhasNota = det.linhas || [];
         }
+        if (det?.devolucao) continue;
         for (const l of pendentes()) {
           const p = l.produto!; let como: ResultadoEntradaSku["como"] | null = null; let achada: LinhaEntrada | null = null;
           for (const it of linhasNota) {
@@ -101,11 +102,12 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
             det = await ler({ acao: "entrada_detalhe", id: nota.id }, `Abrindo a nota ${nota.numero || nota.id} para ler a data de lançamento…`); if (!det) return;
             chamadas++; v.chamadas++; detalhes.current.set(nota.id, det);
           }
+          if (det?.devolucao) break;   // o detalhe mostrou que é devolução: esta nota não vale
           const dl: LinhaEntrada | undefined = (det?.linhas || []).find((x: LinhaEntrada) => x.idItem === achada!.idItem) || det?.linhas?.[0];
           const incl = dl?.dataInclusao || achada.dataInclusao || "";
           mexer(l.chave, { entrada: {
             data: incl || nota.dataEmissao || achada.dataEmissao, daEmissao: !incl, numero: nota.numero, serie: nota.serie, quantidade: achada.quantidade, unidade: achada.unidade,
-            fornecedor: achada.fornecedor || dl?.fornecedor || det?.linhas?.[0]?.fornecedor || "", como,
+            fornecedor: achada.fornecedor || dl?.fornecedor || det?.linhas?.[0]?.fornecedor || "", natureza: achada.natureza || dl?.natureza || "", como,
           }, bEntrada: "achou" });
         }
       }
@@ -124,13 +126,14 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
       for (const nota of pg.notas as any[]) {
         if (!pendentes().length || cancelar.current) break;
         v.notasLidas++;
-        if (!notaGerada(nota.situacao)) continue;
+        if (!notaGerada(nota.situacao) || nota.devolucao) continue;   // devolução ao fornecedor não é venda
         let linhasNota: LinhaEntrada[] = nota.linhas || []; let canal = String(nota.canal || "");
         if (!nota.temItens || !linhasNota.length) {
           if (chamadas >= CHAMADAS_POR_RODADA) { v.notasLidas--; return; }
           let det = detalhes.current.get(nota.id);
           if (!det) { det = await ler({ acao: "entrada_detalhe", id: nota.id }, `Abrindo a nota de saída ${nota.numero || nota.id}…`); if (!det) return; chamadas++; v.chamadas++; detalhes.current.set(nota.id, det); }
           linhasNota = det.linhas || []; canal = canal || String(det.canal || "");
+          if (det.devolucao) continue;
         }
         for (const l of pendentes()) {
           const achada = linhasNota.find((it) => casaPorVinculo(it, l.produto!));
@@ -209,7 +212,7 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
                     {l.entrada ? (<>
                       <div className="font-bold text-white">{dataBrIso(l.entrada.data)}{l.entrada.daEmissao && <span className="ml-1 text-[10px] font-normal text-amber-300">(emissão; o Tiny não informou o lançamento)</span>}</div>
                       <div className="text-slate-300 font-mono">NF {l.entrada.numero || "—"}{l.entrada.serie ? <span className="text-slate-500"> / {l.entrada.serie}</span> : null} · {l.entrada.quantidade === null ? "—" : `${l.entrada.quantidade.toLocaleString("pt-BR")}${l.entrada.unidade ? " " + l.entrada.unidade : ""}`}</div>
-                      {l.entrada.fornecedor && <div className="text-slate-400">{l.entrada.fornecedor}</div>}
+                      {l.entrada.fornecedor && <div className="text-slate-400">{l.entrada.fornecedor}{l.entrada.natureza ? <span className="text-slate-500"> · {l.entrada.natureza}</span> : null}</div>}
                       <div className="text-[10px] text-slate-500">{l.entrada.como === "vinculo" ? "achado pelo vínculo do Tiny" : l.entrada.como === "ean" ? "achado pelo EAN" : "achado só pelo nome (produto sem EAN)"}</div>
                     </>) : l.produto ? celulaBusca(l.bEntrada, false) : <span className="text-slate-600">—</span>}
                   </td>
@@ -229,7 +232,7 @@ export default function ConsultaSkuTiny({ chamar, produtos, pronto, nomeConta, p
       )}
 
       {resumo && !rodando && (
-        <p data-consulta-resumo className="text-[11px] text-slate-500">Notas lidas até agora: {resumo.entrada.notasLidas.toLocaleString("pt-BR")} de entrada e {resumo.saida.notasLidas.toLocaleString("pt-BR")} de saída. “Saída” é a NF-e emitida (cancelada, rejeitada, denegada e pendente não contam); veja a natureza da operação para separar venda de outras saídas.</p>
+        <p data-consulta-resumo className="text-[11px] text-slate-500">Notas lidas até agora: {resumo.entrada.notasLidas.toLocaleString("pt-BR")} de entrada e {resumo.saida.notasLidas.toLocaleString("pt-BR")} de saída. “Saída” é a NF-e emitida (cancelada, rejeitada, denegada, pendente e devolução não contam). A entrada só conta NF-e de fornecedor: devolução de cliente é ignorada.</p>
       )}
     </div>
   );

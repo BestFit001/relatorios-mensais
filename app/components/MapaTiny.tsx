@@ -183,11 +183,12 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
         pagina++;
         for (const nota of r.notas as any[]) {
           if (distintos() >= LIMITE_PRODUTOS) break;
-          if (!notaContaEntrada(nota)) continue;
+          if (!notaContaEntrada(nota) || nota.devolucao) continue;   // devolução de cliente não é entrada de fornecedor
           if (detalhes >= MAX_DETALHES) { parou = `limite do teste (${MAX_DETALHES} notas abertas)`; break; }
           const d = await ler({ acao: "entrada_detalhe", id: nota.id }, `Abrindo a nota ${nota.numero || nota.id}… ${distintos()} de ${LIMITE_PRODUTOS} produtos`);
           if (!d) { parou = "interrompido por você"; break; }
           detalhes++; notasLidas++;
+          if (d.devolucao) continue;
           if (!camposNota.length) camposNota = d.campos || [];
           const antes = linhas.length;
           linhas = acumularEntradas(linhas, d.linhas || [], LIMITE_PRODUTOS);

@@ -27,6 +27,8 @@ export interface LinhaEntrada {
   valorUnitario: number | null;
   /** natureza da operação do item (ex.: Venda de mercadoria), quando o Tiny informa */
   natureza?: string;
+  /** CFOP do item (só dígitos), quando o Tiny informa */
+  cfop?: string;
 }
 
 const txt = (v: any) => (v === null || v === undefined ? "" : String(v).trim());
@@ -50,7 +52,7 @@ export function linhasDaNota(n: any): LinhaEntrada[] {
     notaId: txt(n?.id), numero: txt(n?.numero), serie: txt(n?.serie), situacao: sit, situacaoNome: sit !== null ? SITUACOES_NOTA[sit] || `Situação ${sit}` : "—",
     dataEmissao: soData(n?.dataEmissao), dataInclusao: soData(n?.dataInclusao), fornecedor: txt(n?.cliente?.nome || n?.cliente?.fantasia),
     idItem: txt(i.idItem ?? i.id), idProduto: txt(i.idProduto), codigo: txt(i.codigo), gtin: soDigitos(i.gtin), descricao: txt(i.descricao), unidade: txt(i.unidade),
-    quantidade: numero(i.quantidade), valorUnitario: numero(i.valorUnitario), natureza: txt(i.naturezaOperacao),
+    quantidade: numero(i.quantidade), valorUnitario: numero(i.valorUnitario), natureza: txt(i.naturezaOperacao), cfop: soDigitos(i.cfop),
   }));
 }
 
@@ -97,3 +99,22 @@ export function indicePorEan<T extends ProdutoComEan>(produtos: T[]): Map<string
 /** Data de entrada mostrada: a de lançamento no Tiny; sem ela, a de emissão da nota (marcada como tal na tela). */
 export const dataDeEntrada = (l: Pick<LinhaEntrada, "dataInclusao" | "dataEmissao">): { data: string; daEmissao: boolean } =>
   l.dataInclusao ? { data: l.dataInclusao, daEmissao: false } : { data: l.dataEmissao, daEmissao: true };
+
+/**
+ * A nota é DEVOLUÇÃO (de cliente, nas entradas; ao fornecedor, nas saídas)? Não vale como entrada de fornecedor nem como venda.
+ * Pelos dados da nota: origem "devolucao"; natureza da operação com "devolu"; ou CFOP de devolução (x.2xx e x.410 a x.413, com x = 1, 2, 3, 5, 6 ou 7).
+ * Sem CFOP nem natureza nos itens, a nota de entrada emitida por pessoa física (cliente) também é tratada como devolução.
+ * Nota sem itens (lista do Tiny sem eles) só é reconhecida pela origem; o detalhe da nota decide o resto.
+ */
+export function notaEDevolucao(n: any): boolean {
+  if (txt(n?.origem?.tipo).toLowerCase() === "devolucao") return true;
+  const itens: any[] = Array.isArray(n?.itens) ? n.itens.filter((i: any) => i && typeof i === "object") : [];
+  if (!itens.length) return false;
+  let temInfo = false;
+  for (const i of itens) {
+    const nat = txt(i.naturezaOperacao), cfop = soDigitos(i.cfop);
+    if (nat || cfop) temInfo = true;
+    if (/devolu/i.test(nat) || /^[123567]2\d\d$/.test(cfop) || /^[123567]41[0-3]$/.test(cfop)) return true;
+  }
+  return !temInfo && txt(n?.tipo) === "E" && /^f/i.test(txt(n?.cliente?.tipoPessoa));
+}
