@@ -58,6 +58,7 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
   const [ocultar, setOcultar] = useState(false);
   const [mostrarTodosProdutos, setMostrarTodosProdutos] = useState(false);
   const [gran, setGran] = useState<Granularidade>("MES");
+  const [mesObsEscolhido, setMesObsEscolhido] = useState<number | null>(null);
   const [skuX, setSkuX] = useState("");
   const [skuY, setSkuY] = useState("");
 
@@ -76,6 +77,12 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
   const prodX = a.produtos.find((p) => p.sku === skuX) || null;
   const prodY = a.produtos.find((p) => p.sku === skuY) || null;
   const periodos = useMemo(() => agruparPeriodos(a, gran), [a, gran]);
+  // Obsoletos: o mês aberto na lista de produtos começa no último mês com venda de obsoleto (o mais recente costuma ser o que mais interessa)
+  const mesesObs = a.meses.filter((m) => m.contado && m.vendasLiquidas > 0);   // meses sem venda não entram na lista
+  const mesObs = mesObsEscolhido && mesesObs.some((m) => m.numero === mesObsEscolhido) ? mesObsEscolhido : ([...mesesObs].reverse().find((m) => m.obsoleto > 0)?.numero ?? mesesObs[mesesObs.length - 1]?.numero ?? null);
+  const dadosMesObs = mesObs ? a.meses[mesObs - 1] : null;
+  const produtosObsMes = useMemo(() => (mesObs ? a.produtos.filter((p) => p.obsoleto && p.faturamentoPorMes[mesObs - 1] > 0).sort((x, y) => y.faturamentoPorMes[mesObs - 1] - x.faturamentoPorMes[mesObs - 1]) : []), [a.produtos, mesObs]);
+  const maxPctObs = Math.max(1, ...mesesObs.map((m) => m.obsoletoPct ?? 0));
   const maxMes = Math.max(1, ...a.meses.map((m) => m.faturado));
   const maxDia = Math.max(1, ...a.picos.diaSemana.map((d) => d.valor));
   const maxComp = Math.max(1, ...(prodX?.qtdPorMes || []), ...(prodY?.qtdPorMes || []));
@@ -199,6 +206,57 @@ export default function AnaliseAnual({ database, ano, canal }: { database: Recor
               ))}
             </div>
           </Secao>
+
+          {/* OBSOLETOS NO FATURAMENTO */}
+          {a.obsoletos.disponivel && (
+            <Secao dado="obsoletos" titulo="Produtos obsoletos no faturamento" subtitulo={`Quanto os produtos com status Obsoleto no catálogo representam das vendas de cada mês${a.obsoletos.pct !== null ? ` · no ano: ${a.obsoletos.pct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% (${brlCurto(a.obsoletos.valor)} de ${brlCurto(a.obsoletos.vendasLiquidas)})` : ""}`}>
+              <div className="space-y-1.5" data-anual-obsoletos>
+                <div className="hidden sm:grid grid-cols-12 gap-2 text-[10px] font-bold text-slate-500 px-2">
+                  <span className="col-span-2">Mês</span><span className="col-span-3 text-right">Vendas do mês</span><span className="col-span-3 text-right">Obsoletos</span><span className="col-span-1 text-right">SKUs</span><span className="col-span-3">% do faturamento</span>
+                </div>
+                {mesesObs.map((m) => (
+                  <button key={m.numero} type="button" data-obsoleto-mes={m.numero} data-obsoleto-pct={m.obsoletoPct === null ? "" : m.obsoletoPct.toFixed(2)} onClick={() => setMesObsEscolhido(m.numero)} aria-pressed={mesObs === m.numero}
+                    className={`w-full grid grid-cols-12 gap-2 items-center text-left px-2 py-2 rounded-lg border text-xs cursor-pointer ${mesObs === m.numero ? "bg-indigo-950/50 border-indigo-500/60" : "bg-slate-950/40 border-slate-800 hover:border-slate-600"}`}>
+                    <span className="col-span-4 sm:col-span-2 font-bold text-slate-100">{mesNome(m.numero)}{m.parcial ? <em className="not-italic text-[9px] text-indigo-300 ml-1">em andamento</em> : null}</span>
+                    <span className="col-span-4 sm:col-span-3 text-right text-slate-300">{brl(m.vendasLiquidas)}</span>
+                    <span className="col-span-4 sm:col-span-3 text-right font-bold text-amber-300">{brl(m.obsoleto)}</span>
+                    <span className="hidden sm:block col-span-1 text-right text-slate-400">{m.obsoletoSkus}</span>
+                    <span className="col-span-12 sm:col-span-3 flex items-center gap-2">
+                      <span className="flex-1 h-2.5 rounded-full bg-slate-800 overflow-hidden"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${m.obsoletoPct === null ? 0 : Math.min(100, (m.obsoletoPct / maxPctObs) * 100)}%` }} /></span>
+                      <strong className="w-14 text-right text-slate-100">{m.obsoletoPct === null ? "—" : `${m.obsoletoPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</strong>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {dadosMesObs && (
+                <div className="mt-5" data-obsoletos-produtos={mesObs}>
+                  <h4 className="text-xs font-black text-white">Obsoletos que mais venderam em {mesNome(dadosMesObs.numero)}</h4>
+                  {produtosObsMes.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 mt-2">Nenhum produto obsoleto vendeu neste mês (neste filtro).</p>
+                  ) : (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead><tr className="text-[10px] text-slate-500 text-left"><th className="py-1 pr-2">SKU</th><th className="py-1 pr-2">Produto</th><th className="py-1 pr-2 text-right">Unid.</th><th className="py-1 pr-2 text-right">Vendas</th><th className="py-1 text-right">% do mês</th></tr></thead>
+                        <tbody>
+                          {produtosObsMes.slice(0, 10).map((p) => (
+                            <tr key={p.sku} className="border-t border-slate-800">
+                              <td className="py-1.5 pr-2 font-mono text-slate-300">{p.sku}</td>
+                              <td className="py-1.5 pr-2 text-slate-200 max-w-[22rem] truncate" title={p.produto}>{p.produto || "—"}</td>
+                              <td className="py-1.5 pr-2 text-right text-slate-300">{num(p.qtdPorMes[dadosMesObs.numero - 1])}</td>
+                              <td className="py-1.5 pr-2 text-right text-amber-300 font-bold">{brl(p.faturamentoPorMes[dadosMesObs.numero - 1])}</td>
+                              <td className="py-1.5 text-right text-slate-100">{dadosMesObs.vendasLiquidas > 0 ? `${((p.faturamentoPorMes[dadosMesObs.numero - 1] / dadosMesObs.vendasLiquidas) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {produtosObsMes.length > 10 && <p className="text-[10px] text-slate-500 mt-1.5">Mostrando 10 de {produtosObsMes.length} produtos obsoletos vendidos no mês.</p>}
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500 mt-3">Obsoleto = status “Obsoleto” no catálogo (Mapa de cadastros). As vendas já descontam cancelamentos e devoluções, como no faturamento efetivo. Clique em um mês para ver os produtos.</p>
+            </Secao>
+          )}
 
           {/* EVOLUÇÃO POR PERÍODO */}
           <Secao dado="evolucao" titulo="Evolução por período" subtitulo="Quanto faturou em cada período, se cresceu ou diminuiu em relação ao anterior e o que mais vendeu">

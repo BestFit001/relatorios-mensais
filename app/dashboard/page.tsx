@@ -21,6 +21,7 @@ const TABELAS_SUPABASE = [
   'cancelados',
   'ads_faturamento_canal',
   'plp_pedidos',
+  'status_skus_catalogo',
 ] as const;
 
 const MESES_MAP: Record<string, string> = {

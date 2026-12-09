@@ -12,6 +12,10 @@ export interface MesAnual {
   faturado: number;            // faturamento efetivo (bruto − devoluções − cancelamentos), como no Dashboard
   bruto: number; cancelados: number; devolucoes: number; pedidos: number; unidades: number;
   meta: number;                // meta cadastrada para o mês (mesmo filtro), mesmo nos meses que ainda não começaram
+  obsoleto: number;            // vendas líquidas (sem cancelamentos/devoluções) dos produtos com status Obsoleto no catálogo
+  vendasLiquidas: number;      // bruto − cancelamentos − devoluções do mês: a base do % de obsoletos
+  obsoletoPct: number | null;  // obsoleto ÷ vendasLiquidas (null sem venda no mês ou sem catálogo de status)
+  obsoletoSkus: number;        // quantos SKUs obsoletos venderam no mês
   contado: boolean;            // entra no acumulado (já começou)
   parcial: boolean;            // é o mês em andamento
 }
@@ -28,6 +32,7 @@ export interface CanalAnual {
 export interface ProdutoAnual {
   sku: string; produto: string; qtd: number; faturamento: number;
   qtdPorMes: number[]; faturamentoPorMes: number[];     // 12 posições
+  obsoleto: boolean;                                     // status Obsoleto no catálogo (status_skus_catalogo)
   picoMes: { numero: number; qtd: number } | null;      // mês em que mais saiu
   participacao: number;                                  // % do faturamento bruto dos produtos
 }
@@ -50,7 +55,13 @@ export interface AnaliseAnual {
   projecaoAnual: number | null;                          // só no ano em andamento: faturado + ritmo médio dos meses que faltam
   canais: CanalAnual[];                                  // do maior para o menor
   produtos: ProdutoAnual[];                              // do que mais saiu (unidades) para o que menos
+  obsoletos: ResumoObsoletos;
   picos: PicosAnuais;
+}
+export interface ResumoObsoletos {
+  disponivel: boolean;                                   // o banco trouxe o status dos SKUs (sem ele não dá para dizer quem é obsoleto)
+  valor: number; vendasLiquidas: number; pct: number | null;   // no ano, até o último mês contado
+  skus: number;                                          // SKUs obsoletos que venderam no ano
 }
 export interface PicosAnuais {
   disponivel: boolean;                                   // há vendas com data de NF-e no ano
@@ -67,6 +78,16 @@ const norm = (v: any) => String(v ?? "").trim().toLowerCase().normalize("NFD").r
 const chaveCanal = (v: any) => { const n = norm(v); return n.includes("magazine luiza") || n.includes("magalu") ? "magalu" : n; };
 const normPedido = (v: any) => String(v ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "").toLowerCase();
 const normSku = (v: any) => String(v ?? "").trim().toUpperCase();
+/** Mesma chave do catálogo e das vendas: só letras e números, minúsculas ("30001-01" e "3000101" são o mesmo SKU). */
+const chaveStatusSku = (v: any) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/** SKUs com status Obsoleto no catálogo; `null` quando o banco não trouxe a tabela de status. */
+export function skusObsoletos(db: BancoDash): Set<string> | null {
+  const linhas = db.status_skus_catalogo;
+  if (!Array.isArray(linhas) || linhas.length === 0) return null;
+  const out = new Set<string>();
+  for (const l of linhas) if (norm(l.status) === "obsoleto") { const k = chaveStatusSku(l.sku); if (k) out.add(k); }
+  return out;
+}
 const mesIso = (ano: number, m: number) => `${ano}-${String(m).padStart(2, "0")}`;
 
 const passaFiltro = (r: ResumoCanal, f: FiltrosAnuais) => {
@@ -98,7 +119,7 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
 
   for (let m = 1; m <= 12; m++) {
     const contado = m <= ateMes;
-    const mes: MesAnual = { mes: mesIso(ano, m), numero: m, faturado: 0, bruto: 0, cancelados: 0, devolucoes: 0, pedidos: 0, unidades: 0, meta: 0, contado, parcial: anoEmAndamento && m === ateMes };
+    const mes: MesAnual = { mes: mesIso(ano, m), numero: m, obsoleto: 0, vendasLiquidas: 0, obsoletoPct: null, obsoletoSkus: 0, faturado: 0, bruto: 0, cancelados: 0, devolucoes: 0, pedidos: 0, unidades: 0, meta: 0, contado, parcial: anoEmAndamento && m === ateMes };
     {
       // Meses que ainda não começaram só entram para a meta do ano (produtosLimite 0: não precisa de produtos)
       const linhas = calcularResumoCanais(db, mes.mes, agora, undefined, { produtosLimite: contado ? 100000 : 0 }).filter((r) => passaFiltro(r, filtros));
@@ -116,7 +137,7 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
         for (const p of r.topProdutos) {
           const ks = normSku(p.sku);
           if (!ks || ks === "SEM SKU" || ks === "SEM-SKU") continue;
-          const e = produtos.get(ks) || { sku: p.sku, produto: p.produto, qtd: 0, faturamento: 0, qtdPorMes: new Array(12).fill(0), faturamentoPorMes: new Array(12).fill(0), picoMes: null, participacao: 0 };
+          const e = produtos.get(ks) || { sku: p.sku, produto: p.produto, qtd: 0, faturamento: 0, qtdPorMes: new Array(12).fill(0), faturamentoPorMes: new Array(12).fill(0), picoMes: null, participacao: 0, obsoleto: false };
           e.qtd += p.qtd; e.faturamento += p.faturamento; e.qtdPorMes[m - 1] += p.qtd; e.faturamentoPorMes[m - 1] += p.faturamento;
           if (!e.produto && p.produto) e.produto = p.produto;
           produtos.set(ks, e);
@@ -183,6 +204,22 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
     p.picoMes = pico;
   }
 
+  // Obsoletos no faturamento de cada mês: vendas líquidas dos SKUs com status Obsoleto ÷ vendas líquidas do mês (mesma base dos produtos)
+  const setObsoletos = skusObsoletos(db);
+  const resumoObsoletos: ResumoObsoletos = { disponivel: setObsoletos !== null, valor: 0, vendasLiquidas: 0, pct: null, skus: 0 };
+  if (setObsoletos) {
+    for (const p of listaProdutos) p.obsoleto = setObsoletos.has(chaveStatusSku(p.sku));
+    for (const mes of meses) {
+      if (!mes.contado) continue;
+      mes.vendasLiquidas = Math.max(0, mes.bruto - mes.cancelados - mes.devolucoes);
+      for (const p of listaProdutos) if (p.obsoleto && (p.faturamentoPorMes[mes.numero - 1] || 0) > 0) { mes.obsoleto += p.faturamentoPorMes[mes.numero - 1]; mes.obsoletoSkus++; }
+      mes.obsoletoPct = mes.vendasLiquidas > 0 ? (mes.obsoleto / mes.vendasLiquidas) * 100 : null;
+      resumoObsoletos.valor += mes.obsoleto; resumoObsoletos.vendasLiquidas += mes.vendasLiquidas;
+    }
+    resumoObsoletos.pct = resumoObsoletos.vendasLiquidas > 0 ? (resumoObsoletos.valor / resumoObsoletos.vendasLiquidas) * 100 : null;
+    resumoObsoletos.skus = listaProdutos.filter((p) => p.obsoleto).length;
+  }
+
   const contados = meses.filter((m) => m.contado);
   const comVenda = contados.filter((m) => m.faturado > 0);
   let melhorMes: { numero: number; valor: number } | null = null, piorMes: { numero: number; valor: number } | null = null;
@@ -208,7 +245,7 @@ export function calcularAnaliseAnual(db: BancoDash, ano: number, filtros: Filtro
     bruto, cancelados, devolucoes, pedidos, unidades, ticketMedio: pedidos > 0 ? bruto / pedidos : 0, fisico, digital,
     meses, melhorMes, piorMes, mediaMensal,
     projecaoAnual,
-    canais: listaCanais, produtos: listaProdutos, picos: calcularPicos(db, ano, filtros),
+    canais: listaCanais, produtos: listaProdutos, obsoletos: resumoObsoletos, picos: calcularPicos(db, ano, filtros),
   };
 }
 
