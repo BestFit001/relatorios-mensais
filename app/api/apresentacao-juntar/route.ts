@@ -52,11 +52,15 @@ export async function POST(req: Request) {
   if (provedores.length === 0) return NextResponse.json({ erro: "A IA de texto não está configurada: falta a chave ANTHROPIC_API_KEY na Vercel." }, { status: 503 });
 
   const res = await gerarTexto(provedores, pedidoJuntar(instrucaoGeral, fontes, imagens.map((i: any) => i.ref)), {
-    json: true, maxTokens: 8000, prazoFinal: Date.now() + 55_000,
+    json: true, maxTokens: 6000, prazoFinal: Date.now() + 56_000, pesos: [1],
     imagens: imagens.length ? imagens.map((i: any) => ({ base64: i.base64, mimeType: i.mimeType })) : undefined,
     aceitar: (t) => lerPlano(t, refs) !== null,
   });
   const plano = res.texto ? lerPlano(res.texto, refs) : null;
-  if (!plano) return NextResponse.json({ erro: "Não consegui montar o plano com a IA: " + (resumirFalhas(res.falhas) || "sem resposta da IA") }, { status: 502 });
+  if (!plano) {
+    const motivo = resumirFalhas(res.falhas) || "sem resposta da IA";
+    const lenta = /sem resposta em|demorou demais|acabou o tempo/i.test(motivo);
+    return NextResponse.json({ erro: "Não consegui montar o plano com a IA: " + motivo + (lenta ? ". A IA demorou demais para tantos slides: tente de novo, ou junte menos apresentações por vez, ou escreva uma instrução mais simples." : "") }, { status: 502 });
+  }
   return NextResponse.json({ plano, imagensVistas: imagens.length }, { headers: { "Cache-Control": "no-store" } });
 }

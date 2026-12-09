@@ -112,13 +112,15 @@ export async function gerarTexto(
     imagem?: { base64: string; mimeType: string };
     imagens?: { base64: string; mimeType: string }[];
     aceitar?: (texto: string) => boolean;
+    /** divisão do prazo entre as tentativas (padrão [3, 2]); [1] = uma tentativa só, com o prazo inteiro (respostas longas que não cabem em meio prazo) */
+    pesos?: number[];
   }
 ): Promise<ResultadoIA> {
   const falhas: FalhaIA[] = [];
   const p = provedores.find((x) => !(o.imagem || o.imagens?.length) || x.aceitaImagem);
   if (!p) return { texto: null, provedor: null, falhas };
 
-  let pesos = [3, 2];
+  let pesos = o.pesos?.length ? [...o.pesos] : [3, 2];
   while (pesos.length) {
     const restante = o.prazoFinal - Date.now();
     if (restante < 4000) { falhas.push({ provedor: p.nome, motivo: "acabou o tempo da exportação antes de tentar" }); break; }

@@ -12,7 +12,7 @@ export const MAX_SLIDES_TOTAL = 200;
 export const MAX_INSTRUCAO = 3000;
 export const MAX_INSTRUCAO_GERAL = 4000;
 export const MAX_TEXTO_SLIDE = 700;
-export const MAX_IMAGENS_IA = 24;
+export const MAX_IMAGENS_IA = 8;   // cada imagem atrasa a resposta; a IA só precisa ver as páginas sem texto mais importantes
 
 const LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 export const letraDaFonte = (i: number) => LETRAS[i] || `F${i + 1}`;
@@ -69,11 +69,12 @@ REGRAS (leia com atenção):
 5. Você pode criar slides novos (separador de seção, capa, resumo) só quando ajudarem a cumprir a instrução (ex.: "agrupar por canal" pede um separador por canal). Neles use só fatos e números que estão nos slides enviados.
 6. Todo slide enviado tem de aparecer exatamente uma vez: ou em "slides" (campo "origem") ou em "removidos" (com motivo claro). A ordem de "slides" é a ordem final.
 7. Em "textos", "b" é o número do bloco de texto do slide (campo "b" dos textos do slide). Só use blocos que existem. "titulo" e "subtitulo" só quando for mudar o do slide.
-8. "motivo": uma frase curta (até 140 caracteres) dizendo por que o slide está nessa posição ou o que mudou nele. "observacoes": até 8 avisos úteis ao gestor (números divergentes, slide que não deu para entender, instrução que não foi possível cumprir etc.).
-9. Sem emojis. Sem markdown.
+8. RESPOSTA CURTA (a resposta demora quanto mais você escrever): em "slides", slide mantido do jeito que veio e na posição natural leva SÓ {"origem":"A3"}, sem "motivo" e sem outros campos. "motivo" (até 10 palavras) só quando o slide mudou de lugar, teve texto reescrito, ou é novo. Em "removidos", "motivo" curto (até 10 palavras). "observacoes": no máximo 6 avisos úteis ao gestor (números divergentes, slide que não deu para entender, instrução que não foi possível cumprir etc.).
+9. Você só enxerga o conteúdo dos slides enviados: não tem acesso ao banco de dados, às planilhas nem à internet. Se o gestor pedir para buscar, conferir ou preencher dados que não estão nos slides, NÃO invente: deixe o slide como está (ou use [a preencher] no texto) e explique em "observacoes" o que faltou.
+10. Sem emojis. Sem markdown.
 
 Responda SOMENTE com JSON neste formato, sem texto antes ou depois:
-{"titulo":"nome sugerido para a apresentação final","slides":[{"origem":"A3","titulo":"","subtitulo":"","textos":[{"b":0,"texto":""}],"motivo":""},{"origem":null,"novo":{"layout":"secao","titulo":"","subtitulo":"","textos":[""]},"motivo":""}],"removidos":[{"origem":"B7","duplicadoDe":"A5","motivo":""}],"observacoes":[""]}
+{"titulo":"nome sugerido para a apresentação final","slides":[{"origem":"A1"},{"origem":"A3","titulo":"só se mudar","textos":[{"b":0,"texto":"só se reescrever"}],"motivo":"só se mudou"},{"origem":null,"novo":{"layout":"secao","titulo":"","subtitulo":"","textos":[""]},"motivo":""}],"removidos":[{"origem":"B7","duplicadoDe":"A5","motivo":""}],"observacoes":[""]}
 ("titulo", "subtitulo" e "textos" em um slide de origem são opcionais: omita o que não muda. "layout" de slide novo: "capa", "secao" ou "conteudo".)`;
 }
 
