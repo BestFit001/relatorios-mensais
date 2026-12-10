@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { useTarefaDoEstado, atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa } from "../../../lib/tarefasEmAndamento";
 import { lerArquivoComoLinhas } from "../../../lib/lerArquivo";
+import { consultarNotasNoTiny } from "../../../lib/notasTinyCliente";
 import {
   CANAIS_PLANILHA, ROTULO_SITUACAO, lerPlanilha, montarLinha, pedidosMarcados, resumoPorSituacao, saidasPorSku, statusPadraoCancelado,
   type CanalPlanilha, type LinhaResultado, type NotaTiny, type PedidoPlanilha, type PlanilhaLida,
@@ -13,12 +14,8 @@ import {
 
 const CHAVE_SALVO = "bestfit_nfe_cancelados_v1";
 const LIMITE_TELA = 300;
-const POR_CHAMADA = 6;           // pedidos por chamada ao servidor (cada um pode custar 2 consultas ao Tiny)
-const SIMULTANEAS = 2;
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dataBR = (iso?: string | null) => (iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "—");
-const dormir = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
 const chaveDe = (p: Pick<PedidoPlanilha, "canal" | "id">) => `${p.canal}|${p.id}`;
 const arquivoCls = "block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-indigo-600 file:text-white file:font-bold file:cursor-pointer cursor-pointer";
 
@@ -114,50 +111,30 @@ export default function NfeEmCancelados() {
   const remover = (i: number) => setFontes((atual) => atual.filter((_, k) => k !== i));
 
   // ---------------------------------------------------------------- consulta ao Tiny
-  async function chamar(corpo: any) {
-    const r = await fetch("/api/tiny-gca", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, conta: "best", email: emailLogado() }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok && !j?.limite) { const e: any = new Error(j?.erro || `Erro ${r.status}`); e.reconectar = !!j?.reconectar; throw e; }
-    return j;
-  }
-
-  /** Consulta no Tiny os pedidos ainda sem resposta (e, com `refazerFalhas`, os que falharam antes). Duas filas em paralelo; o limite do Tiny pausa as duas. */
+  /** Consulta no Tiny os pedidos ainda sem resposta (e, com `refazerFalhas`, os que falharam antes). */
   async function verificar(refazerFalhas = false) {
     if (consultando || !cancelados.length) return;
     cancelar.current = false; setConsultando(true); setAviso(null);
     const alvo = cancelados.filter((p) => { const r = resultadosRef.current[chaveDe(p)]; return !r || (refazerFalhas && r.erro); });
     const total = cancelados.length;
     const jaProntos = total - alvo.length;
-    let prontos = jaProntos;
-    const tarefa = iniciarTarefa("NF-e em cancelados: consultando o Tiny", `(${prontos} de ${total} prontas)`, total);
-    atualizarTarefa(tarefa, { feito: prontos, total });
-    const fila = alvo.slice();
-    let pausaAte = 0, grave: any = null;
-    const porChave = new Map(alvo.map((p) => [p.id, p]));
-    const aplicar = (res: Record<string, any>) => {
-      const novos: Record<string, Resultado> = {};
-      for (const [id, v] of Object.entries(res || {})) { const p = porChave.get(id); if (p) novos[chaveDe(p)] = v?.erro ? { erro: String(v.erro) } : { notas: v?.notas || [] }; }
-      setResultados((atual) => ({ ...atual, ...novos })); resultadosRef.current = { ...resultadosRef.current, ...novos };
-      prontos += Object.keys(novos).length;
-      atualizarTarefa(tarefa, { detalhe: `(${prontos} de ${total} prontas)`, feito: prontos, total });
-    };
-    async function fila_() {
-      while (fila.length && !cancelar.current && !grave) {
-        const espera = pausaAte - Date.now(); if (espera > 0) { await dormir(espera); continue; }
-        const lote = fila.splice(0, POR_CHAMADA);
-        try {
-          const j = await chamar({ acao: "notas_dos_pedidos", pedidos: lote.map((p) => p.id) });
-          aplicar(j.resultados || {});
-          const pend: string[] = j.pendentes || [];
-          if (pend.length) fila.unshift(...lote.filter((p) => pend.includes(p.id)));
-          if (j.limite) { pausaAte = Date.now() + (Number(j.esperarS) || 60) * 1000; atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa de ${Number(j.esperarS) || 60}s (${prontos} de ${total} prontas)` }); }
-        } catch (e: any) { grave = e; fila.unshift(...lote); }
-      }
-    }
+    const tarefa = iniciarTarefa("NF-e em cancelados: consultando o Tiny", `(${jaProntos} de ${total} prontas)`, total);
+    atualizarTarefa(tarefa, { feito: jaProntos, total });
+    const porId = new Map(alvo.map((p) => [p.id, p]));
     try {
-      await Promise.all(Array.from({ length: SIMULTANEAS }, () => fila_()));
-      if (grave) { falharTarefa(tarefa, String(grave?.message || grave)); setAviso({ tipo: "erro", linhas: [String(grave?.message || grave)], reconectar: !!grave?.reconectar }); }
-      else if (cancelar.current) { concluirTarefa(tarefa, "Interrompido"); setAviso({ tipo: "info", linhas: [`Consulta interrompida: ${prontos} de ${total} pedidos já conferidos. Clique em “Verificar” para continuar de onde parou.`] }); }
+      const s = await consultarNotasNoTiny(alvo.map((p) => p.id), {
+        cancelado: () => cancelar.current,
+        aoChegar: (novos, prontos) => {
+          const aplicados: Record<string, Resultado> = {};
+          for (const [id, v] of Object.entries(novos)) { const p = porId.get(id); if (p) aplicados[chaveDe(p)] = v; }
+          setResultados((atual) => ({ ...atual, ...aplicados })); resultadosRef.current = { ...resultadosRef.current, ...aplicados };
+          atualizarTarefa(tarefa, { detalhe: `(${jaProntos + prontos} de ${total} prontas)`, feito: jaProntos + prontos, total });
+        },
+        aoPausar: (seg) => atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa de ${seg}s` }),
+      });
+      const prontos = jaProntos + Object.keys(s.resultados).length;
+      if (s.erro) { falharTarefa(tarefa, s.erro.mensagem); setAviso({ tipo: "erro", linhas: [s.erro.mensagem], reconectar: s.erro.reconectar }); }
+      else if (s.interrompido) { concluirTarefa(tarefa, "Interrompido"); setAviso({ tipo: "info", linhas: [`Consulta interrompida: ${prontos} de ${total} pedidos já conferidos. Clique em “Verificar” para continuar de onde parou.`] }); }
       else {
         concluirTarefa(tarefa, "Concluído");
         const falhas = Object.values(resultadosRef.current).filter((r) => r.erro).length;

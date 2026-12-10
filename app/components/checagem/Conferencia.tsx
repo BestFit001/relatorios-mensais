@@ -1,8 +1,10 @@
 "use client";
 // Checagem de Cancelados > Conferência: sobe os cancelados e as notas (NF-e) de meses que não estão na base de Faturados,
 // guarda tudo numa base SEPARADA (nada entra em faturados, então dashboards e totais não mudam) e cruza pelo número do pedido.
-import { useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../../lib/tarefasEmAndamento";
+import { consultarNotasNoTiny } from "../../../lib/notasTinyCliente";
+import { classificarNotas } from "../../../lib/canceladosNfeLogica";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "../../../lib/supabase";
 import { buscarTudo } from "../../../lib/buscarTudo";
@@ -54,7 +56,10 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   const [formItens, setFormItens] = useState<FormItens>(FORM_ITENS);
 
   const [filtroCanal, setFiltroCanal] = useState("");
-  const [situacao, setSituacao] = useState<"todos" | "com" | "sem">("todos");
+  const [situacao, setSituacao] = useState<"todos" | "com" | "sem" | "aprovada">("todos");
+  const [buscandoTiny, setBuscandoTiny] = useState(false);
+  const pararBusca = useRef(false);
+  useTarefaDoEstado(buscandoTiny ? "Buscando as NF-e no Tiny…" : "", "Conferência: NF-e no Tiny");
   const [filtroSku, setFiltroSku] = useState<"todos" | "com" | "sem">("todos");
   const [busca, setBusca] = useState("");
 
@@ -67,7 +72,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
     const pedacos: string[][] = [];
     for (let i = 0; i < chaves.length; i += 150) pedacos.push(chaves.slice(i, i + 150));
     for (let i = 0; i < pedacos.length; i += 6) {
-      const respostas = await Promise.all(pedacos.slice(i, i + 6).map((p) => supabase.from("conferencia_notas").select("chave,nf_e,comprador,valor_pedido,periodo,arquivo").in("chave", p)));
+      const respostas = await Promise.all(pedacos.slice(i, i + 6).map((p) => supabase.from("conferencia_notas").select("chave,nf_e,comprador,valor_pedido,periodo,arquivo,situacao_nfe").in("chave", p)));
       for (const r of respostas) {
         if (r.error) throw new Error(r.error.message);
         (r.data || []).forEach((n: any) => mapa.set(String(n.chave), n));
@@ -105,6 +110,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   // ---- 1) planilha de vendas: cancelados + SKU + quantidade de uma vez ----
   const subirCancelados = async (arquivos: File[]) => {
     if (arquivos.length === 0) return;
+    const paraBuscar: { id_pedido: string; chave: string }[] = [];   // pedidos novos: as notas deles vêm do Tiny logo depois
     const f = formCanc;
     const termo = f.termo.trim();
     if (!canal) return setAviso({ tipo: "erro", linhas: ["Escolha o canal."] });
@@ -141,7 +147,8 @@ export default function Conferencia({ canais }: { canais: string[] }) {
           const { error } = await supabase.from("conferencia_cancelados").upsert(lote.slice(i, i + 500), { onConflict: "canal,chave" });
           if (error) throw new Error(error.message);
         }
-        const n = lote.filter((l) => !ja.has(l.chave)).length;
+        const novosLote = lote.filter((l) => !ja.has(l.chave));
+        const n = novosLote.length; paraBuscar.push(...novosLote.map((l) => ({ id_pedido: String(l.id_pedido), chave: l.chave })));
         lote.forEach((l) => ja.add(l.chave));
         achados += lote.length; novos += n;
         const cols = [`pedido ${letraDoIndice(iPed)}`, `status ${letraDoIndice(iSta)}`, ...(iSku >= 0 ? [`SKU ${letraDoIndice(iSku)}`] : []), ...(iQtd >= 0 ? [`quantidade ${letraDoIndice(iQtd)}`] : [])].join(", ");
@@ -173,9 +180,76 @@ export default function Conferencia({ canais }: { canais: string[] }) {
       await carregar();
     } catch (e: any) { setAviso({ tipo: "erro", linhas: ["Erro ao processar a planilha: " + (e?.message || e)] }); }
     setProcessando("");
+    if (paraBuscar.length) await buscarNotasNoTiny(paraBuscar, true);   // as notas vêm sozinhas, sem planilha
   };
 
-  // ---- 2) notas ----
+  // ---- 2) notas: buscadas sozinhas no Tiny ----
+  const buscarNotasNoTiny = async (alvo?: { id_pedido: string; chave: string }[], depoisDoUpload = false, refazerTodas = false) => {
+    if (buscandoTiny) return;
+    const lista = alvo ?? cancelados.filter((c) => refazerTodas || !notas.has(String(c.chave))).map((c) => ({ id_pedido: String(c.id_pedido), chave: String(c.chave) }));
+    if (lista.length === 0) return setAviso({ tipo: "info", linhas: ["Todos os cancelados guardados já têm a nota do Tiny. Para consultar de novo, use “Atualizar todas”."] });
+    pararBusca.current = false; setBuscandoTiny(true);
+    const tarefa = iniciarTarefa("Conferência: buscando NF-e no Tiny", `(0 de ${lista.length} prontas)`, lista.length);
+    const porId = new Map(lista.map((c) => [c.id_pedido, c]));
+    const contagem = { aprovada: 0, cancelada: 0, pendente: 0, sem_nota: 0, falhou: 0, itens: 0 };
+    // quem já tem SKU guardado (da planilha de vendas, por exemplo) não recebe os itens da NF-e: lê do banco, porque a tela pode estar desatualizada
+    const temItens = new Set<string>();
+    try {
+      for (let i = 0; i < lista.length; i += 150) {
+        const { data } = await supabase.from("conferencia_itens").select("chave").in("chave", lista.slice(i, i + 150).map((c) => c.chave)).limit(5000);
+        (data || []).forEach((x: any) => temItens.add(String(x.chave)));
+      }
+    } catch { /* sem a leitura: não completa SKU pela NF-e */ lista.forEach((c) => temItens.add(c.chave)); }
+    const gravacoes: Promise<string | null>[] = [];
+    const gravar = async (novos: Record<string, { notas?: any[]; erro?: string }>): Promise<string | null> => {
+      const linhasNotas: any[] = [], linhasItens: any[] = [];
+      for (const [id, r] of Object.entries(novos)) {
+        const c = porId.get(id); if (!c) continue;
+        if (r.erro || !r.notas) { contagem.falhou++; continue; }
+        const cl = classificarNotas(r.notas, id);
+        contagem[cl.situacao]++;
+        const nota = cl.nota; if (!nota) continue;   // sem nota no Tiny: não guarda nada (continua “sem nota”)
+        const emissao = String(nota.dataEmissao || "").slice(0, 10).split("-");
+        linhasNotas.push({
+          chave: c.chave, id_pedido: c.id_pedido, nf_e: nota.numero || null, comprador: nota.cliente || notas.get(c.chave)?.comprador || null,
+          valor_pedido: nota.valor, periodo: emissao.length === 3 ? `Tiny ${emissao[1]}/${emissao[0]}` : "Tiny", arquivo: "Tiny (API)", situacao_nfe: cl.situacao,
+        });
+        // SKU e quantidade da própria NF-e, só para o pedido que ainda não tem SKU
+        if (!temItens.has(c.chave)) {
+          const por = new Map<string, any>();
+          for (const it of nota.itens || []) { if (!it.codigo) continue; const x = por.get(it.codigo) || { chave: c.chave, id_pedido: c.id_pedido, sku: it.codigo, quantidade: 0, produto: it.descricao || null, arquivo: "Tiny (NF-e)" }; x.quantidade += it.quantidade || 0; por.set(it.codigo, x); }
+          linhasItens.push(...por.values());
+        }
+      }
+      try {
+        if (linhasNotas.length) { const { error } = await supabase.from("conferencia_notas").upsert(linhasNotas, { onConflict: "chave" }); if (error) return error.message; }
+        if (linhasItens.length) { const { error } = await supabase.from("conferencia_itens").upsert(linhasItens, { onConflict: "chave,sku" }); if (error) return error.message; contagem.itens += linhasItens.length; }
+        return null;
+      } catch (e: any) { return String(e?.message || e); }
+    };
+    try {
+      const s = await consultarNotasNoTiny(lista.map((c) => c.id_pedido), {
+        cancelado: () => pararBusca.current,
+        aoChegar: (novos, prontos) => { gravacoes.push(gravar(novos)); atualizarTarefa(tarefa, { detalhe: `(${prontos} de ${lista.length} prontas)`, feito: prontos, total: lista.length }); },
+        aoPausar: (seg) => atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa de ${seg}s` }),
+      });
+      const erroBanco = (await Promise.all(gravacoes)).find(Boolean);
+      await carregar();
+      const linhasMsg = [
+        `${depoisDoUpload ? "Notas buscadas no Tiny: " : ""}${Object.keys(s.resultados).length} de ${lista.length} pedido(s) consultados · ${contagem.aprovada} com NF-e aprovada · ${contagem.cancelada} com NF-e já cancelada · ${contagem.pendente} pendentes · ${contagem.sem_nota} sem NF-e${contagem.falhou ? ` · ${contagem.falhou} falharam` : ""}.`,
+      ];
+      if (contagem.itens) linhasMsg.push(`SKU e quantidade de ${contagem.itens} item(ns) vieram da própria NF-e (pedidos sem SKU na planilha).`);
+      if (s.interrompido) linhasMsg.push("Busca interrompida: clique em “Buscar notas no Tiny” para continuar de onde parou.");
+      if (contagem.falhou) linhasMsg.push("Os que falharam continuam sem nota: clique em “Buscar notas no Tiny” para tentar de novo.");
+      if (s.erro) { falharTarefa(tarefa, s.erro.mensagem); linhasMsg.unshift(s.erro.mensagem + (s.erro.reconectar ? " Abra o Mapa Best e clique em “Reconectar”." : "")); }
+      else concluirTarefa(tarefa, s.interrompido ? "Interrompido" : "Concluído");
+      if (erroBanco) linhasMsg.unshift("Não consegui guardar parte das notas: " + erroBanco);
+      setAviso({ tipo: s.erro || erroBanco ? "erro" : contagem.aprovada ? "ok" : "info", linhas: linhasMsg });
+    } catch (e: any) { falharTarefa(tarefa, String(e?.message || e)); setAviso({ tipo: "erro", linhas: ["Erro ao buscar as notas no Tiny: " + (e?.message || e)] }); }
+    setBuscandoTiny(false);
+  };
+
+  // planilha de notas: só se o Tiny não puder ser usado
   const subirNotas = async (arquivos: File[]) => {
     if (arquivos.length === 0) return;
     const f = formNotas;
@@ -270,7 +344,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   const cruzado = useMemo(() => cruzar(cancelados.map((c) => ({ ...c, chave: String(c.chave) })), notas), [cancelados, notas]);
   const base = useMemo(() => {
     const t = busca.trim().toLowerCase();
-    return cruzado.linhas.filter((l) => (!filtroCanal || l.canal === filtroCanal) && (situacao === "todos" || (situacao === "com" ? !!l.nota : !l.nota))
+    return cruzado.linhas.filter((l) => (!filtroCanal || l.canal === filtroCanal) && (situacao === "todos" || (situacao === "aprovada" ? l.nota?.situacao_nfe === "aprovada" : situacao === "com" ? !!l.nota : !l.nota))
       && (filtroSku === "todos" || (filtroSku === "com") === itens.has(l.chave))
       && (!t || [l.id_pedido, l.nota?.nf_e, l.nota?.comprador, l.status_planilha, textoDosItens(itens.get(l.chave))].some((v) => String(v ?? "").toLowerCase().includes(t))));
   }, [cruzado, filtroCanal, situacao, filtroSku, busca, itens]);
@@ -291,7 +365,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
     base.forEach((l) => {
       const its = itens.get(l.chave) || [];
       const comum = {
-        "Canal": l.canal, "ID do pedido": String(l.id_pedido), "Situação": l.nota ? "Com nota" : "Sem nota",
+        "Canal": l.canal, "ID do pedido": String(l.id_pedido), "Situação": !l.nota ? "Sem nota" : l.nota.situacao_nfe === "aprovada" ? "NF-e aprovada" : l.nota.situacao_nfe === "cancelada" ? "NF-e cancelada" : l.nota.situacao_nfe === "pendente" ? "NF-e pendente" : "Com nota",
       };
       const resto = (primeira: boolean) => ({
         "NF-e": l.nota?.nf_e ?? "", "Nome do comprador": l.nota?.comprador ?? "",
@@ -353,7 +427,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   return (
     <div className="space-y-6" data-conferencia>
       <div className="p-4 rounded-xl border border-indigo-900/50 bg-indigo-950/30 text-xs text-indigo-200" data-conferencia-info>
-        <strong className="text-white">Conferência de meses antigos.</strong> Suba aqui a planilha de vendas (traz os cancelados, o SKU e a quantidade) e a planilha de notas (NF-e) de meses que não estão na base de Faturados. Tudo fica guardado numa base separada, <strong className="text-white">não entra em Faturados</strong> e não altera dashboards, rankings nem totais. Pode voltar depois: o que foi subido continua aqui até você apagar.
+        <strong className="text-white">Conferência de meses antigos.</strong> Suba aqui a planilha de vendas (traz os cancelados, o SKU e a quantidade); as notas (NF-e) de meses que não estão na base de Faturados são buscadas sozinhas no Tiny. Tudo fica guardado numa base separada, <strong className="text-white">não entra em Faturados</strong> e não altera dashboards, rankings nem totais. Pode voltar depois: o que foi subido continua aqui até você apagar.
       </div>
 
       {aviso && (
@@ -438,8 +512,19 @@ export default function Conferencia({ canais }: { canais: string[] }) {
         <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4" data-conf-notas>
           <div>
             <h2 className="text-sm font-black text-white uppercase tracking-wider">2. Notas (NF-e de saída) <span className="text-slate-400 font-mono" data-conf-qtd-notas>({totalNotas} guardadas)</span></h2>
-            <p className="text-[11px] text-slate-400 mt-1">Mesma planilha de notas usada em Faturados. O número do pedido é lido da observação da nota.</p>
+            <p className="text-[11px] text-slate-400 mt-1">As notas vêm <strong className="text-slate-200">sozinhas do Tiny</strong> (conta Best Fit), pelo número do pedido: não precisa subir planilha de notas. A busca roda assim que você sobe os cancelados; o botão abaixo busca os que ficaram sem nota.</p>
           </div>
+          <div className="flex flex-wrap items-center gap-2" data-conf-tiny>
+            <button type="button" onClick={() => buscarNotasNoTiny()} disabled={buscandoTiny || carregando || !!processando || cancelados.length === 0} data-conf-buscar-tiny
+              className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold px-4 py-2 rounded-xl text-xs uppercase cursor-pointer shadow">{buscandoTiny ? "Buscando no Tiny…" : "🔎 Buscar notas no Tiny"}</button>
+            <button type="button" onClick={() => buscarNotasNoTiny(undefined, false, true)} disabled={buscandoTiny || carregando || !!processando || cancelados.length === 0} data-conf-atualizar-tiny
+              className="bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-bold px-4 py-2 rounded-xl text-xs cursor-pointer">Atualizar todas</button>
+            {buscandoTiny && <button type="button" onClick={() => { pararBusca.current = true; }} data-conf-parar-tiny className="bg-slate-800 text-slate-200 font-bold px-4 py-2 rounded-xl text-xs cursor-pointer">Parar</button>}
+            <span className="text-[11px] text-slate-400" data-conf-tiny-resumo>{cancelados.filter((c) => notas.has(String(c.chave))).length} de {cancelados.length} cancelados com nota</span>
+          </div>
+          <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-3" data-conf-notas-planilha>
+            <summary className="cursor-pointer text-[11px] font-bold text-slate-400">Subir planilha de notas manualmente (opcional)</summary>
+            <div className="space-y-4 pt-4">
           <div><label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Período desta(s) planilha(s) (opcional, ex.: Ago/2026; se vazio usa o nome do arquivo)</label>
             <input type="text" value={formNotas.periodo} onChange={(e) => setFormNotas({ ...formNotas, periodo: e.target.value })} data-conf-n-periodo maxLength={40} className={campo} /></div>
           <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
@@ -468,6 +553,8 @@ export default function Conferencia({ canais }: { canais: string[] }) {
               onChange={(e) => { const a = Array.from(e.target.files || []); e.target.value = ""; subirNotas(a); }} className={arquivoCls} />
             {processando === "notas" && <p className="text-xs text-slate-400 mt-2">Lendo a planilha e guardando as notas…</p>}
           </div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -489,7 +576,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select value={situacao} onChange={(e) => setSituacao(e.target.value as any)} data-conf-situacao className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white cursor-pointer">
-              <option value="todos">Todos</option><option value="com">Só com nota</option><option value="sem">Só sem nota</option>
+              <option value="todos">Todos</option><option value="aprovada">Só NF-e aprovada</option><option value="com">Só com nota</option><option value="sem">Só sem nota</option>
             </select>
             <select value={filtroSku} onChange={(e) => setFiltroSku(e.target.value as any)} data-conf-filtro-sku className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white cursor-pointer">
               <option value="todos">SKU: todos</option><option value="com">Só com SKU</option><option value="sem">Só sem SKU</option>
@@ -526,7 +613,13 @@ export default function Conferencia({ canais }: { canais: string[] }) {
                 <tr key={l.id} className="hover:bg-slate-800/40" data-conf-linha-pedido={l.id_pedido}>
                   <td className="p-3 font-bold text-white">{l.canal}</td>
                   <td className="p-3 font-mono text-indigo-300">{l.id_pedido}</td>
-                  <td className="p-3">{l.nota ? <span className="text-emerald-400 font-bold">✔ Com nota</span> : <span className="text-amber-400 font-bold">Sem nota</span>}</td>
+                  <td className="p-3" data-conf-situacao-nfe={l.nota?.situacao_nfe || (l.nota ? "planilha" : "sem")}>
+                    {!l.nota ? <span className="text-amber-400 font-bold">Sem nota</span>
+                      : l.nota.situacao_nfe === "aprovada" ? <span className="text-rose-400 font-bold">⚠ NF-e aprovada</span>
+                      : l.nota.situacao_nfe === "cancelada" ? <span className="text-emerald-400 font-bold">✔ NF-e cancelada</span>
+                      : l.nota.situacao_nfe === "pendente" ? <span className="text-sky-300 font-bold">NF-e pendente</span>
+                      : <span className="text-emerald-400 font-bold">✔ Com nota</span>}
+                  </td>
                   <td className="p-3 font-mono text-sky-300 whitespace-normal min-w-[160px]" data-conf-itens-pedido>
                     {(itens.get(l.chave) || []).length
                       ? (itens.get(l.chave) || []).map((it) => <div key={it.sku} title={it.produto || undefined}>{it.sku} <strong className="text-white">×{Number(it.quantidade)}</strong></div>)

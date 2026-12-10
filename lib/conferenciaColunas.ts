@@ -1,19 +1,20 @@
 // Checagem de Cancelados > Conferência: acha as colunas da planilha pelo texto do cabeçalho (ex.: "N.º de venda", "SKU", "Unidades"),
 // para a pessoa não precisar digitar letras. Só lógica (sem rede nem tela).
+import { repararTexto } from "./canceladosNfeLogica";
 
 /** Texto comparável: minúsculas, sem acento, sem pontuação ("N.º de venda" -> "no de venda"). */
 export const normalizarCabecalho = (v: unknown): string =>
-  String(v ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  repararTexto(v).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export type RegrasCabecalho = Record<string, string[]>;
 
 /** Cabeçalhos conhecidos da planilha de vendas (ML, TikTok, Shopee, Amazon...). A ordem de cada lista é a prioridade. */
 export const CABECALHOS_VENDAS: RegrasCabecalho = {
-  pedido: ["n.º de venda", "número do pedido", "id do pedido", "amazon-order-id", "order id", "order_id", "id do pedido no marketplace", "pedido", "n° do pedido"],
-  status: ["estado", "status do pedido", "order status", "order-status", "status", "situação"],
-  sku: ["sku", "seller sku", "sku do vendedor", "sku vendedor", "código sku", "sku do produto", "referência sku", "número de referência sku", "nº de referência do sku"],
-  quantidade: ["unidades", "quantidade", "quantity", "quantity-purchased", "qtd", "qtde"],
-  produto: ["título do anúncio", "nome do produto", "product name", "product-name", "produto", "descrição do produto"],
+  pedido: ["n.º de venda", "número do pedido", "id do pedido", "amazon-order-id", "order id", "order_id", "id do pedido no marketplace", "pedido", "n° do pedido", "número pedido", "numeropedido"],
+  status: ["status do pedido", "último evento", "statusentrega", "estado", "order status", "order-status", "status", "situação"],
+  sku: ["sku", "seller sku", "sku do vendedor", "sku vendedor", "código sku", "sku do produto", "referência sku", "número de referência sku", "nº de referência do sku", "sku lojista", "codigo sku seller", "skuseller"],
+  quantidade: ["unidades", "quantidade", "quantity", "quantity-purchased", "qtd", "qtde", "qtd sku", "quantidade de itens", "quantidadesku"],
+  produto: ["título do anúncio", "nome do produto", "product name", "product-name", "produto", "descrição do produto", "título do produto", "nomeproduto"],
 };
 
 /** Cabeçalhos conhecidos da planilha de notas (NF-e de saída do Tiny). */

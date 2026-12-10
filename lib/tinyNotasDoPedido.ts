@@ -29,7 +29,7 @@ export async function notasDoPedido(numero: string, repo: Repositorio, pausaMs =
       if (!l) continue;
       const doPedido = [l.pedidoEcommerce, l.pedidoCanal].some((x) => x && variantesDoPedido(x).some((y) => idPedidoFaturado(y) === alvo || idPedidoFaturado(y) === idPedidoFaturado(v)));
       if (!doPedido) continue;
-      achadas.set(l.id, { nota: { id: l.id, numero: l.numero, serie: l.serie, tipo: l.tipo, situacao: l.situacao, situacaoNome: l.situacaoNome, dataEmissao: l.dataEmissao.slice(0, 10), valor: l.valor, chaveAcesso: l.chaveAcesso, canal: l.canal, pedidoEcommerce: l.pedidoEcommerce, itens: itensDaNota(n) }, cru: n });
+      achadas.set(l.id, { nota: { id: l.id, numero: l.numero, serie: l.serie, tipo: l.tipo, situacao: l.situacao, situacaoNome: l.situacaoNome, dataEmissao: l.dataEmissao.slice(0, 10), valor: l.valor, chaveAcesso: l.chaveAcesso, canal: l.canal, pedidoEcommerce: l.pedidoEcommerce, itens: itensDaNota(n), cliente: String(n?.cliente?.nome ?? "").trim() || undefined }, cru: n });
     }
     if (achadas.size) break;               // achou com este formato do número: não precisa do outro
     await pausa(pausaMs);

@@ -94,7 +94,7 @@ export function itensPorPedido(itens: ItemGuardado[]): Map<string, ItemGuardado[
  * Vendas repetidas do mesmo SKU no pedido somam.
  */
 export function juntarItens(subidos: ItemGuardado[], vendas: { id_pedido: any; sku: any; quantidade: any; produto?: any }[]): Map<string, ItemGuardado[]> {
-  const mapa = itensPorPedido(subidos.map((i) => ({ ...i, origem: "Planilha da conferência" })));
+  const mapa = itensPorPedido(subidos.map((i) => ({ ...i, origem: String((i as any).arquivo || "").startsWith("Tiny") ? "NF-e do Tiny" : "Planilha da conferência" })));
   const dasVendas = new Map<string, Map<string, ItemGuardado>>();
   for (const v of vendas) {
     const chave = chaveDoPedido(v.id_pedido), sku = textoDoSku(v.sku);
@@ -126,7 +126,7 @@ export function baixaPorSku(pedidos: ItemGuardado[][]): { sku: string; produto: 
 export const textoDosItens = (itens: ItemGuardado[] | undefined) => (itens || []).map((i) => `${i.sku} ×${Number(i.quantidade)}`).join("; ");
 
 export interface CanceladoGuardado { canal: string; id_pedido: string; chave: string }
-export interface NotaGuardada { chave: string; nf_e: string | null; comprador: string | null; valor_pedido: number | string | null; periodo?: string | null; arquivo?: string | null }
+export interface NotaGuardada { chave: string; nf_e: string | null; comprador: string | null; valor_pedido: number | string | null; periodo?: string | null; arquivo?: string | null; situacao_nfe?: string | null }
 
 /** Cancelados com a nota do mesmo pedido (ou null = ainda sem nota). */
 export function cruzar<C extends CanceladoGuardado>(cancelados: C[], notas: Map<string, NotaGuardada>) {

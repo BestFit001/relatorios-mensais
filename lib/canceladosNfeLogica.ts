@@ -153,6 +153,8 @@ export interface ItemNota { codigo: string; descricao: string; quantidade: numbe
 export interface NotaTiny {
   id: string; numero: string; serie: string; tipo: string; situacao: number | null; situacaoNome: string; dataEmissao: string; valor: number | null;
   chaveAcesso: string; canal: string; pedidoEcommerce: string; itens: ItemNota[];
+  /** nome do comprador (campo "cliente" da nota), se o Tiny trouxe */
+  cliente?: string;
 }
 
 export type SituacaoNfe = "aprovada" | "cancelada" | "pendente" | "sem_nota";
