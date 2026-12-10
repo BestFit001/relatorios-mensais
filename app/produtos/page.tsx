@@ -1,7 +1,7 @@
 "use client";
 // Tela única de produtos: Novos Cadastros é a base e traz, em sub-abas, a Padronização IA, o Gerador de imagens e o envio ao Tiny por API.
 // Os três usam o mesmo catálogo (tabela padroes_anuncios): a planilha do Tiny gerada em Novos Cadastros alimenta a Padronização, e dali
-// o gerador de imagens e o "Subir ao Tiny (API)" leem o produto, sem repetir dado.
+// o gerador de imagens (com o envio das fotos ao Tiny) leem o produto, sem repetir dado.
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
@@ -12,13 +12,12 @@ import Finalizados from "./Finalizados";
 import { lerSessao } from "../../lib/sessaoUsuario";
 import { acessoTotal } from "../../lib/perfis";
 
-type Secao = "novos" | "padronizacao" | "imagens" | "subir" | "finalizados";
+type Secao = "novos" | "padronizacao" | "imagens" | "finalizados";
 // a permissão de cada sub-aba é a das telas antigas, para não mexer no que cada pessoa já tinha liberado
 const SECOES: { id: Secao; rotulo: string; rota: string }[] = [
   { id: "novos", rotulo: "📝 Novos cadastros", rota: "/produtos" },
   { id: "padronizacao", rotulo: "🧬 Padronização IA", rota: "/padronizacao" },
   { id: "imagens", rotulo: "🖼️ Imagens", rota: "/gerador-imagens" },
-  { id: "subir", rotulo: "🚀 Subir ao Tiny (API)", rota: "/gerador-imagens" },
   { id: "finalizados", rotulo: "✅ Finalizados", rota: "/gerador-imagens" },
 ];
 
@@ -50,7 +49,7 @@ export default function ProdutosUnificado() {
   }
   const avisarCatalogo = () => setCatalogo((c) => c + 1);
   const foi = (s: Secao) => visitadas.includes(s);
-  const noGerador = secao === "imagens" || secao === "subir";
+  const noGerador = secao === "imagens";
 
   return (
     <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
@@ -82,9 +81,9 @@ export default function ProdutosUnificado() {
         {pronto && liberadas.includes("padronizacao") && foi("padronizacao") && (
           <div hidden={secao !== "padronizacao"} data-painel="padronizacao"><Padronizacao embutido recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>
         )}
-        {/* Imagens e Subir ao Tiny dividem o mesmo gerador: as fotos e as imagens geradas aparecem no envio sem subir de novo */}
-        {pronto && (foi("imagens") || foi("subir")) && (liberadas.includes("imagens") || liberadas.includes("subir")) && (
-          <div hidden={!noGerador} data-painel="gerador"><GeradorImagens embutido modo={secao === "subir" ? "subir" : "imagens"} recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>
+        {/* o gerador de imagens também faz o envio das fotos ao Tiny */}
+        {pronto && foi("imagens") && liberadas.includes("imagens") && (
+          <div hidden={!noGerador} data-painel="gerador"><GeradorImagens embutido modo="imagens" recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>
         )}
         {pronto && liberadas.includes("finalizados") && foi("finalizados") && (
           <div hidden={secao !== "finalizados"} data-painel="finalizados"><Finalizados recarregar={catalogo} onCatalogoAtualizado={avisarCatalogo} /></div>

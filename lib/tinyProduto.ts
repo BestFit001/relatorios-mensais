@@ -1,5 +1,5 @@
 // "Subir produto" do gerador de imagens: monta o cadastro de produto para a API do Tiny (versão 2, produto.incluir) a partir de um produto do
-// catálogo (Padronização IA) + dados preenchidos na tela + URLs das fotos. Só funções puras: a chamada à API fica em app/api/tiny/produto.
+// catálogo (Padronização IA) + dados preenchidos na tela + URLs das fotos. Só funções puras: o envio ao Tiny fica em app/api/tiny-produtos.
 // O mapeamento dos campos segue a API 2 do Tiny e deve ser conferido na primeira chamada real (o retorno do Tiny aponta o campo com problema).
 
 /** Uma variação (filho) do produto: o SKU completo, a grade (Cor, Tamanho...) e o que muda de uma para outra. */

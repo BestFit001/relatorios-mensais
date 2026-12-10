@@ -17,7 +17,6 @@ import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadr
 import { MARCA_PADRAO, TABELA_CATALOGO, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
-import SubirProduto from "./SubirProduto";
 import EnviarImagensTiny from "./EnviarImagensTiny";
 import { variacoesDoCadastro } from "../../lib/tinyProduto";
 import { adotarFotos, baixarFoto, excluirFotosDoBanco, listarFotosDoProduto, salvarFotoNoBanco, type FotoBanco } from "../../lib/bancoImagens";
@@ -125,10 +124,10 @@ function fotoParaRecorte(f: Foto): { base64: string; mime: string } {
   return { base64: b64, mime: "image/jpeg" };
 }
 
-/** Gerador de imagens. `embutido`: sub-aba de Novos Cadastros (sem menu nem moldura). `modo="subir"` mostra o envio ao Tiny por API (usa as fotos e imagens deste gerador). */
-export default function GeradorImagensPage({ embutido = false, modo = "imagens", recarregar = 0, onCatalogoAtualizado }: { embutido?: boolean; modo?: "imagens" | "subir"; recarregar?: number; onCatalogoAtualizado?: () => void }) {
+/** Gerador de imagens. `embutido`: sub-aba de Novos Cadastros (sem menu nem moldura). O envio ao Tiny fica no fim desta tela ("Enviar para o Tiny") e em Novos cadastros ("Enviar ao Tiny (API)"). */
+export default function GeradorImagensPage({ embutido = false, modo = "imagens", recarregar = 0, onCatalogoAtualizado }: { embutido?: boolean; modo?: "imagens"; recarregar?: number; onCatalogoAtualizado?: () => void }) {
   const [abaInterna, setAba] = useState<"gerar" | "padrao">("gerar");
-  const aba: "gerar" | "padrao" | "subir" = modo === "subir" ? "subir" : abaInterna;
+  const aba = abaInterna;
   const [produtos, setProdutos] = useState<ProdutoLista[]>([]);
   const [msg, setMsg] = useState("");
   const [ocupado, setOcupado] = useState("");
@@ -800,7 +799,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         {msg && <div data-gi-msg className="bg-amber-950/40 border border-amber-800/60 text-amber-200 text-sm rounded-xl p-4">{msg}</div>}
         {ocupado && <div data-gi-ocupado className="bg-purple-950/40 border border-purple-800/60 text-purple-200 text-sm rounded-xl p-4">{ocupado}</div>}
 
-        <div hidden={modo === "subir"} className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3">
+        <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3">
           <label className="text-xs text-gray-400 block">Marca</label>
           <div className="flex flex-wrap gap-3 items-center">
             <select data-gi-marca value={marca} onChange={(e) => setMarca(e.target.value)} className={campo + " max-w-xs"}>
@@ -1201,7 +1200,6 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
           </>
         )}
 
-        {aba === "subir" && <SubirProduto supabase={supabase} produtos={produtos} versaoFotos={versaoFotos} salvandoFotos={salvandoFotos} onEnviado={onCatalogoAtualizado} />}
 
         {aba === "padrao" && (
           <div className="space-y-4" data-gi-padrao>

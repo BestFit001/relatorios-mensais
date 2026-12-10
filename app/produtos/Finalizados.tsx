@@ -74,7 +74,7 @@ export default function Finalizados({ recarregar = 0, onCatalogoAtualizado }: { 
   async function reabrir(p: Produto) {
     const { error } = await supabase.from("padroes_anuncios").update({ enviado_tiny_em: null, tiny_id: null }).eq("id", p.id);
     if (error) { setMsg({ ok: false, texto: "Não consegui reabrir: " + error.message }); return; }
-    setMsg({ ok: true, texto: `“${p.titulo}” voltou para a lista da sub-aba Subir ao Tiny.` }); onCatalogoAtualizado?.(); await carregar();
+    setMsg({ ok: true, texto: `“${p.titulo}” saiu de Finalizados. Se precisar reenviar as fotos, use a sub-aba Imagens.` }); onCatalogoAtualizado?.(); await carregar();
   }
 
   const totalFotos = fotos.length, totalBytes = soma(fotos);
@@ -115,7 +115,7 @@ export default function Finalizados({ recarregar = 0, onCatalogoAtualizado }: { 
           </thead>
           <tbody className="divide-y divide-gray-800">
             {carregando ? <tr><td colSpan={5} className="p-6 text-center text-gray-400">Carregando…</td></tr>
-              : visiveis.length === 0 ? <tr><td colSpan={5} className="p-6 text-center text-gray-400" data-fin-vazio>{produtos.length === 0 ? "Nenhum produto finalizado ainda. Os produtos enviados ao Tiny na sub-aba Subir ao Tiny (API) aparecem aqui." : "Nenhum produto com esse filtro."}</td></tr>
+              : visiveis.length === 0 ? <tr><td colSpan={5} className="p-6 text-center text-gray-400" data-fin-vazio>{produtos.length === 0 ? "Nenhum produto finalizado ainda. Os produtos cujas fotos foram enviadas ao Tiny (sub-aba Imagens) aparecem aqui." : "Nenhum produto com esse filtro."}</td></tr>
               : visiveis.map((p) => {
                 const fs = porProduto.get(p.id) || [];
                 return (
