@@ -13,6 +13,8 @@ export interface Adiamento {
   hora_anterior?: string | null;
   nova_data: string;
   nova_hora?: string | null;
+  /** justificativa de por que a entrega não saiu no prazo (obrigatória a partir de dez/2026; linhas antigas não têm) */
+  motivo?: string | null;
   created_at?: string | null;
 }
 type TarefaComLegado = TarefaBase & { titulo?: string; descricao?: string; legado?: boolean | null };
@@ -82,5 +84,14 @@ export function validarNovoPrazo(novaData: string, novaHora: string, exigeHora: 
     if (!/^\d{2}:\d{2}$/.test(novaHora)) return "Escolha o novo horário.";
     if (new Date(`${novaData}T${novaHora}:00-03:00`).getTime() <= agora.getTime()) return "Escolha um horário que ainda não passou.";
   }
+  return null;
+}
+
+/** Justificativa mínima: o analista explica por que a entrega não foi feita no prazo. */
+export const MOTIVO_MIN_CARACTERES = 10;
+export function validarMotivo(motivo: string): string | null {
+  const t = String(motivo || "").replace(/\s+/g, " ").trim();
+  if (!t) return "Explique por que a entrega não foi feita no prazo.";
+  if (t.length < MOTIVO_MIN_CARACTERES) return `Descreva o motivo com um pouco mais de detalhe (mínimo ${MOTIVO_MIN_CARACTERES} caracteres).`;
   return null;
 }

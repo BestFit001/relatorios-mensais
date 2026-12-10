@@ -196,7 +196,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
 
   const carregarPendentesDoBanco = async () => {
     const { data } = await supabase.from("produtos_pendentes").select("*").order("id", { ascending: false });
-    if (data) setDadosPendentes(data);
+    if (data) { setDadosPendentes(data); try { window.dispatchEvent(new Event("bestfit-cadastros-alterados")); } catch { /* ignora */ } }   // o aviso global atualiza o número na hora
   };
 
   const carregarRealizadosDoBanco = async () => {

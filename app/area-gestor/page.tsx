@@ -13,7 +13,9 @@ import { agruparPorAnalista, calcularFaltamPorCanal, chaveCanal, contarEventosPo
 import { carregarParaExclusao } from "../../lib/skusExclusao";
 import { canalDasLivesDoBanco, pedidosDeLive, removerVendasDeLive } from "../../lib/rankingFiltros";
 import { OPCOES_PERIODO, descreverPeriodo, hojeSP, resolverPeriodo, type PeriodoSel, type TipoPeriodo } from "../../lib/periodoRanking";
-import { MIN_FOTOS, aVerificar, montarLinhas, resumirFotos, type FotoLida, type ProdutoTiny } from "../../lib/areaGestor";
+import PrazosEntregas from "./PrazosEntregas";
+import ConfigTarefasAdmin from "../components/ConfigTarefasAdmin";
+import { MIN_FOTOS, aVerificar, agruparPorPai, faltamFotos, montarLinhas, resumirFotos, type FotoLida, type PaiInfo, type ProdutoTiny } from "../../lib/areaGestor";
 
 async function buscarTudo(tabela: string, colunas = "*", filtro?: (q: any) => any): Promise<any[]> {
   const todas: any[] = [];
@@ -55,6 +57,8 @@ export default function AreaGestorPage() {
   const [pronto, setPronto] = useState(false);
   const [permitido, setPermitido] = useState(false);
   const [email, setEmail] = useState("");
+  const [ehAdmin, setEhAdmin] = useState(false);   // criar/editar tarefas continua só com o administrador, como era no Início
+  const [editarTarefaId, setEditarTarefaId] = useState<string | null>(null);   // ?editar=<id>: vem do lápis das tarefas no Início
 
   // ---------------- desempenho dos analistas ----------------
   const [carregando, setCarregando] = useState(true);
@@ -70,6 +74,7 @@ export default function AreaGestorPage() {
   // ---------------- fotos ----------------
   const [produtos, setProdutos] = useState<ProdutoTiny[]>([]);
   const [fotos, setFotos] = useState<FotoLida[]>([]);
+  const [pais, setPais] = useState<Map<string, PaiInfo>>(() => new Map());
   const [estoqueEm, setEstoqueEm] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<"abaixo" | "nao" | "todos">("abaixo");
   const [busca, setBusca] = useState("");
@@ -82,7 +87,8 @@ export default function AreaGestorPage() {
   useEffect(() => {
     const u = usuario();
     if (!u) { router.push("/login"); return; }
-    setEmail(u.email); setPermitido(acessoTotal(u.perfil) || u.paginas.includes("/area-gestor")); setPronto(true);
+    try { const q = new URLSearchParams(window.location.search); setEditarTarefaId(q.get("editar")); if (q.get("aba") === "tarefas") setTimeout(() => document.querySelector("[data-secao=config-tarefas]")?.scrollIntoView({ block: "start" }), 400); } catch { /* sem query */ }
+    setEhAdmin(acessoTotal(u.perfil)); setEmail(u.email); setPermitido(acessoTotal(u.perfil) || u.paginas.includes("/area-gestor")); setPronto(true);
     try {
       const f = localStorage.getItem("ranking_canais_fora"); if (f !== null) { const v = JSON.parse(f); if (Array.isArray(v)) setFora(new Set(v.filter((x) => typeof x === "string"))); }
       if (localStorage.getItem("ranking_com_lives") === "0") setComLives(false);
@@ -91,11 +97,13 @@ export default function AreaGestorPage() {
   }, []);
 
   async function lerFotos() {
-    const [p, f] = await Promise.all([
-      buscarTudo("best_produtos", "id,sku,nome,situacao,tipo_variacao,estoque_saldo,estoque_em", (q) => q.eq("situacao", "A").gt("estoque_saldo", 0)),
+    const [p, f, pa] = await Promise.all([
+      buscarTudo("best_produtos", "id,sku,nome,situacao,tipo_variacao,id_pai,estoque_saldo,estoque_em", (q) => q.eq("situacao", "A").gt("estoque_saldo", 0)),
       buscarTudo("fotos_tiny", "id,qtd_fotos,verificado_em"),
+      buscarTudo("best_produtos", "id,sku,nome", (q) => q.eq("tipo_variacao", "P")),
     ]);
     setProdutos(p as ProdutoTiny[]); setFotos(f as FotoLida[]);
+    setPais(new Map((pa as any[]).map((x) => [String(x.id), { id: String(x.id), sku: String(x.sku || ""), nome: String(x.nome || "") }])));
     setEstoqueEm(p.reduce((m: string, x: any) => ((x.estoque_em || "") > m ? x.estoque_em : m), "") || null);
   }
 
@@ -154,13 +162,13 @@ export default function AreaGestorPage() {
   // ---------------- fotos: lista e verificação ----------------
   const linhas = useMemo(() => montarLinhas(produtos, fotos), [produtos, fotos]);
   const res = useMemo(() => resumirFotos(linhas), [linhas]);
-  const visiveis = useMemo(() => {
+  // a lista é por produto pai: a busca também acha o pai (mostra todos os filhos que passam no filtro)
+  const grupos = useMemo(() => {
     const q = busca.trim().toLowerCase();
-    return linhas
-      .filter((l) => (filtro === "abaixo" ? l.qtd !== null && l.qtd < MIN_FOTOS : filtro === "nao" ? l.qtd === null : true))
-      .filter((l) => !q || l.sku.toLowerCase().includes(q) || l.nome.toLowerCase().includes(q))
-      .sort((a, b) => (a.qtd ?? 99) - (b.qtd ?? 99) || b.estoque - a.estoque || a.sku.localeCompare(b.sku));
-  }, [linhas, filtro, busca]);
+    const base = linhas.filter((l) => (filtro === "abaixo" ? l.qtd !== null && l.qtd < MIN_FOTOS : filtro === "nao" ? l.qtd === null : true));
+    const filtradas = q ? base.filter((l) => { const p = l.idPai ? pais.get(l.idPai) : undefined; return l.sku.toLowerCase().includes(q) || l.nome.toLowerCase().includes(q) || !!p && (p.sku.toLowerCase().includes(q) || p.nome.toLowerCase().includes(q)); }) : base;
+    return agruparPorPai(filtradas, pais);
+  }, [linhas, filtro, busca, pais]);
 
   async function verificar(modo: "pendentes" | "abaixo") {
     setRodando(true); parar.current = false; setAviso(null);
@@ -190,7 +198,7 @@ export default function AreaGestorPage() {
   }
 
   function baixarExcel() {
-    const dados = visiveis.map((l) => ({ SKU: l.sku, Produto: l.nome, Estoque: l.estoque, "Fotos no Tiny": l.qtd ?? "não verificado", "Lido em": quando(l.verificadoEm) }));
+    const dados = grupos.flatMap((g) => g.filhos.map((l) => ({ "SKU do pai": g.id ? g.sku : "", "Produto pai": g.id ? g.nome : "(produto simples)", SKU: l.sku, Produto: l.nome, Estoque: l.estoque, "Fotos no Tiny": l.qtd ?? "não verificado", "Fotos faltantes": faltamFotos(l) ?? "não verificado", "Lido em": quando(l.verificadoEm) })));
     const ws = XLSX.utils.json_to_sheet(dados); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fotos");
     XLSX.writeFile(wb, `fotos_tiny_${hoje}.xlsx`);
   }
@@ -266,6 +274,12 @@ export default function AreaGestorPage() {
             <p className="text-[11px] text-slate-500">Os números são os mesmos do Ranking e respeitam o que está escolhido lá (canais de fora, TikTok com ou sem lives). “Faltam cadastrar” é a posição de hoje, não varia com o período.</p>
           </section>
 
+          {/* ---------- entregas no prazo x atrasos ---------- */}
+          <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
+
+          {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
+          {ehAdmin && <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />}
+
           {/* ---------- fotos ---------- */}
           <section className="space-y-4" data-secao="fotos">
             <div className="flex flex-wrap items-center gap-3">
@@ -288,27 +302,37 @@ export default function AreaGestorPage() {
                 <option value="abaixo">Só com menos de {MIN_FOTOS} fotos</option><option value="nao">Ainda sem leitura</option><option value="todos">Todos com estoque</option>
               </select>
               <input data-busca-fotos value={busca} onChange={(e) => { setBusca(e.target.value); setMostrar(100); }} placeholder="Buscar por SKU ou nome" className={campo + " w-64 cursor-text"} />
-              <span className="text-xs text-slate-400" data-qtd-lista>{num(visiveis.length)} produto(s)</span>
-              <button type="button" data-baixar-fotos disabled={!visiveis.length} onClick={baixarExcel} className="ml-auto px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-40">⬇️ Baixar Excel</button>
+              <span className="text-xs text-slate-400" data-qtd-lista>{num(grupos.filter((g) => g.id).length)} pai(s) · {num(grupos.reduce((a, g) => a + g.filhos.length, 0))} SKU(s) · {num(grupos.reduce((a, g) => a + g.faltam, 0))} foto(s) faltando</span>
+              <button type="button" data-baixar-fotos disabled={!grupos.length} onClick={baixarExcel} className="ml-auto px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-40">⬇️ Baixar Excel</button>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-slate-800">
-              <table className="w-full" data-tabela-fotos>
-                <thead className="bg-slate-900"><tr><th className={th + " !text-left"}>SKU</th><th className={th + " !text-left"}>Produto</th><th className={th}>Estoque</th><th className={th}>Fotos</th><th className={th}>Lido em</th></tr></thead>
-                <tbody className="divide-y divide-slate-800">
-                  {visiveis.slice(0, mostrar).map((l) => (
-                    <tr key={l.id} data-foto-sku={l.sku}>
-                      <td className="px-3 py-2 text-xs font-mono text-slate-200">{l.sku}</td><td className="px-3 py-2 text-xs text-slate-300">{l.nome}</td>
-                      <td className={td}>{num(l.estoque)}</td>
-                      <td className={td + (l.qtd === null ? " text-slate-500" : l.qtd === 0 ? " text-rose-400 font-bold" : l.qtd < MIN_FOTOS ? " text-amber-300 font-bold" : " text-emerald-300")} data-qtd-fotos>{l.qtd === null ? "—" : l.qtd}</td>
-                      <td className="px-3 py-2 text-right text-[11px] text-slate-500">{quando(l.verificadoEm)}</td>
-                    </tr>
-                  ))}
-                  {!visiveis.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-500">{filtro === "abaixo" && res.verificados === 0 ? "Ainda não li nenhum produto no Tiny. Clique em “Verificar fotos”." : "Nenhum produto neste filtro."}</td></tr>}
-                </tbody>
-              </table>
+            <div className="space-y-3" data-lista-pais>
+              {grupos.slice(0, mostrar).map((g) => (
+                <div key={g.id || "simples"} data-pai={g.id ? g.sku : "simples"} className="rounded-xl border border-slate-800 overflow-hidden">
+                  <div className="bg-slate-900 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="text-xs font-mono text-indigo-300">{g.id ? g.sku : "—"}</span>
+                    <span className="text-sm font-semibold text-white">{g.nome}</span>
+                    <span className="text-[11px] text-slate-400 ml-auto" data-resumo-pai>{num(g.filhos.length)} {g.id ? (g.filhos.length === 1 ? "variação" : "variações") : "produto(s)"} com estoque · {g.faltam > 0 ? <b className="text-amber-300" data-faltam-pai>faltam {num(g.faltam)} foto(s) em {num(g.abaixo)}</b> : <span className="text-emerald-300" data-faltam-pai>sem fotos faltando</span>}{g.naoLidos > 0 && <span className="text-slate-500"> · {num(g.naoLidos)} sem leitura</span>}</span>
+                  </div>
+                  <table className="w-full" data-tabela-fotos>
+                    <thead><tr><th className={th + " !text-left"}>SKU</th><th className={th + " !text-left"}>{g.id ? "Variação" : "Produto"}</th><th className={th}>Estoque</th><th className={th}>Fotos</th><th className={th}>Faltam</th><th className={th}>Lido em</th></tr></thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {g.filhos.map((l) => { const f = faltamFotos(l); return (
+                        <tr key={l.id} data-foto-sku={l.sku}>
+                          <td className="px-3 py-2 text-xs font-mono text-slate-200">{l.sku}</td><td className="px-3 py-2 text-xs text-slate-300">{l.nome}</td>
+                          <td className={td}>{num(l.estoque)}</td>
+                          <td className={td + (l.qtd === null ? " text-slate-500" : l.qtd === 0 ? " text-rose-400 font-bold" : l.qtd < MIN_FOTOS ? " text-amber-300 font-bold" : " text-emerald-300")} data-qtd-fotos>{l.qtd === null ? "—" : l.qtd}</td>
+                          <td className={td + (f ? " text-amber-300 font-bold" : " text-slate-500")} data-faltam-fotos>{f === null ? "—" : f}</td>
+                          <td className="px-3 py-2 text-right text-[11px] text-slate-500">{quando(l.verificadoEm)}</td>
+                        </tr>
+                      ); })}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+              {!grupos.length && <p className="rounded-xl border border-slate-800 px-3 py-6 text-center text-xs text-slate-500">{filtro === "abaixo" && res.verificados === 0 ? "Ainda não li nenhum produto no Tiny. Clique em “Verificar fotos”." : "Nenhum produto neste filtro."}</p>}
             </div>
-            {visiveis.length > mostrar && <button type="button" data-mais onClick={() => setMostrar((m) => m + 200)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">Mostrar mais ({num(visiveis.length - mostrar)})</button>}
-            <p className="text-[11px] text-slate-500">Entram só produtos ativos e com estoque (o produto “pai” de variações não entra: o estoque fica em cada variação). A contagem é de fotos anexadas ao SKU no Tiny e fica guardada; use “Reverificar” depois de subir fotos.</p>
+            {grupos.length > mostrar && <button type="button" data-mais onClick={() => setMostrar((m) => m + 100)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">Mostrar mais ({num(grupos.length - mostrar)} produtos pai)</button>}
+            <p className="text-[11px] text-slate-500">Entram só produtos ativos e com estoque, agrupados pelo produto pai (o pai em si não é contado: o estoque fica em cada variação). “Faltam” é quanto falta para chegar a {MIN_FOTOS} fotos. A contagem é de fotos anexadas ao SKU no Tiny e fica guardada; use “Reverificar” depois de subir fotos.</p>
           </section>
         </>)}
       </div>

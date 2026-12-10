@@ -12,7 +12,7 @@ import {
   textoAntecedencia, hhmm, diferencaDias, DIAS_SEMANA, inicioCiclo, ocorreNoDia, addDias, diaDaSemana, type Conclusao,
 } from "../../lib/tarefas";
 import { nomeFeriado, feriadosExtras, diaUtilAPartirDe } from "../../lib/diasUteis";
-import { carregarFeriadosExtras, salvarFeriadosExtras } from "../../lib/diasUteisDb";
+import { carregarFeriadosExtras } from "../../lib/diasUteisDb";
 import { compartilharNoChat } from "../../lib/chatCliente";
 import { nomeDeExibicao, useNomes } from "../../lib/nomes";
 import { registrarPush, temAssinaturaAtiva, suportaPush } from "../../lib/push";
@@ -85,10 +85,6 @@ export default function InicioPage() {
 
   const [mesModo, setMesModo] = useState<"atual" | "anterior">("atual");
   const [analistaFiltro, setAnalistaFiltro] = useState("TODOS");
-  const [painelAdmin, setPainelAdmin] = useState(false);
-  const [feriadosTexto, setFeriadosTexto] = useState("");      // feriados extras das tarefas cíclicas (texto salvo)
-  const [feriadosRascunho, setFeriadosRascunho] = useState<string | null>(null);
-  const [feriadosMsg, setFeriadosMsg] = useState("");
   // Olhinho "Ocultar informações": esconde faturamento, metas, % líquido e os cards dos canais (sobram só notificações e tarefas)
   const [ocultarInfo, setOcultarInfo] = useState(false);
   useEffect(() => { try { setOcultarInfo(localStorage.getItem("inicio_ocultar_info") === "1"); } catch { /* sem armazenamento */ } }, []);
@@ -116,23 +112,11 @@ export default function InicioPage() {
   const [qtdPromoVisivel, setQtdPromoVisivel] = useState(100);
   const [verMarcados, setVerMarcados] = useState(false);
   const [erroPromo, setErroPromo] = useState("");
-  const tarefaVazia = {
-    titulo: "", descricao: "", prioridade: "Média",
-    tipo: "prazo" as "prazo" | "ciclica",
-    data_entrega: "", hora_entrega: "",
-    ciclo: "diaria" as "diaria" | "semanal" | "mensal", ciclo_dia_semana: 1,
-    responsaveis: [] as string[],
-    avisoValor: "5", avisoUnidade: "1" as "1" | "60" | "1440",   // minutos / horas / dias
-  };
-  const [novaTarefa, setNovaTarefa] = useState(tarefaVazia);
-  const [arquivosNovos, setArquivosNovos] = useState<File[]>([]);
-  const [editandoId, setEditandoId] = useState<number | string | null>(null);
   const [subAbaTarefas, setSubAbaTarefas] = useState<"lista" | "calendario">("lista");
   const [mesCal, setMesCal] = useState(() => agoraSP().data.slice(0, 7));   // YYYY-MM exibido no calendário
   const [diaSel, setDiaSel] = useState<string | null>(null);                  // dia aberto (lista completa)
   const [temPush, setTemPush] = useState(false);                              // este navegador recebe alertas com o sistema fechado
   const [msgPush, setMsgPush] = useState("");
-  const [salvando, setSalvando] = useState(false);
   // "Agora" renovado a cada 30 s: faz a tarefa virar "atrasada" e dispara os alertas sem precisar recarregar
   const [agora, setAgora] = useState(() => new Date());
   useEffect(() => { const i = setInterval(() => setAgora(new Date()), 30000); return () => clearInterval(i); }, []);
@@ -290,7 +274,7 @@ export default function InicioPage() {
     ]);
     if (m.error || t.error || c.error || a.error) { setFaltaMigration(true); return; }
     setFaltaMigration(false);
-    setFeriadosTexto(await carregarFeriadosExtras(supabase));   // antes das tarefas: o cálculo de dias úteis já usa os feriados extras
+    await carregarFeriadosExtras(supabase);   // antes das tarefas: o cálculo de dias úteis já usa os feriados extras
     setMapeamentos(m.data || []);
     // linhas antigas repetidas (uma por analista) ficam escondidas: a tarefa agora é uma só, com vários responsáveis
     setTarefas((t.data || []).filter((x: any) => !x.legado).map((x: any) => ({ ...x, responsaveis: (x.responsaveis || []).map((e: string) => String(e).trim().toLowerCase()) })));
@@ -423,103 +407,8 @@ export default function InicioPage() {
     setConclusoes((prev) => prev.filter((c) => String(c.tarefa_id) !== String(t.id)));
   };
 
-  const alternarResponsavelNovo = (email: string) =>
-    setNovaTarefa((n) => ({ ...n, responsaveis: n.responsaveis.includes(email) ? n.responsaveis.filter((e) => e !== email) : [...n.responsaveis, email] }));
-  const selecionarTodosAnalistas = () => {
-    const comCanais = new Set(mapeamentos.map((m: any) => String(m.email).trim().toLowerCase()));
-    const alvo = analistasNaoAdmin.filter((a) => comCanais.has(a.email));
-    setNovaTarefa((n) => ({ ...n, responsaveis: (alvo.length ? alvo : analistasNaoAdmin).map((a) => a.email) }));
-  };
-
-  const TIPOS_ANEXO = ".xlsx,.xls,.csv,.txt,.pdf,.doc,.docx,.png,.jpg,.jpeg";
-  const LIMITE_ANEXO_MB = 10;
-  const escolherArquivos = (lista: FileList | null) => {
-    if (!lista) return;
-    const novos: File[] = [];
-    for (const f of Array.from(lista)) {
-      if (f.size > LIMITE_ANEXO_MB * 1024 * 1024) { alert(`"${f.name}" passa de ${LIMITE_ANEXO_MB} MB e não foi adicionado.`); continue; }
-      novos.push(f);
-    }
-    setArquivosNovos((prev) => [...prev, ...novos]);
-  };
-
-  const iniciarEdicao = (tVista: any) => {
-    const t = tarefas.find((x: any) => String(x.id) === String(tVista.id)) || tVista;   // edita a tarefa original, não a data trocada por um analista
-    const m = Number(t.aviso_minutos) || 0;
-    const unidade: "1" | "60" | "1440" = m > 0 && m % 1440 === 0 ? "1440" : m > 0 && m % 60 === 0 ? "60" : "1";
-    setNovaTarefa({
-      titulo: t.titulo || "", descricao: t.descricao || "", prioridade: t.prioridade || "Média",
-      tipo: ehCiclica(t) ? "ciclica" : "prazo",
-      data_entrega: t.data_entrega ? String(t.data_entrega).slice(0, 10) : "", hora_entrega: hhmm(t.hora_entrega),
-      ciclo: (t.ciclo === "semanal" || t.ciclo === "mensal" ? t.ciclo : "diaria") as "diaria" | "semanal" | "mensal", ciclo_dia_semana: Number.isInteger(t.ciclo_dia_semana) ? Number(t.ciclo_dia_semana) : 1,
-      responsaveis: [...(t.responsaveis || [])],
-      avisoValor: m > 0 ? String(m / Number(unidade)) : "", avisoUnidade: unidade,
-    });
-    setArquivosNovos([]);
-    setEditandoId(t.id);
-    setPainelAdmin(true);
-    if (typeof window !== "undefined") setTimeout(() => document.querySelector("[data-form-tarefa]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-  };
-  const cancelarEdicao = () => { setEditandoId(null); setNovaTarefa(tarefaVazia); setArquivosNovos([]); };
-
-  const removerAnexo = async (a: any) => {
-    if (!confirm(`Remover o anexo "${a.nome}"?`)) return;
-    await supabase.storage.from("anexos").remove([a.caminho]);
-    const { error } = await supabase.from("home_tarefas_anexos").delete().eq("id", a.id);
-    if (error) return alert("Erro ao remover o anexo: " + error.message);
-    setAnexos((prev) => prev.filter((x: any) => x.id !== a.id));
-  };
-
-  const criarTarefa = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin) return;
-    const n = novaTarefa;
-    const titulo = n.titulo.trim();
-    if (!titulo) return;
-    if (n.responsaveis.length === 0) return alert("Escolha pelo menos um responsável.");
-    if (n.tipo === "prazo" && !n.data_entrega) return alert("Informe a data de entrega ou escolha “Cíclica”.");
-    const avisoNum = Number(String(n.avisoValor).replace(",", "."));
-    const temAviso = n.hora_entrega && n.avisoValor !== "" && avisoNum > 0;
-    const aviso = temAviso ? Math.round(avisoNum * Number(n.avisoUnidade)) : null;
-
-    setSalvando(true);
-    const linha: any = {
-      titulo, descricao: n.descricao.trim(), prioridade: n.prioridade, tipo: n.tipo,
-      ciclo: n.tipo === "ciclica" ? n.ciclo : null,
-      ciclo_dia_semana: n.tipo === "ciclica" && n.ciclo === "semanal" ? n.ciclo_dia_semana : null,
-      data_entrega: n.tipo === "prazo" ? n.data_entrega : null,
-      hora_entrega: n.hora_entrega || null, aviso_minutos: aviso,
-      responsaveis: n.responsaveis, responsavel_email: n.responsaveis[0],
-    };
-    let tarefaId: number | string;
-    if (editandoId !== null) {
-      const { error } = await supabase.from("home_tarefas").update(linha).eq("id", editandoId);
-      if (error) { setSalvando(false); return alert("Erro ao salvar a tarefa: " + error.message); }
-      tarefaId = editandoId;
-    } else {
-      const { data: criada, error } = await supabase.from("home_tarefas").insert({ ...linha, criado_por: usuario?.email, concluida: false }).select().single();
-      if (error || !criada) { setSalvando(false); return alert("Erro ao criar a tarefa (a migração 20261104170000 já foi executada?): " + (error?.message || "")); }
-      tarefaId = criada.id;
-    }
-
-    // anexos: sobe cada arquivo para o bucket "anexos" (pasta tarefas/<id>/) e registra na tabela
-    const falhas: string[] = [];
-    for (const f of arquivosNovos) {
-      const seguro = f.name.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9._-]+/g, "_");
-      const caminho = `tarefas/${tarefaId}/${Date.now()}_${seguro}`;
-      const up = await supabase.storage.from("anexos").upload(caminho, f, { upsert: false, contentType: f.type || undefined });
-      if (up.error) { falhas.push(`${f.name}: ${up.error.message}`); continue; }
-      const { error: eAnexo } = await supabase.from("home_tarefas_anexos").insert({ tarefa_id: tarefaId, nome: f.name, caminho, tamanho: f.size, mime: f.type || null, enviado_por: usuario?.email });
-      if (eAnexo) falhas.push(`${f.name}: ${eAnexo.message}`);
-    }
-    setSalvando(false);
-    if (falhas.length) alert("A tarefa foi salva, mas houve problema com o(s) anexo(s):\n" + falhas.join("\n"));
-    if (editandoId !== null) { setEditandoId(null); setNovaTarefa(tarefaVazia); }
-    else setNovaTarefa({ ...tarefaVazia, responsaveis: n.responsaveis, tipo: n.tipo });
-    setArquivosNovos([]);
-    await carregarHome();
-    setAba("andamento"); setPagina(1);
-  };
+  // criar/editar tarefas agora é na Área do gestor; o lápis leva direto para a tarefa certa
+  const iniciarEdicao = (tVista: any) => router.push(`/area-gestor?aba=tarefas&editar=${encodeURIComponent(String(tVista.id))}`);
 
   const urlAnexo = (a: any) => supabase.storage.from("anexos").getPublicUrl(a.caminho, { download: a.nome }).data.publicUrl;
   const tamanhoLegivel = (b?: number | null) => (!b ? "" : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
@@ -554,18 +443,6 @@ export default function InicioPage() {
 
   // Pop-up + som + notificação do Windows ao chegar no horário de aviso: ver app/components/AlertaTarefasGlobal.tsx (vale em todas as páginas e abas)
   const testarPopup = () => window.dispatchEvent(new Event("bestfit-testar-alerta"));
-
-  const alternarCanalDoAnalista = async (email: string, canal: string, ativo: boolean) => {
-    if (!isAdmin) return;
-    if (ativo) {
-      const { error } = await supabase.from("home_responsaveis_canais").delete().eq("email", email).eq("canal", canal);
-      if (error) return alert("Erro: " + error.message);
-    } else {
-      const { error } = await supabase.from("home_responsaveis_canais").insert({ email, canal });
-      if (error) return alert("Erro: " + error.message);
-    }
-    await carregarHome();
-  };
 
   // ---- Itens fora de promoção: promoção vencida e sem outra campanha (só das contas que o usuário enxerga)
   const foraPromo = useMemo(
@@ -893,199 +770,12 @@ export default function InicioPage() {
                 <option value="TODOS">Canais de: todos os analistas</option>
                 {analistas.map((a) => <option key={a.email} value={a.email}>Canais de: {nomeDoEmail(a.email)}</option>)}
               </select>
-              <button onClick={() => setPainelAdmin((v) => !v)} className={`ml-auto px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer border transition-all ${painelAdmin ? "bg-cyan-600 border-cyan-400 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:text-white"}`}>
-                ⚙️ Configuração do administrador
+              <button type="button" data-config-admin onClick={() => router.push("/area-gestor?aba=tarefas")} title="Criar e editar tarefas, canais de cada analista e feriados (Área do gestor)" className="ml-auto px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer border transition-all bg-slate-900 border-slate-700 text-slate-300 hover:text-white">
+                ⚙️ Tarefas e configurações (Área do gestor)
               </button>
             </>
           )}
         </div>
-
-        {/* PAINEL DO ADMINISTRADOR */}
-        {isAdmin && painelAdmin && (
-          <div className="mb-8 grid grid-cols-1 xl:grid-cols-2 gap-6">
-            <form onSubmit={criarTarefa} data-form-tarefa className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-black text-cyan-300 uppercase tracking-wider">{editandoId !== null ? "✏️ Editando tarefa" : "➕ Nova tarefa"}</h2>
-                {editandoId !== null && <button type="button" data-cancelar-edicao onClick={cancelarEdicao} className="text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer">✕ Cancelar edição</button>}
-              </div>
-              <input value={novaTarefa.titulo} onChange={(e) => setNovaTarefa({ ...novaTarefa, titulo: e.target.value })} placeholder="Título da tarefa" required className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500" />
-              <textarea value={novaTarefa.descricao} onChange={(e) => setNovaTarefa({ ...novaTarefa, descricao: e.target.value })} placeholder="Descrição / instruções (opcional)" rows={3} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500" />
-
-              {/* Responsáveis: uma tarefa só, com o status de cada pessoa */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase">Responsáveis</label>
-                  <div className="flex gap-3 text-[10px] font-bold">
-                    <button type="button" data-todos-analistas onClick={selecionarTodosAnalistas} className="text-cyan-400 hover:text-cyan-300 cursor-pointer">Todos os analistas</button>
-                    <button type="button" onClick={() => setNovaTarefa({ ...novaTarefa, responsaveis: [] })} className="text-slate-500 hover:text-slate-300 cursor-pointer">Limpar</button>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {analistas.map((a) => {
-                    const on = novaTarefa.responsaveis.includes(a.email);
-                    return (
-                      <button key={a.email} type="button" data-resp={a.email} onClick={() => alternarResponsavelNovo(a.email)}
-                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${on ? "bg-cyan-600 border-cyan-400 text-white" : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>
-                        {on ? "✓ " : ""}{nomeDoEmail(a.email)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Prazo x cíclica */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Tipo da tarefa</label>
-                <div className="flex bg-slate-950 border border-slate-700 rounded-lg p-1 w-fit">
-                  {([["prazo", "📅 Com data de finalização"], ["ciclica", "🔁 Cíclica (renova sozinha)"]] as const).map(([k, nome]) => (
-                    <button key={k} type="button" data-tipo={k} onClick={() => setNovaTarefa({ ...novaTarefa, tipo: k })}
-                      className={`px-4 py-2 rounded-md text-[11px] font-bold cursor-pointer transition-all ${novaTarefa.tipo === k ? "bg-cyan-600 text-white" : "text-slate-400 hover:text-white"}`}>{nome}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Prioridade</label>
-                  <select value={novaTarefa.prioridade} onChange={(e) => setNovaTarefa({ ...novaTarefa, prioridade: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer">
-                    <option>Alta</option><option>Média</option><option>Baixa</option>
-                  </select>
-                </div>
-                {novaTarefa.tipo === "prazo" ? (
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Data de entrega</label>
-                    <input type="date" data-data-entrega value={novaTarefa.data_entrega} onChange={(e) => setNovaTarefa({ ...novaTarefa, data_entrega: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none" />
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Repetir</label>
-                      <select data-ciclo value={novaTarefa.ciclo} onChange={(e) => setNovaTarefa({ ...novaTarefa, ciclo: e.target.value as "diaria" | "semanal" | "mensal" })} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer">
-                        <option value="diaria">Todo dia útil</option>
-                        <option value="semanal">Toda semana</option>
-                        <option value="mensal">Todo mês (1º dia útil)</option>
-                      </select>
-                    </div>
-                    {novaTarefa.ciclo === "semanal" && (
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Renova toda</label>
-                        <select data-dia-semana value={novaTarefa.ciclo_dia_semana} onChange={(e) => setNovaTarefa({ ...novaTarefa, ciclo_dia_semana: Number(e.target.value) })} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer">
-                          {[1, 2, 3, 4, 5, ...([0, 6].includes(novaTarefa.ciclo_dia_semana) ? [novaTarefa.ciclo_dia_semana] : [])].map((d) => <option key={d} value={d}>{DIAS_SEMANA[d]}{d === 0 || d === 6 ? " (passa para o próximo dia útil)" : ""}</option>)}
-                        </select>
-                      </div>
-                    )}
-                  </>
-                )}
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Horário limite (opcional)</label>
-                  <input type="time" data-hora value={novaTarefa.hora_entrega} onChange={(e) => setNovaTarefa({ ...novaTarefa, hora_entrega: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none" />
-                </div>
-              </div>
-              {novaTarefa.tipo === "ciclica" && (
-                <p className="text-[10px] text-slate-500">
-                  {novaTarefa.ciclo === "diaria"
-                    ? "Volta como pendente todo dia útil (segunda a sexta, sem feriados) e vence no próprio dia. Fim de semana e feriado ficam de folga."
-                    : novaTarefa.ciclo === "mensal"
-                      ? "Volta como pendente e é avisada no 1º dia útil de cada mês (e vence nele). Continua pendente até alguém concluir."
-                      : `Volta como pendente toda ${DIAS_SEMANA[novaTarefa.ciclo_dia_semana]} (se for feriado, no próximo dia útil) e vence no último dia útil antes da renovação seguinte.`}
-                </p>
-              )}
-
-              {/* Alerta */}
-              <div className={novaTarefa.hora_entrega ? "" : "opacity-40"}>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">🔔 Avisar na tela do Windows antes do vencimento</label>
-                <div className="flex items-center gap-2">
-                  <input type="number" min="1" data-aviso-valor disabled={!novaTarefa.hora_entrega} value={novaTarefa.avisoValor} onChange={(e) => setNovaTarefa({ ...novaTarefa, avisoValor: e.target.value })} className="w-20 bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none" />
-                  <select data-aviso-unidade disabled={!novaTarefa.hora_entrega} value={novaTarefa.avisoUnidade} onChange={(e) => setNovaTarefa({ ...novaTarefa, avisoUnidade: e.target.value as "1" | "60" | "1440" })} className="bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer">
-                    <option value="1">minutos</option><option value="60">horas</option><option value="1440">dias</option>
-                  </select>
-                  <span className="text-[10px] text-slate-500">{novaTarefa.hora_entrega ? "antes do horário limite (deixe vazio para não avisar)" : "defina o horário limite para ativar o aviso"}</span>
-                </div>
-              </div>
-
-              {/* Anexos */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">📎 Anexos (planilhas, txt, pdf… até {LIMITE_ANEXO_MB} MB cada)</label>
-                <input type="file" multiple data-anexo-input accept={TIPOS_ANEXO} onChange={(e) => { escolherArquivos(e.target.files); e.target.value = ""; }}
-                  className="block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-cyan-700 file:text-white file:font-bold cursor-pointer" />
-                {editandoId !== null && anexos.filter((a: any) => String(a.tarefa_id) === String(editandoId)).length > 0 && (
-                  <ul className="mt-2 space-y-1">
-                    {anexos.filter((a: any) => String(a.tarefa_id) === String(editandoId)).map((a: any) => (
-                      <li key={a.id} className="flex items-center justify-between bg-slate-950 border border-cyan-900/40 rounded-lg px-3 py-1.5 text-[11px] text-cyan-200">
-                        <span className="truncate">📎 {a.nome} <span className="text-slate-500">{tamanhoLegivel(a.tamanho)} · já anexado</span></span>
-                        <button type="button" data-remover-anexo onClick={() => removerAnexo(a)} className="text-slate-500 hover:text-rose-400 cursor-pointer ml-3" title="Remover anexo">🗑️</button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {arquivosNovos.length > 0 && (
-                  <ul className="mt-2 space-y-1">
-                    {arquivosNovos.map((f, i) => (
-                      <li key={i} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-[11px] text-slate-300">
-                        <span className="truncate">{f.name} <span className="text-slate-500">{tamanhoLegivel(f.size)}</span></span>
-                        <button type="button" onClick={() => setArquivosNovos((prev) => prev.filter((_, j) => j !== i))} className="text-slate-500 hover:text-rose-400 cursor-pointer ml-3">✕</button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <button type="submit" disabled={salvando || faltaMigration} className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-bold py-2.5 px-6 rounded-lg text-xs uppercase tracking-wider cursor-pointer shadow-lg">
-                {salvando ? "Salvando..." : editandoId !== null ? "Salvar alterações" : "Adicionar tarefa"}
-              </button>
-              <p className="text-[10px] text-slate-500">A tarefa é uma só: cada responsável conclui a sua parte e o status de todos aparece no cartão.</p>
-            </form>
-
-            <div className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl">
-              <h2 className="text-sm font-black text-cyan-300 uppercase tracking-wider mb-1">🧭 Canais de cada analista</h2>
-              <p className="text-[10px] text-slate-500 mb-4">Marque os canais pelos quais cada pessoa é responsável. Cada analista vê só os próprios canais na tela inicial.</p>
-              <div className="space-y-4 max-h-96 overflow-y-auto pr-1">
-                {analistasNaoAdmin.length === 0 && <p className="text-xs text-slate-500">Nenhum analista cadastrado em Admin.</p>}
-                {analistasNaoAdmin.map((a) => {
-                  const meus = canaisDoEmail(a.email);
-                  return (
-                    <div key={a.email}>
-                      <div className="text-xs font-bold text-white mb-1.5">{nomeDoEmail(a.email)} <span className="text-slate-500 font-normal">{a.email}</span></div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {resumo.map((c) => {
-                          const ativo = meus.has(norm(c.canal));
-                          return (
-                            <button key={c.canal} type="button" onClick={() => alternarCanalDoAnalista(a.email, c.canal, ativo)} disabled={faltaMigration}
-                              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${ativo ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>
-                              {ativo ? "✓ " : ""}{c.canal}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div data-feriados-extras className="mt-5 pt-4 border-t border-slate-800">
-                <h3 className="text-xs font-black text-cyan-300 uppercase tracking-wider mb-1">📅 Feriados das tarefas cíclicas</h3>
-                <p className="text-[10px] text-slate-500 mb-2">
-                  As cíclicas só valem de segunda a sexta. Os feriados nacionais já estão no sistema. Inclua aqui o que mais a equipe não trabalha (Carnaval, Corpus Christi, feriado municipal), uma data por linha, como 16/02/2027.
-                </p>
-                <textarea data-feriados-texto rows={3} value={feriadosRascunho ?? feriadosTexto} onChange={(e) => { setFeriadosRascunho(e.target.value); setFeriadosMsg(""); }}
-                  placeholder={"16/02/2027\n17/02/2027"} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500" />
-                <div className="flex items-center gap-3 mt-2">
-                  <button type="button" data-salvar-feriados disabled={feriadosRascunho === null}
-                    onClick={async () => {
-                      const texto = feriadosRascunho ?? "";
-                      const erro = await salvarFeriadosExtras(supabase, texto);
-                      if (erro) { setFeriadosMsg(erro); return; }
-                      setFeriadosTexto(texto.trim()); setFeriadosRascunho(null);
-                      setTarefas((prev) => [...prev]);   // recalcula as tarefas com os novos feriados
-                      setFeriadosMsg(`Salvo: ${feriadosExtras().length} data(s) extra(s) valendo.`);
-                    }}
-                    className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-bold py-1.5 px-4 rounded-lg text-[11px] cursor-pointer">Salvar feriados</button>
-                  {feriadosMsg && <span data-feriados-msg className="text-[11px] text-slate-400">{feriadosMsg}</span>}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {abaInicio === "acompanhamento" && (
           <div className="flex flex-wrap gap-2 mb-6" data-subabas-acompanhamento>
@@ -1129,7 +819,7 @@ export default function InicioPage() {
           <div className="text-xs text-slate-500 mb-8">Calculando a evolução dos canais…</div>
         ) : canaisVisiveis.length === 0 ? (
           <div className="mb-8 bg-slate-900/60 border border-dashed border-slate-700 rounded-2xl p-6 text-xs text-slate-400">
-            {isAdmin ? "Esse analista ainda não tem canais atribuídos. Use “Configuração do administrador” para marcar os canais dele." : "Você ainda não tem canais atribuídos. Peça ao administrador para marcar os seus canais."}
+            {isAdmin ? "Esse analista ainda não tem canais atribuídos. Use a Área do gestor (Tarefas e configurações) para marcar os canais dele." : "Você ainda não tem canais atribuídos. Peça ao administrador para marcar os seus canais."}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-8">

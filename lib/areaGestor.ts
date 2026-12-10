@@ -4,9 +4,9 @@
 /** Mínimo de fotos que cada SKU com estoque deve ter. */
 export const MIN_FOTOS = 5;
 
-export interface ProdutoTiny { id: string; sku: string | null; nome: string | null; situacao: string | null; tipo_variacao: string | null; estoque_saldo: number | null }
+export interface ProdutoTiny { id: string; sku: string | null; nome: string | null; situacao: string | null; tipo_variacao: string | null; estoque_saldo: number | null; id_pai?: string | null }
 export interface FotoLida { id: string; qtd_fotos: number; verificado_em: string }
-export interface LinhaFoto { id: string; sku: string; nome: string; estoque: number; qtd: number | null; verificadoEm: string | null }
+export interface LinhaFoto { id: string; sku: string; nome: string; estoque: number; qtd: number | null; verificadoEm: string | null; idPai: string | null }
 
 /** Produtos que entram na checagem: ativo, saldo > 0 e não pai (tipo "P"). */
 export function produtosComEstoque(produtos: ProdutoTiny[]): ProdutoTiny[] {
@@ -17,7 +17,7 @@ export function montarLinhas(produtos: ProdutoTiny[], fotos: FotoLida[]): LinhaF
   const porId = new Map(fotos.map((f) => [String(f.id), f]));
   return produtosComEstoque(produtos).map((p) => {
     const f = porId.get(String(p.id));
-    return { id: String(p.id), sku: String(p.sku || ""), nome: String(p.nome || ""), estoque: Number(p.estoque_saldo) || 0, qtd: f ? f.qtd_fotos : null, verificadoEm: f ? f.verificado_em : null };
+    return { id: String(p.id), sku: String(p.sku || ""), nome: String(p.nome || ""), estoque: Number(p.estoque_saldo) || 0, qtd: f ? f.qtd_fotos : null, verificadoEm: f ? f.verificado_em : null, idPai: p.id_pai ? String(p.id_pai) : null };
   });
 }
 
@@ -33,4 +33,37 @@ export function resumirFotos(linhas: LinhaFoto[], min = MIN_FOTOS): ResumoFotos 
 /** O que falta ler no Tiny: "pendentes" = nunca lidos; "abaixo" = nunca lidos + os que estavam com menos fotos que o mínimo (para conferir depois de subir fotos). */
 export function aVerificar(linhas: LinhaFoto[], modo: "pendentes" | "abaixo", min = MIN_FOTOS): LinhaFoto[] {
   return linhas.filter((l) => l.qtd === null || (modo === "abaixo" && l.qtd < min));
+}
+
+/** Quantas fotos faltam para chegar ao mínimo (null = ainda não lido no Tiny). */
+export const faltamFotos = (l: LinhaFoto, min = MIN_FOTOS): number | null => (l.qtd === null ? null : Math.max(0, min - l.qtd));
+
+export interface PaiInfo { id: string; sku: string; nome: string }
+export interface GrupoPai {
+  /** id do pai no Tiny; null = grupo dos produtos simples (sem variações) */
+  id: string | null; sku: string; nome: string; filhos: LinhaFoto[];
+  /** soma das fotos que faltam nos filhos já lidos */
+  faltam: number; abaixo: number; naoLidos: number; estoque: number;
+}
+
+/** Agrupa os SKUs com estoque pelo produto pai. Produtos simples ficam todos juntos no último grupo.
+ *  Ordem: quem tem mais fotos faltando primeiro; empate pelo SKU do pai. */
+export function agruparPorPai(linhas: LinhaFoto[], pais: Map<string, PaiInfo>, min = MIN_FOTOS): GrupoPai[] {
+  const m = new Map<string, GrupoPai>();
+  const SEM = "__simples__";
+  for (const l of linhas) {
+    const k = l.idPai || SEM;
+    let g = m.get(k);
+    if (!g) {
+      const info = l.idPai ? pais.get(l.idPai) : undefined;
+      g = { id: l.idPai, sku: l.idPai ? info?.sku || `pai #${l.idPai}` : "", nome: l.idPai ? info?.nome || "(pai não encontrado na base)" : "Produtos simples (sem variações)", filhos: [], faltam: 0, abaixo: 0, naoLidos: 0, estoque: 0 };
+      m.set(k, g);
+    }
+    g.filhos.push(l); g.estoque += l.estoque;
+    const f = faltamFotos(l, min);
+    if (f === null) g.naoLidos++; else if (f > 0) { g.faltam += f; g.abaixo++; }
+  }
+  const lista = Array.from(m.values());
+  lista.forEach((g) => g.filhos.sort((a, b) => (faltamFotos(b, min) ?? -1) - (faltamFotos(a, min) ?? -1) || a.sku.localeCompare(b.sku)));
+  return lista.sort((a, b) => (a.id === null ? 1 : 0) - (b.id === null ? 1 : 0) || b.faltam - a.faltam || a.sku.localeCompare(b.sku));
 }

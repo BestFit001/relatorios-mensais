@@ -6,7 +6,7 @@ import { buscarTudo } from "../../lib/buscarTudo";
 import { supabase } from "../../lib/supabase";
 import { agoraSP, type Conclusao } from "../../lib/tarefas";
 import { tocarAlerta } from "../../lib/som";
-import { JANELA_ADIAMENTO_DIAS, limitesNovaData, tarefasTravando, validarNovoPrazo, type Adiamento } from "../../lib/tarefasVencidas";
+import { JANELA_ADIAMENTO_DIAS, MOTIVO_MIN_CARACTERES, limitesNovaData, tarefasTravando, validarMotivo, validarNovoPrazo, type Adiamento } from "../../lib/tarefasVencidas";
 
 const CANAL = "bestfit-tarefas-adiamentos";
 export const EVENTO_TAREFAS_ALTERADAS = "bestfit-tarefas-alteradas";
@@ -33,7 +33,7 @@ export default function BloqueioTarefaVencida() {
   const [conclusoes, setConclusoes] = useState<Conclusao[]>([]);
   const [adiamentos, setAdiamentos] = useState<Adiamento[]>([]);
   const [agora, setAgora] = useState(() => new Date());
-  const [campos, setCampos] = useState<Record<string, { data: string; hora: string; erro: string; salvando: boolean }>>({});
+  const [campos, setCampos] = useState<Record<string, { data: string; hora: string; motivo: string; erro: string; salvando: boolean }>>({});
   const canalRef = useRef<BroadcastChannel | null>(null);
   const raizRef = useRef<HTMLDivElement | null>(null);
   const tocouRef = useRef(false);
@@ -83,20 +83,20 @@ export default function BloqueioTarefaVencida() {
   }, [aberto, travando.length]);
 
   const { min, max } = limitesNovaData(agora);
-  const campo = (id: string, exigeHora: string | null) => campos[id] || { data: "", hora: exigeHora || "", erro: "", salvando: false };
-  const mudar = (id: string, parte: Partial<{ data: string; hora: string; erro: string; salvando: boolean }>, horaPadrao: string | null) =>
+  const campo = (id: string, exigeHora: string | null) => campos[id] || { data: "", hora: exigeHora || "", motivo: "", erro: "", salvando: false };
+  const mudar = (id: string, parte: Partial<{ data: string; hora: string; motivo: string; erro: string; salvando: boolean }>, horaPadrao: string | null) =>
     setCampos((c) => ({ ...c, [id]: { ...campo(id, horaPadrao), ...c[id], ...parte } }));
 
   async function salvar(item: ReturnType<typeof tarefasTravando>[number]) {
     const id = String(item.tarefa.id);
     const f = campo(id, item.hora);
     const agoraReal = new Date();
-    const erro = validarNovoPrazo(f.data, f.hora, !!item.hora, agoraReal);
+    const erro = validarMotivo(f.motivo) || validarNovoPrazo(f.data, f.hora, !!item.hora, agoraReal);
     if (erro) { mudar(id, { erro }, item.hora); return; }
     mudar(id, { erro: "", salvando: true }, item.hora);
     const linha = {
       tarefa_id: item.tarefa.id, email, data_anterior: item.data, hora_anterior: item.hora,
-      nova_data: f.data, nova_hora: item.hora ? f.hora : null,
+      nova_data: f.data, nova_hora: item.hora ? f.hora : null, motivo: f.motivo.replace(/\s+/g, " ").trim(),
     };
     const { data, error } = await supabase.from("home_tarefas_adiamentos").insert(linha).select().single();
     if (error) { mudar(id, { erro: "Não consegui salvar a nova data: " + error.message, salvando: false }, item.hora); return; }
@@ -116,7 +116,7 @@ export default function BloqueioTarefaVencida() {
               <h2 id="bloqueio-titulo" className="text-lg font-bold text-rose-300">⏰ {travando.length === 1 ? "Tarefa vencida" : `${travando.length} tarefas vencidas`}</h2>
               <p className="text-xs text-slate-300 mt-1">
                 {travando.length === 1 ? "Esta tarefa passou do prazo e ainda não foi concluída." : "Estas tarefas passaram do prazo e ainda não foram concluídas."}{" "}
-                Escolha uma nova data para a entrega (de hoje até {dataBR(max)}, no máximo {JANELA_ADIAMENTO_DIAS} dias) para liberar o aplicativo.
+                Explique o motivo e escolha uma nova data para a entrega (de hoje até {dataBR(max)}, no máximo {JANELA_ADIAMENTO_DIAS} dias) para liberar o aplicativo.
               </p>
             </div>
             {travando.map((item) => {
@@ -129,6 +129,12 @@ export default function BloqueioTarefaVencida() {
                     {item.tarefa.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line line-clamp-4">{item.tarefa.descricao}</div>}
                     <div className="text-[11px] text-rose-300 font-bold mt-1">Prazo era {dataBR(item.data)}{item.hora ? ` às ${item.hora}` : ""} · {haQuanto(item.data, item.hora, agora)}</div>
                   </div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase">Por que não foi feita no prazo? (obrigatório)
+                    <textarea data-bloqueio-motivo rows={2} maxLength={400} value={f.motivo} onChange={(e) => mudar(id, { motivo: e.target.value, erro: "" }, item.hora)}
+                      placeholder="Ex.: aguardando retorno do fornecedor; a planilha chegou depois do prazo…"
+                      className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none normal-case font-normal" />
+                    <span className="text-[10px] text-slate-500 normal-case font-normal">Mínimo {MOTIVO_MIN_CARACTERES} caracteres. O gestor vê esta justificativa.</span>
+                  </label>
                   <div className="flex flex-wrap items-end gap-3">
                     <label className="text-[10px] font-bold text-slate-400 uppercase">Nova data
                       <input data-bloqueio-data type="date" min={min} max={max} value={f.data} onChange={(e) => mudar(id, { data: e.target.value, erro: "" }, item.hora)}

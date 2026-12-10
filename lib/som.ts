@@ -51,3 +51,12 @@ export function tocarMensagem() {
     nota(c, 988, inicio + 0.16, 0.45, 0.3);
   });
 }
+
+/** Aviso de novos cadastros pendentes: um "plim" curto e suave, uma vez só (não repete e não é o alarme das tarefas). */
+export function tocarCadastro() {
+  quandoPronto((c) => {
+    const inicio = c.currentTime + 0.03;
+    nota(c, 784, inicio, 0.22, 0.2);
+    nota(c, 1047, inicio + 0.13, 0.34, 0.2);
+  });
+}

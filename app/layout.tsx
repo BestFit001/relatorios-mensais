@@ -9,6 +9,7 @@ import "./globals.css";
 import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
 import BloqueioTarefaVencida from "./components/BloqueioTarefaVencida";
 import AvisoConstrucao from "./components/AvisoConstrucao";
+import AvisoNovosCadastros from "./components/AvisoNovosCadastros";
 import ChatInterno from "./components/ChatInterno";
 import EscolherAvatar from "./components/EscolherAvatar";
 import PainelTarefas from "./components/PainelTarefas";
@@ -43,6 +44,7 @@ export default function RootLayout({
         <EscolherAvatar />
         <SessaoSync />
         <BloqueioTarefaVencida />
+        <AvisoNovosCadastros />
       </body>
     </html>
   );
