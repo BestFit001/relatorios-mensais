@@ -57,7 +57,6 @@ export default function AreaGestorPage() {
   const [pronto, setPronto] = useState(false);
   const [permitido, setPermitido] = useState(false);
   const [email, setEmail] = useState("");
-  const [ehAdmin, setEhAdmin] = useState(false);   // criar/editar tarefas continua só com o administrador, como era no Início
   const [editarTarefaId, setEditarTarefaId] = useState<string | null>(null);   // ?editar=<id>: vem do lápis das tarefas no Início
 
   // ---------------- desempenho dos analistas ----------------
@@ -88,7 +87,7 @@ export default function AreaGestorPage() {
     const u = usuario();
     if (!u) { router.push("/login"); return; }
     try { const q = new URLSearchParams(window.location.search); setEditarTarefaId(q.get("editar")); if (q.get("aba") === "tarefas") setTimeout(() => document.querySelector("[data-secao=config-tarefas]")?.scrollIntoView({ block: "start" }), 400); } catch { /* sem query */ }
-    setEhAdmin(acessoTotal(u.perfil)); setEmail(u.email); setPermitido(acessoTotal(u.perfil) || u.paginas.includes("/area-gestor")); setPronto(true);
+    setEmail(u.email); setPermitido(acessoTotal(u.perfil)); setPronto(true);   // só administradores (acesso total)
     try {
       const f = localStorage.getItem("ranking_canais_fora"); if (f !== null) { const v = JSON.parse(f); if (Array.isArray(v)) setFora(new Set(v.filter((x) => typeof x === "string"))); }
       if (localStorage.getItem("ranking_com_lives") === "0") setComLives(false);
@@ -221,7 +220,7 @@ export default function AreaGestorPage() {
           <Navbar />
         </div>
 
-        {!permitido ? <p className="text-sm text-amber-300" data-sem-acesso>Você não tem acesso à Área do gestor. Peça a liberação ao administrador.</p> : (<>
+        {!permitido ? <p className="text-sm text-amber-300" data-sem-acesso>A Área do gestor é exclusiva dos administradores.</p> : (<>
           {/* ---------- desempenho ---------- */}
           <section className="space-y-4" data-secao="desempenho">
             <div className="flex flex-wrap items-end gap-3">
@@ -278,7 +277,7 @@ export default function AreaGestorPage() {
           <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
 
           {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
-          {ehAdmin && <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />}
+          <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
 
           {/* ---------- fotos ---------- */}
           <section className="space-y-4" data-secao="fotos">

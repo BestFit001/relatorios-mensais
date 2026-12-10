@@ -21,6 +21,9 @@ export interface RotaMenu {
 }
 export interface SecaoMenu { titulo: string; icone: string; /** false = a aba fica solta no menu, sem submenu */ submenu: boolean; rotas: RotaMenu[] }
 
+/** A Área do gestor (/area-gestor) é a 1ª aba do menu e só abre para administradores (perfis de acesso total); não é uma permissão que se marca no Painel Admin. */
+export const ROTA_AREA_GESTOR: RotaMenu = { id: "/area-gestor", nome: "Área do gestor" };
+
 /** O Início (/inicio) aparece para qualquer usuário logado; não depende de permissão. */
 export const ROTA_INICIO: RotaMenu = { id: "/inicio", nome: "Início" };
 
@@ -76,7 +79,6 @@ export const SECOES_MENU: SecaoMenu[] = [
   { titulo: "Gestão", icone: "📅", submenu: true, rotas: [
     { id: "/agenda", nome: "Agenda", porAgenda: true },
     { id: "/kpi", nome: "KPIs e variável" },
-    { id: "/area-gestor", nome: "Área do gestor" },
   ] },
   { titulo: "Configurações", icone: "⚙️", submenu: true, rotas: [
     { id: "/regras", nome: "Regras Gerais" },

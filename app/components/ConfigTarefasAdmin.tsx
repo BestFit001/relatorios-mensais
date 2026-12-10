@@ -43,6 +43,15 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
   const [salvando, setSalvando] = useState(false);
   const [carregado, setCarregado] = useState(false);
   const [editarAplicado, setEditarAplicado] = useState(false);
+  // começa minimizado (como as seções do Painel Admin); a escolha fica guardada neste navegador. Abre sozinho ao vir do lápis do Início.
+  const [aberta, setAberta] = useState(false);
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem("gestor_secao_config_tarefas"); if (v === "1") setAberta(true);
+      if (editarId || new URLSearchParams(window.location.search).get("editar")) setAberta(true);
+    } catch { /* sem storage: fica minimizado */ }
+  }, [editarId]);
+  const alternar = () => { const n = !aberta; setAberta(n); try { localStorage.setItem("gestor_secao_config_tarefas", n ? "1" : "0"); } catch { /* ok */ } };
 
   const carregar = async () => {
     const [m, t, a] = await Promise.all([
@@ -210,11 +219,18 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
   };
 
   return (
-    <section className="space-y-4" data-secao="config-tarefas">
-      <div>
-        <h2 className="text-lg font-bold text-indigo-300">Tarefas e configurações do administrador</h2>
-        <p className="text-xs text-slate-400">Tudo o que for salvo aqui aparece para os analistas na aba Início.</p>
+    <section className="space-y-4" data-secao="config-tarefas" data-aberta={aberta ? "1" : "0"}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-indigo-300">Tarefas e configurações do administrador</h2>
+          <p className="text-xs text-slate-400">Tudo o que for salvo aqui aparece para os analistas na aba Início.{!aberta && carregado ? ` ${tarefas.length} tarefa(s) cadastrada(s).` : ""}</p>
+        </div>
+        <button type="button" data-secao-alternar="config-tarefas" aria-expanded={aberta} onClick={alternar}
+          className="shrink-0 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-[11px] font-bold py-1.5 px-3 rounded-lg cursor-pointer">
+          {aberta ? "Ocultar" : "Mostrar"}
+        </button>
       </div>
+      <div hidden={!aberta} className="space-y-4" data-conteudo-config-tarefas>
       {faltaMigration && <div className="bg-amber-950/30 border border-amber-800/50 text-amber-200 text-xs rounded-xl p-4">⚠️ As tabelas da tela inicial ainda não existem no banco. Execute o SQL <strong>20261104150000_tela_inicial.sql</strong> no Supabase.</div>}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" data-painel-admin>
               <form onSubmit={criarTarefa} data-form-tarefa className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl space-y-3">
@@ -414,6 +430,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
             </div>
           ))}
         </div>
+      </div>
       </div>
     </section>
   );

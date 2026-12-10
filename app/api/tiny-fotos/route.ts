@@ -16,13 +16,13 @@ const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status });
 const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const ESPACO_MS = 2100, ORCAMENTO_MS = 40000;
 
-/** Quem tem a Área do gestor (e os administradores) pode ler as fotos. */
+/** Só administradores (acesso total) leem as fotos: a Área do gestor é só deles. */
 async function pode(email: any): Promise<boolean> {
   const e = String(email || "").trim().toLowerCase();
   if (!e) return false;
-  const { data } = await supabase.from("usuarios_permissoes").select("email,perfil,paginas_permitidas").ilike("email", e).limit(1);
+  const { data } = await supabase.from("usuarios_permissoes").select("email,perfil").ilike("email", e).limit(1);
   const u = (data as any[])?.[0];
-  return !!u && (acessoTotal(u.perfil) || (Array.isArray(u.paginas_permitidas) && u.paginas_permitidas.includes("/area-gestor")));
+  return !!u && acessoTotal(u.perfil);
 }
 
 async function lerTudo(tabela: string, colunas: string, filtro?: (q: any) => any): Promise<any[]> {

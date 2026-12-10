@@ -13,7 +13,7 @@ import { EVENTO_PEDIR_ATUALIZACAO, EVENTO_SESSAO_ATUALIZADA } from "@/lib/sessao
 import Avatar from "./Avatar";
 import { abrirEscolhaDeAvatar } from "./EscolherAvatar";
 import {
-  BarChart3, CalendarDays, ChevronDown, Circle, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
+  BarChart3, CalendarDays, ChevronDown, Circle, Compass, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
   RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 
@@ -259,6 +259,14 @@ export default function Navbar() {
         <nav className="hub-nav">
           {!sidebarAberta && (
             <button onClick={toggleSidebar} className="hub-item" title="Expandir menu" aria-label="Expandir menu" style={{ marginBottom: 4 }}><PanelLeftOpen size={18} /></button>
+          )}
+
+          {/* ÁREA DO GESTOR: 1ª aba do menu, só para administradores (acesso total) */}
+          {acessoTotal(perfilUsuario) && (
+            <Link href="/area-gestor" title="Área do gestor" className="hub-item" data-ativo={pathname === "/area-gestor"} data-menu-area-gestor>
+              <Compass size={18} />
+              {sidebarAberta && <span className="hub-rotulo">Área do gestor</span>}
+            </Link>
           )}
 
           {/* INÍCIO (tela principal: canais, notificações e tarefas) — liberado para todos os usuários logados */}
