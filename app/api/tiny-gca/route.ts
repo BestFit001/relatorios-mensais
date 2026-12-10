@@ -9,6 +9,7 @@ import { notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "
 import { CONTAS, contaDe, mesAtual, mesValido, type ContaTiny } from "../../../lib/contasTiny";
 import { linhasDaNota, notaEDevolucao } from "../../../lib/tinyEntradas";
 import { atualizarEstoques } from "../../../lib/tinyGcaEstoque";
+import { notasDoPedido } from "../../../lib/tinyNotasDoPedido";
 import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../../lib/fichaTecnica";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
 import { MOTIVO_SEM_CHAVE } from "../../../lib/adaptarModelo";
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
   const conta = contaDe(c?.conta); const info = CONTAS[conta]; const repo = repositorioDa(conta);
   const acao = String(c?.acao || "");
   // a ficha técnica (IA) fica em Correção de anúncios: quem tem essa página também usa as ações dela, sem precisar do mapa
-  const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : acao === "sincronizar_notas" ? "/upload" : undefined;
+  const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : acao === "sincronizar_notas" ? "/upload" : acao === "notas_dos_pedidos" ? "/checagem-cancelados" : undefined;
   if (!(await podeVer(c?.email, conta, daFicha))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
 
   try {
@@ -157,6 +158,25 @@ export async function POST(req: Request) {
       if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
       if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Se você não mudou as permissões do aplicativo no Tiny, a conexão é que precisa ser refeita: clique em “Reconectar”. Se mudou, confira a permissão de Leitura em Notas Fiscais.` }, 403);
       return json({ erro: `Não consegui atualizar as notas (${r.motivo}): ${r.mensagem || "sem detalhe"}` }, 422);
+    }
+
+    // Checagem de Cancelados > NF-e em cancelados: as notas (situação, número, itens) de alguns pedidos pelo número do pedido do canal. Só leitura: nada é gravado.
+    // Para no limite de tempo e devolve em `pendentes` os pedidos que ficaram para a próxima chamada.
+    if (acao === "notas_dos_pedidos") {
+      const lista = (Array.isArray(c?.pedidos) ? c.pedidos : []).map((x: any) => String(x ?? "").trim()).filter((x: string) => x && x.length <= 60).slice(0, 10);
+      if (!lista.length) return json({ erro: "Nenhum pedido informado." }, 400);
+      const inicio = Date.now();
+      const resultados: Record<string, any> = {};
+      for (let i = 0; i < lista.length; i++) {
+        if (i > 0 && Date.now() - inicio > 42000) break;          // o resto vai na próxima chamada
+        const r = await notasDoPedido(lista[i], repo);
+        if (r.ok) { resultados[lista[i]] = { notas: r.notas }; await pausa(250); continue; }
+        if (r.motivo === "limite") return json({ resultados, pendentes: lista.filter((x: string) => !(x in resultados)), limite: true, esperarS: r.esperarS ?? 60 });
+        if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Abra o ${info.titulo} e clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 422);
+        if (r.motivo === "sem_acesso") return json({ erro: `${r.mensagem || "O Tiny recusou o acesso."} Abra o ${info.titulo} e clique em “Reconectar”.`, reconectar: true }, 422);
+        resultados[lista[i]] = { erro: String(r.mensagem || "o Tiny não respondeu").slice(0, 200) };      // falha só deste pedido: os outros seguem
+      }
+      return json({ resultados, pendentes: lista.filter((x: string) => !(x in resultados)) });
     }
 
     // Notas e pedidos (diagnóstico): só leitura. Devolve status, NOMES de campos e a contagem de situações das notas; nenhum dado de cliente ou valor.

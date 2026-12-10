@@ -16,6 +16,7 @@ import { extrairIdPedidoDaObservacao, paraNumeroBR } from "../../lib/idPedidoFat
 import { lerArquivoComoLinhas } from "../../lib/lerArquivo";
 import Navbar from "../components/Navbar";
 import Conferencia from "../components/checagem/Conferencia";
+import NfeEmCancelados from "../components/checagem/NfeEmCancelados";
 
 const CHAVE_FORM = "bestfit_checagem_cancelados_form";   // só lembra as últimas colunas/termo de cada canal (conveniência)
 const CANAIS_PADRAO = ["Mercado Livre 1", "Mercado Livre 2", "Mercado Livre GCA", "Shopee", "Amazon", "Magalu", "Netshoes", "Centauro", "Shein", "TikTok", "Site"];
@@ -37,7 +38,7 @@ const lerPlanilha = async (arquivo: File): Promise<any[][]> => {
 
 export default function ChecagemCanceladosPage() {
   const router = useRouter();
-  const [subAba, setSubAba] = useState<"checagem" | "impacto" | "conferencia" | "config">("checagem");
+  const [subAba, setSubAba] = useState<"checagem" | "impacto" | "conferencia" | "nfe" | "config">("checagem");
   const [canais, setCanais] = useState<string[]>([]);
   const [rotulo, setRotulo] = useState("cancelado");
   const [rotuloEdit, setRotuloEdit] = useState("cancelado");
@@ -319,6 +320,7 @@ export default function ChecagemCanceladosPage() {
             <button data-subaba="checagem" onClick={() => setSubAba("checagem")} className={abaCls(subAba === "checagem")}>🔎 Checagem</button>
             <button data-subaba="impacto" onClick={() => setSubAba("impacto")} className={abaCls(subAba === "impacto")}>💸 Impacto</button>
             <button data-subaba="conferencia" onClick={() => setSubAba("conferencia")} className={abaCls(subAba === "conferencia")}>🗂️ Conferência</button>
+            <button data-subaba="nfe" onClick={() => setSubAba("nfe")} className={abaCls(subAba === "nfe")}>🧾 NF-e em cancelados</button>
             <button data-subaba="config" onClick={() => setSubAba("config")} className={abaCls(subAba === "config")}>⚙️ Configurações</button>
           </div>
         </div>
@@ -526,6 +528,7 @@ export default function ChecagemCanceladosPage() {
         )}
 
         {subAba === "conferencia" && <Conferencia canais={canais} />}
+        {subAba === "nfe" && <NfeEmCancelados />}
 
         {subAba === "config" && (
           <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4 max-w-2xl" data-config>
