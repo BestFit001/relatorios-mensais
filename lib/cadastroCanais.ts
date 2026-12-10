@@ -90,6 +90,10 @@ export function canaisDoSku(sku: string, canais: string[], presenca: Presenca): 
 
 export interface Pagina { pagina: number; totalPaginas: number; inicio: number; fim: number }
 
+/** Tamanho de página que significa "Todos" (cabe qualquer lista numa página só). Padrão das listas novas: 10, 20, 50 ou Todos. */
+export const TAMANHO_TODOS = 1_000_000;
+export const OPCOES_PAGINA = [10, 20, 50, TAMANHO_TODOS];
+
 /** Página pedida, ajustada para caber no total (nunca devolve página fora do intervalo). */
 export function paginar(total: number, pagina: number, tamanho: number): Pagina {
   const t = Math.max(1, tamanho);

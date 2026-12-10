@@ -10,6 +10,9 @@ import { carregarFeriadosExtras, salvarFeriadosExtras } from "../../lib/diasUtei
 import { feriadosExtras } from "../../lib/diasUteis";
 import { DIAS_SEMANA, ehCiclica, hhmm, textoCiclo } from "../../lib/tarefas";
 import { nomeDeExibicao } from "../../lib/nomes";
+import Paginacao from "./Paginacao";
+import { usePaginacao } from "./usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { EVENTO_TAREFAS_ALTERADAS } from "./BloqueioTarefaVencida";
 
 const norm = (v: any) => String(v ?? "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
@@ -43,6 +46,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
   const [salvando, setSalvando] = useState(false);
   const [carregado, setCarregado] = useState(false);
   const [editarAplicado, setEditarAplicado] = useState(false);
+  const pagTarefas = usePaginacao("gestor_tarefas", 10);
   // começa minimizado (como as seções do Painel Admin); a escolha fica guardada neste navegador. Abre sozinho ao vir do lápis do Início.
   const [aberta, setAberta] = useState(false);
   useEffect(() => {
@@ -218,6 +222,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
     avisarInicio();
   };
 
+  const pt = paginar(tarefas.length, pagTarefas.pagina, pagTarefas.tamanho);
   return (
     <section className="space-y-4" data-secao="config-tarefas" data-aberta={aberta ? "1" : "0"}>
       <div className="flex items-center justify-between gap-3">
@@ -417,9 +422,9 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
 
       <div className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl" data-tarefas-cadastradas>
         <h2 className="text-sm font-black text-cyan-300 uppercase tracking-wider mb-3">📋 Tarefas cadastradas ({tarefas.length})</h2>
-        <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+        <div className="space-y-1.5">
           {!tarefas.length && <p className="text-xs text-slate-500">{carregado ? "Nenhuma tarefa cadastrada ainda." : "Carregando…"}</p>}
-          {tarefas.map((t) => (
+          {tarefas.slice(pt.inicio, pt.fim).map((t) => (
             <div key={t.id} data-tarefa-cadastrada={t.id} className="flex items-center gap-3 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-white truncate">{ehCiclica(t) ? "🔁 " : "📅 "}{t.titulo}</div>
@@ -430,6 +435,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
             </div>
           ))}
         </div>
+        <div className="mt-3"><Paginacao total={tarefas.length} pagina={pt.pagina} tamanho={pagTarefas.tamanho} onPagina={pagTarefas.setPagina} onTamanho={pagTarefas.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="tarefas" /></div>
       </div>
       </div>
     </section>

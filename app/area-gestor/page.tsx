@@ -15,7 +15,10 @@ import { canalDasLivesDoBanco, pedidosDeLive, removerVendasDeLive } from "../../
 import { OPCOES_PERIODO, descreverPeriodo, hojeSP, resolverPeriodo, type PeriodoSel, type TipoPeriodo } from "../../lib/periodoRanking";
 import PrazosEntregas from "./PrazosEntregas";
 import ConfigTarefasAdmin from "../components/ConfigTarefasAdmin";
-import { MIN_FOTOS, aVerificar, agruparPorPai, faltamFotos, montarLinhas, resumirFotos, type FotoLida, type PaiInfo, type ProdutoTiny } from "../../lib/areaGestor";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
+import { MIN_FOTOS, SEM_MARCA, aVerificar, agruparPorPai, chaveSku, faltamFotos, filtrarLinhas, marcasDasLinhas, montarLinhas, resumirFotos, type FotoLida, type PaiInfo, type ProdutoTiny } from "../../lib/areaGestor";
 
 async function buscarTudo(tabela: string, colunas = "*", filtro?: (q: any) => any): Promise<any[]> {
   const todas: any[] = [];
@@ -77,7 +80,10 @@ export default function AreaGestorPage() {
   const [estoqueEm, setEstoqueEm] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<"abaixo" | "nao" | "todos">("abaixo");
   const [busca, setBusca] = useState("");
-  const [mostrar, setMostrar] = useState(100);
+  const [marcaSel, setMarcaSel] = useState("");                 // "" = todas as marcas
+  const [estMin, setEstMin] = useState(""); const [estMax, setEstMax] = useState("");   // faixa de estoque (vazio = sem limite)
+  const [marcas, setMarcas] = useState<Map<string, string>>(() => new Map());
+  const pagFotos = usePaginacao("gestor_fotos", 20);        // 10, 20, 50 ou todos os produtos pai por página
   const [rodando, setRodando] = useState(false);
   const parar = useRef(false);
   const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
@@ -104,6 +110,13 @@ export default function AreaGestorPage() {
     setProdutos(p as ProdutoTiny[]); setFotos(f as FotoLida[]);
     setPais(new Map((pa as any[]).map((x) => [String(x.id), { id: String(x.id), sku: String(x.sku || ""), nome: String(x.nome || "") }])));
     setEstoqueEm(p.reduce((m: string, x: any) => ((x.estoque_em || "") > m ? x.estoque_em : m), "") || null);
+  }
+  /** Marca de cada SKU vem da tabela de custos (a mesma usada em Novos cadastros). Lida uma vez: não muda durante a verificação. */
+  async function lerMarcas() {
+    const t = await buscarTudo("tabela_custos_skus", "sku,marca");
+    const m = new Map<string, string>();
+    t.forEach((x: any) => { const marca = String(x.marca || "").trim(); if (marca && x.sku) m.set(chaveSku(x.sku), marca); });
+    setMarcas(m);
   }
 
   useEffect(() => {
@@ -137,6 +150,7 @@ export default function AreaGestorPage() {
       if (vivo) setCarregando(false);
     })();
     lerFotos().catch((e) => setAviso({ ok: false, texto: "Não consegui ler os produtos: " + (e?.message || e) }));
+    lerMarcas().catch(() => undefined);   // sem marcas, o filtro só mostra "(sem marca)"
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pronto, permitido]);
@@ -159,15 +173,17 @@ export default function AreaGestorPage() {
   const opcoesMes = useMemo(() => mesesTerminandoEm(mesAtual(), 18).reverse(), []);
 
   // ---------------- fotos: lista e verificação ----------------
-  const linhas = useMemo(() => montarLinhas(produtos, fotos), [produtos, fotos]);
+  const linhas = useMemo(() => montarLinhas(produtos, fotos, marcas), [produtos, fotos, marcas]);
+  const opcoesMarca = useMemo(() => marcasDasLinhas(linhas), [linhas]);
   const res = useMemo(() => resumirFotos(linhas), [linhas]);
   // a lista é por produto pai: a busca também acha o pai (mostra todos os filhos que passam no filtro)
   const grupos = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    const base = linhas.filter((l) => (filtro === "abaixo" ? l.qtd !== null && l.qtd < MIN_FOTOS : filtro === "nao" ? l.qtd === null : true));
-    const filtradas = q ? base.filter((l) => { const p = l.idPai ? pais.get(l.idPai) : undefined; return l.sku.toLowerCase().includes(q) || l.nome.toLowerCase().includes(q) || !!p && (p.sku.toLowerCase().includes(q) || p.nome.toLowerCase().includes(q)); }) : base;
+    const filtradas = filtrarLinhas(linhas, { situacao: filtro, busca, marca: marcaSel, estoqueMin: estMin, estoqueMax: estMax }, (l) => { const p = l.idPai ? pais.get(l.idPai) : undefined; return p ? `${p.sku} ${p.nome}` : ""; });
     return agruparPorPai(filtradas, pais);
-  }, [linhas, filtro, busca, pais]);
+  }, [linhas, filtro, busca, pais, marcaSel, estMin, estMax]);
+  const pagAnalistas = usePaginacao("gestor_analistas", 20);
+  const paginaAnalistas = useMemo(() => { const p = paginar(analistas.length, pagAnalistas.pagina, pagAnalistas.tamanho); return { ...p, itens: analistas.slice(p.inicio, p.fim) }; }, [analistas, pagAnalistas.pagina, pagAnalistas.tamanho]);
+  const paginaFotos = useMemo(() => { const p = paginar(grupos.length, pagFotos.pagina, pagFotos.tamanho); return { ...p, itens: grupos.slice(p.inicio, p.fim) }; }, [grupos, pagFotos.pagina, pagFotos.tamanho]);
 
   async function verificar(modo: "pendentes" | "abaixo") {
     setRodando(true); parar.current = false; setAviso(null);
@@ -197,7 +213,7 @@ export default function AreaGestorPage() {
   }
 
   function baixarExcel() {
-    const dados = grupos.flatMap((g) => g.filhos.map((l) => ({ "SKU do pai": g.id ? g.sku : "", "Produto pai": g.id ? g.nome : "(produto simples)", SKU: l.sku, Produto: l.nome, Estoque: l.estoque, "Fotos no Tiny": l.qtd ?? "não verificado", "Fotos faltantes": faltamFotos(l) ?? "não verificado", "Lido em": quando(l.verificadoEm) })));
+    const dados = grupos.flatMap((g) => g.filhos.map((l) => ({ "SKU do pai": g.id ? g.sku : "", "Produto pai": g.id ? g.nome : "(produto simples)", SKU: l.sku, Produto: l.nome, Estoque: l.estoque, "Fotos no Tiny": l.qtd ?? "não verificado", "Marca": l.marca, "Fotos faltantes": faltamFotos(l) ?? "não verificado", "Lido em": quando(l.verificadoEm) })));
     const ws = XLSX.utils.json_to_sheet(dados); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fotos");
     XLSX.writeFile(wb, `fotos_tiny_${hoje}.xlsx`);
   }
@@ -252,7 +268,7 @@ export default function AreaGestorPage() {
                     <th className={th} title="SKUs com estoque que ainda não estão cadastrados nos canais do analista (posição de hoje)">Faltam cadastrar</th>
                   </tr></thead>
                   <tbody className="divide-y divide-slate-800">
-                    {analistas.map((a) => (
+                    {paginaAnalistas.itens.map((a) => (
                       <tr key={a.email || "sem"} data-analista={a.email || "sem"} className={a.email ? "" : "opacity-60"}>
                         <td className="px-3 py-2 text-sm font-semibold text-white">{a.nome}</td>
                         <td className="px-3 py-2 text-xs text-slate-400">{a.canais.map((c) => c.canal).join(", ")}</td>
@@ -270,6 +286,7 @@ export default function AreaGestorPage() {
                 </table>
               </div>
             )}
+            {!carregando && <Paginacao total={analistas.length} pagina={paginaAnalistas.pagina} tamanho={pagAnalistas.tamanho} onPagina={pagAnalistas.setPagina} onTamanho={pagAnalistas.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="analistas" />}
             <p className="text-[11px] text-slate-500">Os números são os mesmos do Ranking e respeitam o que está escolhido lá (canais de fora, TikTok com ou sem lives). “Faltam cadastrar” é a posição de hoje, não varia com o período.</p>
           </section>
 
@@ -297,15 +314,24 @@ export default function AreaGestorPage() {
             {progresso && <div data-progresso><div className="h-2 rounded bg-slate-800"><div className="h-2 rounded bg-sky-500" style={{ width: `${Math.min(100, (progresso.feitos / Math.max(1, progresso.total)) * 100)}%` }} /></div><p className="text-[11px] text-slate-400 mt-1">{num(progresso.feitos)} de {num(progresso.total)} lidos no Tiny. O Tiny libera 30 leituras por minuto; pode deixar a página aberta.</p></div>}
             {aviso && <p data-aviso-fotos className={`text-sm rounded-lg p-3 border ${aviso.ok ? "text-emerald-300 border-emerald-800 bg-emerald-950/30" : "text-rose-300 border-rose-900 bg-rose-950/30"}`}>{aviso.texto}</p>}
             <div className="flex flex-wrap items-center gap-3">
-              <select data-filtro-fotos value={filtro} onChange={(e) => { setFiltro(e.target.value as any); setMostrar(100); }} className={campo}>
+              <select data-filtro-fotos value={filtro} onChange={(e) => { setFiltro(e.target.value as any); pagFotos.voltarAoInicio(); }} className={campo}>
                 <option value="abaixo">Só com menos de {MIN_FOTOS} fotos</option><option value="nao">Ainda sem leitura</option><option value="todos">Todos com estoque</option>
               </select>
-              <input data-busca-fotos value={busca} onChange={(e) => { setBusca(e.target.value); setMostrar(100); }} placeholder="Buscar por SKU ou nome" className={campo + " w-64 cursor-text"} />
+              <input data-busca-fotos value={busca} onChange={(e) => { setBusca(e.target.value); pagFotos.voltarAoInicio(); }} placeholder="Buscar por SKU, nome ou pai" className={campo + " w-64 cursor-text"} />
+              <select data-filtro-marca value={marcaSel} onChange={(e) => { setMarcaSel(e.target.value); pagFotos.voltarAoInicio(); }} className={campo} title="Marca do produto (tabela de custos)">
+                <option value="">Todas as marcas</option>
+                {opcoesMarca.map((m) => <option key={m.marca} value={m.marca}>{m.marca} ({num(m.qtd)})</option>)}
+              </select>
+              <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-slate-500">Estoque de
+                <input data-estoque-min type="number" min="0" inputMode="numeric" value={estMin} onChange={(e) => { setEstMin(e.target.value); pagFotos.voltarAoInicio(); }} placeholder="mín." className={campo + " w-20 cursor-text normal-case"} />
+                até <input data-estoque-max type="number" min="0" inputMode="numeric" value={estMax} onChange={(e) => { setEstMax(e.target.value); pagFotos.voltarAoInicio(); }} placeholder="máx." className={campo + " w-20 cursor-text normal-case"} />
+              </label>
+              {(marcaSel || estMin || estMax) && <button type="button" data-limpar-filtros onClick={() => { setMarcaSel(""); setEstMin(""); setEstMax(""); pagFotos.voltarAoInicio(); }} className="text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer">Limpar filtros</button>}
               <span className="text-xs text-slate-400" data-qtd-lista>{num(grupos.filter((g) => g.id).length)} pai(s) · {num(grupos.reduce((a, g) => a + g.filhos.length, 0))} SKU(s) · {num(grupos.reduce((a, g) => a + g.faltam, 0))} foto(s) faltando</span>
               <button type="button" data-baixar-fotos disabled={!grupos.length} onClick={baixarExcel} className="ml-auto px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-40">⬇️ Baixar Excel</button>
             </div>
             <div className="space-y-3" data-lista-pais>
-              {grupos.slice(0, mostrar).map((g) => (
+              {paginaFotos.itens.map((g) => (
                 <div key={g.id || "simples"} data-pai={g.id ? g.sku : "simples"} className="rounded-xl border border-slate-800 overflow-hidden">
                   <div className="bg-slate-900 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="text-xs font-mono text-indigo-300">{g.id ? g.sku : "—"}</span>
@@ -330,7 +356,7 @@ export default function AreaGestorPage() {
               ))}
               {!grupos.length && <p className="rounded-xl border border-slate-800 px-3 py-6 text-center text-xs text-slate-500">{filtro === "abaixo" && res.verificados === 0 ? "Ainda não li nenhum produto no Tiny. Clique em “Verificar fotos”." : "Nenhum produto neste filtro."}</p>}
             </div>
-            {grupos.length > mostrar && <button type="button" data-mais onClick={() => setMostrar((m) => m + 100)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">Mostrar mais ({num(grupos.length - mostrar)} produtos pai)</button>}
+            <Paginacao total={grupos.length} pagina={paginaFotos.pagina} tamanho={pagFotos.tamanho} onPagina={pagFotos.setPagina} onTamanho={pagFotos.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="produtos pai" />
             <p className="text-[11px] text-slate-500">Entram só produtos ativos e com estoque, agrupados pelo produto pai (o pai em si não é contado: o estoque fica em cada variação). “Faltam” é quanto falta para chegar a {MIN_FOTOS} fotos. A contagem é de fotos anexadas ao SKU no Tiny e fica guardada; use “Reverificar” depois de subir fotos.</p>
           </section>
         </>)}

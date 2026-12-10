@@ -5,6 +5,9 @@ import { supabase } from "../../lib/supabase";
 import { buscarTudo } from "../../lib/buscarTudo";
 import { carregarFeriadosExtras } from "../../lib/diasUteisDb";
 import { nomeDeExibicao } from "../../lib/nomes";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { ROTULO_TIPO, TIPOS_ENTREGA, ocorrenciasDeEntrega, pctNoPrazo, resumirEntregas, totalDe, type Ocorrencia, type TipoEntrega } from "../../lib/prazosEntregas";
 
 const th = "px-3 py-2 text-right text-[10px] font-bold uppercase text-slate-500";
@@ -38,6 +41,10 @@ export default function PrazosEntregas({ inicio, fim, rotuloPeriodo }: { inicio:
     return g;
   }, [resumo]);
   const detalhe: Ocorrencia[] = aberto ? ocs.filter((o) => o.email === aberto && (!soAtrasos || o.situacao === "atraso")) : [];
+  const pagResumo = usePaginacao("gestor_prazos_resumo", 20);
+  const pagDetalhe = usePaginacao("gestor_prazos_detalhe", 10);
+  const pr = paginar(emails.length, pagResumo.pagina, pagResumo.tamanho); const emailsPag = emails.slice(pr.inicio, pr.fim);
+  const pd = paginar(detalhe.length, pagDetalhe.pagina, pagDetalhe.tamanho); const detalhePag = detalhe.slice(pd.inicio, pd.fim);
 
   const celula = (c: { noPrazo: number; atrasos: number }, marca: string) => {
     const p = pctNoPrazo(c);
@@ -64,12 +71,12 @@ export default function PrazosEntregas({ inicio, fim, rotuloPeriodo }: { inicio:
               <th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-800">
-              {emails.map((e) => { const r = resumo.get(e)!; return (
+              {emailsPag.map((e) => { const r = resumo.get(e)!; return (
                 <tr key={e} data-prazo-analista={e}>
                   <td className="px-3 py-2 text-sm font-semibold text-white">{nomeDeExibicao(e)}</td>
                   {TIPOS_ENTREGA.map((t) => <React.Fragment key={t}>{celula(r[t], t)}</React.Fragment>)}
                   {celula(totalDe(r), "total")}
-                  <td className="px-3 py-2 text-right"><button type="button" data-ver-detalhe={e} onClick={() => setAberto(aberto === e ? null : e)} className="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">{aberto === e ? "Fechar" : "Ver detalhes"}</button></td>
+                  <td className="px-3 py-2 text-right"><button type="button" data-ver-detalhe={e} onClick={() => { setAberto(aberto === e ? null : e); pagDetalhe.voltarAoInicio(); }} className="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">{aberto === e ? "Fechar" : "Ver detalhes"}</button></td>
                 </tr>
               ); })}
               {!emails.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-xs text-slate-500">Nenhuma entrega com prazo dentro deste período.</td></tr>}
@@ -83,16 +90,17 @@ export default function PrazosEntregas({ inicio, fim, rotuloPeriodo }: { inicio:
           </table>
         </div>
       )}
+      {!!dados && <Paginacao total={emails.length} pagina={pr.pagina} tamanho={pagResumo.tamanho} onPagina={pagResumo.setPagina} onTamanho={pagResumo.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="analistas" />}
       {aberto && (
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3" data-detalhe-prazos>
           <div className="flex flex-wrap items-center gap-3">
             <h3 className="text-sm font-bold text-white">{nomeDeExibicao(aberto)}: entregas do período</h3>
-            <label className="text-xs text-slate-300 flex items-center gap-2 cursor-pointer"><input type="checkbox" data-so-atrasos checked={soAtrasos} onChange={(e) => setSoAtrasos(e.target.checked)} /> só atrasos</label>
+            <label className="text-xs text-slate-300 flex items-center gap-2 cursor-pointer"><input type="checkbox" data-so-atrasos checked={soAtrasos} onChange={(e) => { setSoAtrasos(e.target.checked); pagDetalhe.voltarAoInicio(); }} /> só atrasos</label>
           </div>
           <div className="overflow-x-auto"><table className="w-full">
             <thead><tr><th className={th + " !text-left"}>Data</th><th className={th + " !text-left"}>Tarefa</th><th className={th + " !text-left"}>Tipo</th><th className={th + " !text-left"}>Situação</th><th className={th + " !text-left"}>Detalhe</th><th className={th + " !text-left"}>Justificativa</th></tr></thead>
             <tbody className="divide-y divide-slate-800">
-              {detalhe.map((o, i) => (
+              {detalhePag.map((o, i) => (
                 <tr key={i} data-linha-prazo={o.situacao}>
                   <td className="px-3 py-2 text-xs text-slate-300">{dataBR(o.data)}</td><td className="px-3 py-2 text-xs text-white">{o.titulo}</td>
                   <td className="px-3 py-2 text-xs text-slate-400">{ROTULO_TIPO[o.tipo]}</td>
@@ -104,6 +112,7 @@ export default function PrazosEntregas({ inicio, fim, rotuloPeriodo }: { inicio:
               {!detalhe.length && <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-slate-500">Nada para mostrar.</td></tr>}
             </tbody>
           </table></div>
+          <Paginacao total={detalhe.length} pagina={pd.pagina} tamanho={pagDetalhe.tamanho} onPagina={pagDetalhe.setPagina} onTamanho={pagDetalhe.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="entregas" />
         </div>
       )}
       <p className="text-[11px] text-slate-500">Cada troca de data feita no aviso de tarefa vencida conta como 1 atraso, mesmo na mesma tarefa; concluir depois do prazo ou deixar vencer conta mais 1. Nas cíclicas (diária, semanal, mensal) cada ciclo é uma entrega. Só entram tarefas com prazo ou ciclo; justificativas existem a partir de hoje.</p>

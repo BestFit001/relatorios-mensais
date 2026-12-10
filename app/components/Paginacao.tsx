@@ -1,6 +1,6 @@
 "use client";
 import React from "react";
-import { numerosDePagina, paginar } from "../../lib/cadastroCanais";
+import { TAMANHO_TODOS, numerosDePagina, paginar } from "../../lib/cadastroCanais";
 
 /** Barra de paginação: "Mostrando 1–10 de 52 grupos", itens por página e números de página. */
 export default function Paginacao({
@@ -36,7 +36,7 @@ export default function Paginacao({
             onChange={(e) => onTamanho(Number(e.target.value))}
             className="bg-slate-950 border border-slate-700 rounded-md px-1.5 py-0.5 text-xs text-white outline-none cursor-pointer"
           >
-            {opcoes.map((o) => <option key={o} value={o}>{o}</option>)}
+            {opcoes.map((o) => <option key={o} value={o}>{o >= TAMANHO_TODOS ? "Todos" : o}</option>)}
           </select>
         </label>
         <nav className="flex items-center gap-1" aria-label="Páginas">
