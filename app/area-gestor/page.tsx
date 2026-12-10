@@ -1,0 +1,317 @@
+"use client";
+// Área do gestor: (1) desempenho dos analistas no período (faturamento bruto e líquido, SKUs excluídos, cadastros feitos e que faltam; os mesmos números do Ranking)
+// e (2) SKUs com estoque que têm menos de 5 fotos no Tiny (a contagem vem da API do Tiny, produto a produto, pelo botão "Verificar fotos").
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import * as XLSX from "xlsx";
+import { supabase } from "../../lib/supabase";
+import { useNomes } from "../../lib/nomes";
+import { acessoTotal } from "../../lib/perfis";
+import Navbar from "../components/Navbar";
+import { calcularResumoCanais, TABELAS_RESUMO } from "../../lib/resumoCanais";
+import { agruparPorAnalista, calcularFaltamPorCanal, chaveCanal, contarEventosPorCanal, eventosDeCadastro, formatar, mesesTerminandoEm, totalizar, type EventoCadastro, type ExtraCadastro } from "../../lib/ranking";
+import { carregarParaExclusao } from "../../lib/skusExclusao";
+import { canalDasLivesDoBanco, pedidosDeLive, removerVendasDeLive } from "../../lib/rankingFiltros";
+import { OPCOES_PERIODO, descreverPeriodo, hojeSP, resolverPeriodo, type PeriodoSel, type TipoPeriodo } from "../../lib/periodoRanking";
+import { MIN_FOTOS, aVerificar, montarLinhas, resumirFotos, type FotoLida, type ProdutoTiny } from "../../lib/areaGestor";
+
+async function buscarTudo(tabela: string, colunas = "*", filtro?: (q: any) => any): Promise<any[]> {
+  const todas: any[] = [];
+  for (let de = 0; ; de += 1000) {
+    let q: any = supabase.from(tabela).select(colunas); if (filtro) q = filtro(q);
+    const { data, error } = await q.order("id", { ascending: true }).range(de, de + 999);
+    if (error || !data) break;
+    todas.push(...data);
+    if (data.length < 1000) break;
+  }
+  return todas;
+}
+/** Igual a buscarTudo, para tabelas sem coluna "id" (sem ordenar, como o Ranking faz). */
+async function buscarSemId(tabela: string, colunas = "*", filtro?: (q: any) => any): Promise<any[]> {
+  const todas: any[] = [];
+  for (let de = 0; ; de += 1000) {
+    let q: any = supabase.from(tabela).select(colunas); if (filtro) q = filtro(q);
+    const { data, error } = await q.range(de, de + 999);
+    if (error || !data) break;
+    todas.push(...data);
+    if (data.length < 1000) break;
+  }
+  return todas;
+}
+
+const mesAtual = () => hojeSP().slice(0, 7);
+const dinheiro = (v: number) => formatar(v, "moeda");
+const num = (v: number) => formatar(v, "num");
+const quando = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : "—");
+const usuario = (): { email: string; perfil: string; paginas: string[] } | null => {
+  try { const u = JSON.parse(localStorage.getItem("usuario_logado") || "null"); return u ? { email: String(u.email || "").trim().toLowerCase(), perfil: String(u.perfil || ""), paginas: Array.isArray(u.paginas_permitidas) ? u.paginas_permitidas : [] } : null; } catch { return null; }
+};
+const campo = "bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500 cursor-pointer";
+const rotuloMes = (m: string) => resolverPeriodo({ tipo: "mes", mes: m, inicio: "", fim: "" }).rotulo;
+
+export default function AreaGestorPage() {
+  useNomes();
+  const router = useRouter();
+  const [pronto, setPronto] = useState(false);
+  const [permitido, setPermitido] = useState(false);
+  const [email, setEmail] = useState("");
+
+  // ---------------- desempenho dos analistas ----------------
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState("");
+  const [db, setDb] = useState<Record<string, any[]>>({});
+  const [mapeamentos, setMapeamentos] = useState<{ email: string; canal: string }[]>([]);
+  const [livesBase, setLivesBase] = useState<any[]>([]);
+  const [cad, setCad] = useState<{ faltam: Map<string, number>; feitos: EventoCadastro[]; excluidos: EventoCadastro[] } | null>(null);
+  const [sel, setSel] = useState<PeriodoSel>(() => ({ tipo: "mes", mes: mesAtual(), inicio: "", fim: "" }));
+  const [fora, setFora] = useState<Set<string>>(() => new Set(["shein"]));   // mesmas preferências do Ranking (canais de fora e TikTok com/sem lives)
+  const [comLives, setComLives] = useState(true);
+
+  // ---------------- fotos ----------------
+  const [produtos, setProdutos] = useState<ProdutoTiny[]>([]);
+  const [fotos, setFotos] = useState<FotoLida[]>([]);
+  const [estoqueEm, setEstoqueEm] = useState<string | null>(null);
+  const [filtro, setFiltro] = useState<"abaixo" | "nao" | "todos">("abaixo");
+  const [busca, setBusca] = useState("");
+  const [mostrar, setMostrar] = useState(100);
+  const [rodando, setRodando] = useState(false);
+  const parar = useRef(false);
+  const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  useEffect(() => {
+    const u = usuario();
+    if (!u) { router.push("/login"); return; }
+    setEmail(u.email); setPermitido(acessoTotal(u.perfil) || u.paginas.includes("/area-gestor")); setPronto(true);
+    try {
+      const f = localStorage.getItem("ranking_canais_fora"); if (f !== null) { const v = JSON.parse(f); if (Array.isArray(v)) setFora(new Set(v.filter((x) => typeof x === "string"))); }
+      if (localStorage.getItem("ranking_com_lives") === "0") setComLives(false);
+    } catch { /* sem preferência: Shein de fora e TikTok com lives */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function lerFotos() {
+    const [p, f] = await Promise.all([
+      buscarTudo("best_produtos", "id,sku,nome,situacao,tipo_variacao,estoque_saldo,estoque_em", (q) => q.eq("situacao", "A").gt("estoque_saldo", 0)),
+      buscarTudo("fotos_tiny", "id,qtd_fotos,verificado_em"),
+    ]);
+    setProdutos(p as ProdutoTiny[]); setFotos(f as FotoLida[]);
+    setEstoqueEm(p.reduce((m: string, x: any) => ((x.estoque_em || "") > m ? x.estoque_em : m), "") || null);
+  }
+
+  useEffect(() => {
+    if (!pronto || !permitido) return;
+    let vivo = true;
+    (async () => {
+      try {
+        const [tabelas, map, lives, adsLanc] = await Promise.all([
+          Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarSemId(t)] as const)),
+          supabase.from("home_responsaveis_canais").select("*"),
+          buscarSemId("vendas_lives_separadas", "id_pedido, canal").catch(() => [] as any[]),
+          buscarSemId("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]),
+        ]);
+        if (!vivo) return;
+        const r: Record<string, any[]> = {}; tabelas.forEach(([t, l]) => { r[t] = l; }); r.ads_campanhas_lancamentos = adsLanc;
+        setDb(r); setLivesBase(lives);
+        setMapeamentos(((map.data as any[]) || []).map((m) => ({ email: String(m.email || "").trim().toLowerCase(), canal: String(m.canal || "") })));
+        const canais = Array.from(new Set((r.config_regras_canais || []).map((c: any) => String(c.canal || "").trim()).filter(Boolean)));
+        const [base, status, presentes, paraExclusao, cfgOcultos, feitos, excluidos] = await Promise.all([
+          buscarSemId("cadastros_base_tiny", "sku, estoque"),
+          buscarSemId("status_skus_catalogo", "sku, status"),
+          buscarSemId("mapeamento_canais_skus", "canal, sku", (q) => q.eq("presente", true)),
+          carregarParaExclusao(),
+          supabase.from("config_regras_tiny").select("coluna").eq("campo", "mapa_canais_ocultos").maybeSingle(),
+          buscarSemId("cadastros_feitos", "canal, feito_em").catch(() => [] as any[]),
+          buscarSemId("skus_exclusao_canais", "canal, excluido_em").catch(() => [] as any[]),
+        ]);
+        const ocultos = new Set(String((cfgOcultos as any).data?.coluna ?? "").split(",").map((x) => x.trim()).filter(Boolean));
+        if (vivo) setCad({ faltam: calcularFaltamPorCanal(canais, { base, status, presentes, paraExclusao, ocultos }), feitos: eventosDeCadastro(feitos, "feito_em"), excluidos: eventosDeCadastro(excluidos, "excluido_em") });
+      } catch (e: any) { if (vivo) setErro(e?.message || String(e)); }
+      if (vivo) setCarregando(false);
+    })();
+    lerFotos().catch((e) => setAviso({ ok: false, texto: "Não consegui ler os produtos: " + (e?.message || e) }));
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pronto, permitido]);
+
+  const hoje = hojeSP();
+  const periodo = useMemo(() => resolverPeriodo(sel, hoje), [sel, hoje]);
+  const canalLive = useMemo(() => canalDasLivesDoBanco(db), [db]);
+  const pedidosLive = useMemo(() => pedidosDeLive(livesBase, canalLive), [livesBase, canalLive]);
+  const dbF = useMemo(() => (comLives ? db : removerVendasDeLive(db, pedidosLive, canalLive)), [db, comLives, pedidosLive, canalLive]);
+  const resumo = useMemo(() => {
+    try { return dbF.vendas_canais ? calcularResumoCanais(dbF, periodo.mesIso, new Date(), periodo.datas).filter((c) => !fora.has(chaveCanal(c.canal))) : []; } catch (e) { console.error(e); return []; }
+  }, [dbF, periodo, fora]);
+  const extra: ExtraCadastro = useMemo(() => {
+    const f = cad ? contarEventosPorCanal(cad.feitos, periodo.inicio, periodo.fim) : new Map<string, number>();
+    const e = cad ? contarEventosPorCanal(cad.excluidos, periodo.inicio, periodo.fim) : new Map<string, number>();
+    return (canal) => { const k = chaveCanal(canal); return { faltam: cad?.faltam.get(k) || 0, feitos: f.get(k) || 0, excluidos: e.get(k) || 0 }; };
+  }, [cad, periodo]);
+  const analistas = useMemo(() => agruparPorAnalista(resumo, mapeamentos, () => 0, extra).sort((a, b) => (a.email ? 0 : 1) - (b.email ? 0 : 1) || b.total.bruto - a.total.bruto), [resumo, mapeamentos, extra]);
+  const geral = useMemo(() => totalizar(resumo, () => 0, extra), [resumo, extra]);
+  const opcoesMes = useMemo(() => mesesTerminandoEm(mesAtual(), 18).reverse(), []);
+
+  // ---------------- fotos: lista e verificação ----------------
+  const linhas = useMemo(() => montarLinhas(produtos, fotos), [produtos, fotos]);
+  const res = useMemo(() => resumirFotos(linhas), [linhas]);
+  const visiveis = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return linhas
+      .filter((l) => (filtro === "abaixo" ? l.qtd !== null && l.qtd < MIN_FOTOS : filtro === "nao" ? l.qtd === null : true))
+      .filter((l) => !q || l.sku.toLowerCase().includes(q) || l.nome.toLowerCase().includes(q))
+      .sort((a, b) => (a.qtd ?? 99) - (b.qtd ?? 99) || b.estoque - a.estoque || a.sku.localeCompare(b.sku));
+  }, [linhas, filtro, busca]);
+
+  async function verificar(modo: "pendentes" | "abaixo") {
+    setRodando(true); parar.current = false; setAviso(null);
+    const total = aVerificar(linhas, modo).length;
+    if (!total) { setAviso({ ok: true, texto: modo === "abaixo" ? "Nenhum produto com menos de 5 fotos ou ainda sem leitura." : "Todos os produtos com estoque já foram lidos." }); setRodando(false); return; }
+    const ignorar: string[] = []; const falhas: { id: string; sku: string; msg: string }[] = []; let feitos = 0, esperas = 0;
+    setProgresso({ feitos: 0, total });
+    try {
+      while (!parar.current) {
+        const r = await fetch("/api/tiny-fotos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, modo, min: MIN_FOTOS, ignorar }) });
+        const j: any = await r.json().catch(() => ({}));
+        if (!r.ok) { setAviso({ ok: false, texto: String(j?.erro || `O servidor respondeu com erro ${r.status}.`) }); break; }
+        feitos += j.feitos || 0;
+        (j.erros || []).forEach((e: any) => { ignorar.push(e.id); falhas.push(e); });
+        setProgresso({ feitos, total });
+        await lerFotos().catch(() => undefined);
+        if (j.limite) {
+          if (++esperas > 40) { setAviso({ ok: false, texto: "O Tiny continuou pedindo pausa. Tente de novo em alguns minutos." }); break; }
+          for (let s = Math.min(Number(j.esperarS) || 60, 90); s > 0 && !parar.current; s--) { setAviso({ ok: true, texto: `O Tiny pediu uma pausa. Continuo em ${s}s…` }); await new Promise((ok) => setTimeout(ok, 1000)); }
+          setAviso(null); continue;
+        }
+        if (!(j.restantes > 0) || (!j.feitos && !(j.erros || []).length)) break;
+      }
+      setAviso({ ok: falhas.length === 0, texto: `${parar.current ? "Parado. " : ""}${num(feitos)} produto(s) lido(s) no Tiny.${falhas.length ? ` ${falhas.length} ${falhas.length === 1 ? "não pôde ser lido" : "não puderam ser lidos"} (${falhas.slice(0, 5).map((f) => f.sku || f.id).join(", ")}${falhas.length > 5 ? "…" : ""}): ${falhas[0].msg}` : ""}` });
+    } catch (e: any) { setAviso({ ok: false, texto: "Erro ao ler as fotos: " + (e?.message || e) }); }
+    setRodando(false); setProgresso(null);
+  }
+
+  function baixarExcel() {
+    const dados = visiveis.map((l) => ({ SKU: l.sku, Produto: l.nome, Estoque: l.estoque, "Fotos no Tiny": l.qtd ?? "não verificado", "Lido em": quando(l.verificadoEm) }));
+    const ws = XLSX.utils.json_to_sheet(dados); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fotos");
+    XLSX.writeFile(wb, `fotos_tiny_${hoje}.xlsx`);
+  }
+
+  if (!pronto) return null;
+  const th = "px-3 py-2 text-right text-[10px] font-bold uppercase text-slate-500";
+  const td = "px-3 py-2 text-right text-sm text-slate-200 tabular-nums";
+  const cartao = (rot: string, v: string, dica?: string, marca?: string) => (
+    <div className="bg-slate-900 border border-slate-800 rounded-xl p-3" {...(marca ? { [marca]: true } : {})}><p className="text-[10px] font-bold uppercase text-slate-500">{rot}</p><p className="text-xl font-black text-white">{v}</p>{dica && <p className="text-[10px] text-slate-500 mt-0.5">{dica}</p>}</div>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
+      <div className="max-w-[98%] mx-auto space-y-8">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-black text-white tracking-tight">🧭 Área do gestor</h1>
+            <p className="text-sm text-slate-400">Desempenho dos analistas e qualidade dos cadastros no Tiny.</p>
+          </div>
+          <Navbar />
+        </div>
+
+        {!permitido ? <p className="text-sm text-amber-300" data-sem-acesso>Você não tem acesso à Área do gestor. Peça a liberação ao administrador.</p> : (<>
+          {/* ---------- desempenho ---------- */}
+          <section className="space-y-4" data-secao="desempenho">
+            <div className="flex flex-wrap items-end gap-3">
+              <h2 className="text-lg font-bold text-indigo-300 mr-2">Desempenho dos analistas</h2>
+              <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Período
+                <select data-tipo-periodo value={sel.tipo} onChange={(e) => { const tipo = e.target.value as TipoPeriodo; setSel(tipo === "custom" ? { ...sel, tipo, inicio: sel.inicio || periodo.inicio, fim: sel.fim || periodo.fim } : { ...sel, tipo }); }} className={campo + " block normal-case"}>
+                  {OPCOES_PERIODO.map((o) => <option key={o.tipo} value={o.tipo}>{o.rotulo}</option>)}
+                </select>
+              </label>
+              {sel.tipo === "mes" && <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Mês
+                <select data-mes value={sel.mes} onChange={(e) => setSel({ ...sel, mes: e.target.value })} className={campo + " block normal-case"}>{opcoesMes.map((m) => <option key={m} value={m}>{rotuloMes(m)}</option>)}</select>
+              </label>}
+              {sel.tipo === "custom" && <>
+                <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">De<input data-de type="date" value={sel.inicio} max={hoje} onChange={(e) => setSel({ ...sel, inicio: e.target.value })} className={campo + " block"} /></label>
+                <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Até<input data-ate type="date" value={sel.fim} max={hoje} onChange={(e) => setSel({ ...sel, fim: e.target.value })} className={campo + " block"} /></label>
+              </>}
+              <span className="text-[11px] text-slate-400 pb-2" data-periodo-texto>{descreverPeriodo(periodo)}</span>
+            </div>
+            {erro && <p className="text-sm text-rose-300">Erro ao carregar: {erro}</p>}
+            {carregando ? <p className="text-sm text-slate-400">Carregando os números…</p> : (
+              <div className="overflow-x-auto rounded-xl border border-slate-800">
+                <table className="w-full" data-tabela-analistas>
+                  <thead className="bg-slate-900"><tr>
+                    <th className={th + " !text-left"}>Analista</th><th className={th + " !text-left"}>Canais</th>
+                    <th className={th} title="Vendas faturadas no período, antes de devoluções e cancelamentos">Faturamento bruto</th>
+                    <th className={th} title="Faturamento já abatido de devoluções e cancelamentos">Faturamento líquido</th>
+                    <th className={th} title="Exclusões de SKU marcadas por canal no período (Mapa de Cadastros > Exclusão)">SKUs excluídos</th>
+                    <th className={th} title="Cadastros marcados como feitos no período (Mapa de Cadastros ou Novos produtos)">Cadastros feitos</th>
+                    <th className={th} title="SKUs com estoque que ainda não estão cadastrados nos canais do analista (posição de hoje)">Faltam cadastrar</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {analistas.map((a) => (
+                      <tr key={a.email || "sem"} data-analista={a.email || "sem"} className={a.email ? "" : "opacity-60"}>
+                        <td className="px-3 py-2 text-sm font-semibold text-white">{a.nome}</td>
+                        <td className="px-3 py-2 text-xs text-slate-400">{a.canais.map((c) => c.canal).join(", ")}</td>
+                        <td className={td} data-bruto>{dinheiro(a.total.bruto)}</td><td className={td} data-liquido>{dinheiro(a.total.faturado)}</td>
+                        <td className={td} data-excluidos>{cad ? num(a.total.cadExcluidos) : "…"}</td><td className={td} data-feitos>{cad ? num(a.total.cadFeitos) : "…"}</td><td className={td} data-faltam>{cad ? num(a.total.cadFaltam) : "…"}</td>
+                      </tr>
+                    ))}
+                    {!analistas.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-xs text-slate-500">Nenhum analista com canais vinculados ainda (vincule os canais na tela Início).</td></tr>}
+                  </tbody>
+                  <tfoot className="bg-slate-900"><tr data-total>
+                    <td className="px-3 py-2 text-sm font-bold text-white" colSpan={2}>Total da empresa</td>
+                    <td className={td + " font-bold"}>{dinheiro(geral.bruto)}</td><td className={td + " font-bold"}>{dinheiro(geral.faturado)}</td>
+                    <td className={td + " font-bold"}>{cad ? num(geral.cadExcluidos) : "…"}</td><td className={td + " font-bold"}>{cad ? num(geral.cadFeitos) : "…"}</td><td className={td + " font-bold"}>{cad ? num(geral.cadFaltam) : "…"}</td>
+                  </tr></tfoot>
+                </table>
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500">Os números são os mesmos do Ranking e respeitam o que está escolhido lá (canais de fora, TikTok com ou sem lives). “Faltam cadastrar” é a posição de hoje, não varia com o período.</p>
+          </section>
+
+          {/* ---------- fotos ---------- */}
+          <section className="space-y-4" data-secao="fotos">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-lg font-bold text-indigo-300 mr-2">Fotos dos cadastros no Tiny</h2>
+              <button type="button" data-verificar-pendentes disabled={rodando || !res.naoVerificados} onClick={() => verificar("pendentes")} className="px-4 py-2 rounded-lg text-sm font-semibold bg-sky-700 hover:bg-sky-600 text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">📷 Verificar fotos{res.naoVerificados ? ` (${num(res.naoVerificados)} sem leitura)` : ""}</button>
+              <button type="button" data-verificar-abaixo disabled={rodando || (!res.abaixo && !res.naoVerificados)} onClick={() => verificar("abaixo")} className="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">🔁 Reverificar os com menos de {MIN_FOTOS}</button>
+              {rodando && <button type="button" data-parar onClick={() => { parar.current = true; }} className="px-4 py-2 rounded-lg text-sm font-semibold bg-rose-800 hover:bg-rose-700 text-white cursor-pointer">Parar</button>}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              {cartao("SKUs com estoque", num(res.comEstoque), estoqueEm ? `estoque lido em ${quando(estoqueEm)}` : undefined, "data-card-estoque")}
+              {cartao("Já verificados", num(res.verificados), `${num(res.naoVerificados)} sem leitura`, "data-card-verificados")}
+              {cartao(`Menos de ${MIN_FOTOS} fotos`, num(res.abaixo), "entre os verificados", "data-card-abaixo")}
+              {cartao("Sem nenhuma foto", num(res.semFoto), undefined, "data-card-zero")}
+              {cartao(`${MIN_FOTOS} fotos ou mais`, num(res.ok), undefined, "data-card-ok")}
+            </div>
+            {progresso && <div data-progresso><div className="h-2 rounded bg-slate-800"><div className="h-2 rounded bg-sky-500" style={{ width: `${Math.min(100, (progresso.feitos / Math.max(1, progresso.total)) * 100)}%` }} /></div><p className="text-[11px] text-slate-400 mt-1">{num(progresso.feitos)} de {num(progresso.total)} lidos no Tiny. O Tiny libera 30 leituras por minuto; pode deixar a página aberta.</p></div>}
+            {aviso && <p data-aviso-fotos className={`text-sm rounded-lg p-3 border ${aviso.ok ? "text-emerald-300 border-emerald-800 bg-emerald-950/30" : "text-rose-300 border-rose-900 bg-rose-950/30"}`}>{aviso.texto}</p>}
+            <div className="flex flex-wrap items-center gap-3">
+              <select data-filtro-fotos value={filtro} onChange={(e) => { setFiltro(e.target.value as any); setMostrar(100); }} className={campo}>
+                <option value="abaixo">Só com menos de {MIN_FOTOS} fotos</option><option value="nao">Ainda sem leitura</option><option value="todos">Todos com estoque</option>
+              </select>
+              <input data-busca-fotos value={busca} onChange={(e) => { setBusca(e.target.value); setMostrar(100); }} placeholder="Buscar por SKU ou nome" className={campo + " w-64 cursor-text"} />
+              <span className="text-xs text-slate-400" data-qtd-lista>{num(visiveis.length)} produto(s)</span>
+              <button type="button" data-baixar-fotos disabled={!visiveis.length} onClick={baixarExcel} className="ml-auto px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-40">⬇️ Baixar Excel</button>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-800">
+              <table className="w-full" data-tabela-fotos>
+                <thead className="bg-slate-900"><tr><th className={th + " !text-left"}>SKU</th><th className={th + " !text-left"}>Produto</th><th className={th}>Estoque</th><th className={th}>Fotos</th><th className={th}>Lido em</th></tr></thead>
+                <tbody className="divide-y divide-slate-800">
+                  {visiveis.slice(0, mostrar).map((l) => (
+                    <tr key={l.id} data-foto-sku={l.sku}>
+                      <td className="px-3 py-2 text-xs font-mono text-slate-200">{l.sku}</td><td className="px-3 py-2 text-xs text-slate-300">{l.nome}</td>
+                      <td className={td}>{num(l.estoque)}</td>
+                      <td className={td + (l.qtd === null ? " text-slate-500" : l.qtd === 0 ? " text-rose-400 font-bold" : l.qtd < MIN_FOTOS ? " text-amber-300 font-bold" : " text-emerald-300")} data-qtd-fotos>{l.qtd === null ? "—" : l.qtd}</td>
+                      <td className="px-3 py-2 text-right text-[11px] text-slate-500">{quando(l.verificadoEm)}</td>
+                    </tr>
+                  ))}
+                  {!visiveis.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-500">{filtro === "abaixo" && res.verificados === 0 ? "Ainda não li nenhum produto no Tiny. Clique em “Verificar fotos”." : "Nenhum produto neste filtro."}</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            {visiveis.length > mostrar && <button type="button" data-mais onClick={() => setMostrar((m) => m + 200)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">Mostrar mais ({num(visiveis.length - mostrar)})</button>}
+            <p className="text-[11px] text-slate-500">Entram só produtos ativos e com estoque (o produto “pai” de variações não entra: o estoque fica em cada variação). A contagem é de fotos anexadas ao SKU no Tiny e fica guardada; use “Reverificar” depois de subir fotos.</p>
+          </section>
+        </>)}
+      </div>
+    </div>
+  );
+}

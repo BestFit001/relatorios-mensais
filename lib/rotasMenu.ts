@@ -76,6 +76,7 @@ export const SECOES_MENU: SecaoMenu[] = [
   { titulo: "Gestão", icone: "📅", submenu: true, rotas: [
     { id: "/agenda", nome: "Agenda", porAgenda: true },
     { id: "/kpi", nome: "KPIs e variável" },
+    { id: "/area-gestor", nome: "Área do gestor" },
   ] },
   { titulo: "Configurações", icone: "⚙️", submenu: true, rotas: [
     { id: "/regras", nome: "Regras Gerais" },
