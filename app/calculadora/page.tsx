@@ -929,7 +929,8 @@ export default function CalculadoraPage() {
           // O rebate ajuda a suportar um custo ideal maior
           let custoIdealCalculado = (pdvAlvo * termoMultiplicador) - tarifaFixaFinal - freteFinal + valRebate;
 
-          const lucroLiquidoIdealBase = pdvAlvo - (custoIdealCalculado > 0 ? custoIdealCalculado : 0 + valorComissao + tarifaFixaFinal + freteFinal + valorImposto);
+          const custoIdealEfetivo = custoIdealCalculado > 0 ? custoIdealCalculado : 0;
+          const lucroLiquidoIdealBase = pdvAlvo - (custoIdealEfetivo + valorComissao + tarifaFixaFinal + freteFinal + valorImposto);   // parênteses: antes o "? :" engolia a soma e comissão/tarifa/imposto nunca eram descontados
           const lucroLiquidoIdeal = lucroLiquidoIdealBase + valRebate;
           const margemFinalIdeal = pdvAlvo > 0 ? (lucroLiquidoIdeal / pdvAlvo) * 100 : 0;
 
