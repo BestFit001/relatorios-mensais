@@ -18,6 +18,7 @@ const CHAVE_CANC = "bestfit_conferencia_cancelados_form";
 const CHAVE_NOTAS = "bestfit_conferencia_notas_form";
 const CHAVE_ITENS = "bestfit_conferencia_itens_form";
 const LIMITE_TELA = 200;
+const CHAVE_CONSULTADOS = "bestfit_conferencia_tiny_consultados";   // sessão: pedidos que o Tiny já respondeu
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const campo = "w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-indigo-500";
 const arquivoCls = "block w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-indigo-600 file:text-white file:font-bold file:cursor-pointer cursor-pointer bg-slate-950 p-3 rounded-xl border border-slate-700";
@@ -58,13 +59,19 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   const [filtroCanal, setFiltroCanal] = useState("");
   const [situacao, setSituacao] = useState<"todos" | "com" | "sem" | "aprovada">("todos");
   const [buscandoTiny, setBuscandoTiny] = useState(false);
+  const canceladosRef = useRef<any[]>([]); const notasRef = useRef<Map<string, NotaGuardada>>(new Map()); const itensRef = useRef<Map<string, ItemGuardado[]>>(new Map());   // sempre o último carregado (a busca no Tiny roda fora do ciclo da tela)
   const pararBusca = useRef(false);
   useTarefaDoEstado(buscandoTiny ? "Buscando as NF-e no Tiny…" : "", "Conferência: NF-e no Tiny");
   const [filtroSku, setFiltroSku] = useState<"todos" | "com" | "sem">("todos");
   const [busca, setBusca] = useState("");
 
   const carregar = useCallback(async () => {
-    const canc = await buscarTudo("conferencia_cancelados", "*");
+    // os cancelados vêm da aba Checagem (IDs já registrados lá); os subidos direto na Conferência continuam valendo
+    const [propriosC, daChk] = await Promise.all([buscarTudo("conferencia_cancelados", "*"), buscarTudo("checagem_cancelados", "id, canal, id_pedido, status_planilha, arquivo")]);
+    const vistos = new Set(propriosC.map((c: any) => `${c.canal}|${c.chave}`));
+    const daChecagem = daChk.map((r: any) => ({ id: `chk-${r.id}`, canal: r.canal, id_pedido: String(r.id_pedido), chave: chaveDoPedido(r.id_pedido), status_planilha: r.status_planilha, arquivo: r.arquivo, daChecagem: true }))
+      .filter((c: any) => c.chave && !vistos.has(`${c.canal}|${c.chave}`));
+    const canc = [...propriosC, ...daChecagem];
     const { count } = await supabase.from("conferencia_notas").select("id", { count: "exact", head: true });
     // só busca as notas dos pedidos cancelados (a base de notas pode ter dezenas de milhares de linhas)
     const chaves = Array.from(new Set(canc.map((c: any) => String(c.chave))));
@@ -94,6 +101,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
       for (const r of respostas) { if (r.error) throw new Error(r.error.message); vendas.push(...(r.data || [])); }
     }
     setItens(juntarItens(subidos, vendas)); setTotalItens(contItens ?? 0);
+    canceladosRef.current = canc; notasRef.current = mapa; itensRef.current = juntarItens(subidos, vendas);
     setCancelados(canc); setTotalNotas(count ?? 0); setNotas(mapa);   // tudo junto, para a tela nunca mostrar números pela metade
     setCarregando(false);
   }, []);
@@ -102,7 +110,8 @@ export default function Conferencia({ canais }: { canais: string[] }) {
     setFormsCanc(lerJson<Record<string, FormCanc>>(CHAVE_CANC, {}));
     setFormNotas(lerJson<FormNotas>(CHAVE_NOTAS, FORM_NOTAS));
     setFormItens(lerJson<FormItens>(CHAVE_ITENS, FORM_ITENS));
-    carregar().catch((e) => { setCarregando(false); setAviso({ tipo: "erro", linhas: ["Não consegui carregar a conferência: " + (e?.message || e)] }); });
+    carregar().then(() => buscarNotasNoTiny(undefined, false, false, true)).catch((e) => { setCarregando(false); setAviso({ tipo: "erro", linhas: ["Não consegui carregar a conferência: " + (e?.message || e)] }); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carregar]);
   useEffect(() => { if (!canal && canais.length) setCanal(canais[0]); }, [canais, canal]);
   useEffect(() => { if (canal) setFormCanc(formCancDoCanal(formsCanc[canal])); }, [canal, formsCanc]);
@@ -184,16 +193,20 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   };
 
   // ---- 2) notas: buscadas sozinhas no Tiny ----
-  const buscarNotasNoTiny = async (alvo?: { id_pedido: string; chave: string }[], depoisDoUpload = false, refazerTodas = false) => {
+  const buscarNotasNoTiny = async (alvo?: { id_pedido: string; chave: string }[], depoisDoUpload = false, refazerTodas = false, automatico = false) => {
     if (buscandoTiny) return;
-    const lista = alvo ?? cancelados.filter((c) => refazerTodas || !notas.has(String(c.chave))).map((c) => ({ id_pedido: String(c.id_pedido), chave: String(c.chave) }));
-    if (lista.length === 0) return setAviso({ tipo: "info", linhas: ["Todos os cancelados guardados já têm a nota do Tiny. Para consultar de novo, use “Atualizar todas”."] });
+    // ao abrir a aba a busca roda sozinha, mas não repete na mesma sessão o que o Tiny já respondeu (ex.: pedido sem NF-e)
+    let jaConsultados = new Set<string>();
+    try { jaConsultados = new Set<string>(JSON.parse(sessionStorage.getItem(CHAVE_CONSULTADOS) || "[]")); } catch { /* sem sessionStorage */ }
+    if (refazerTodas) jaConsultados = new Set();
+    const lista = alvo ?? canceladosRef.current.filter((c) => refazerTodas || (!notasRef.current.has(String(c.chave)) && !(automatico && jaConsultados.has(String(c.chave))))).map((c) => ({ id_pedido: String(c.id_pedido), chave: String(c.chave) }));
+    if (lista.length === 0) return automatico ? undefined : setAviso({ tipo: "info", linhas: ["Todos os cancelados guardados já têm a nota do Tiny. Para consultar de novo, use “Atualizar todas”."] });
     pararBusca.current = false; setBuscandoTiny(true);
     const tarefa = iniciarTarefa("Conferência: buscando NF-e no Tiny", `(0 de ${lista.length} prontas)`, lista.length);
     const porId = new Map(lista.map((c) => [c.id_pedido, c]));
     const contagem = { aprovada: 0, cancelada: 0, pendente: 0, sem_nota: 0, falhou: 0, itens: 0 };
     // quem já tem SKU guardado (da planilha de vendas, por exemplo) não recebe os itens da NF-e: lê do banco, porque a tela pode estar desatualizada
-    const temItens = new Set<string>();
+    const temItens = new Set<string>(lista.filter((c) => itensRef.current.has(c.chave)).map((c) => c.chave));   // já tem SKU (planilha ou vendas guardadas)
     try {
       for (let i = 0; i < lista.length; i += 150) {
         const { data } = await supabase.from("conferencia_itens").select("chave").in("chave", lista.slice(i, i + 150).map((c) => c.chave)).limit(5000);
@@ -234,6 +247,11 @@ export default function Conferencia({ canais }: { canais: string[] }) {
         aoPausar: (seg) => atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa de ${seg}s` }),
       });
       const erroBanco = (await Promise.all(gravacoes)).find(Boolean);
+      try {   // lembra, nesta sessão, o que o Tiny já respondeu
+        const ant = new Set<string>(JSON.parse(sessionStorage.getItem(CHAVE_CONSULTADOS) || "[]"));
+        for (const c of lista) if (s.resultados[c.id_pedido] && !s.resultados[c.id_pedido].erro) ant.add(c.chave);
+        sessionStorage.setItem(CHAVE_CONSULTADOS, JSON.stringify(Array.from(ant)));
+      } catch { /* sem sessionStorage */ }
       await carregar();
       const linhasMsg = [
         `${depoisDoUpload ? "Notas buscadas no Tiny: " : ""}${Object.keys(s.resultados).length} de ${lista.length} pedido(s) consultados · ${contagem.aprovada} com NF-e aprovada · ${contagem.cancelada} com NF-e já cancelada · ${contagem.pendente} pendentes · ${contagem.sem_nota} sem NF-e${contagem.falhou ? ` · ${contagem.falhou} falharam` : ""}.`,
@@ -415,9 +433,9 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   };
 
   const limpar = async (o: "cancelados" | "notas" | "itens") => {
-    const qtd = o === "cancelados" ? cancelados.length : o === "notas" ? totalNotas : totalItens;
+    const qtd = o === "cancelados" ? cancelados.filter((c) => !c.daChecagem).length : o === "notas" ? totalNotas : totalItens;
     if (qtd === 0) return;
-    if (!confirm(o === "cancelados" ? `Apagar os ${qtd} cancelados guardados na conferência? (as notas e os SKUs guardados ficam)` : o === "notas" ? `Apagar as ${qtd} notas guardadas na conferência? (os cancelados e os SKUs ficam)` : `Apagar os ${qtd} itens (SKU e quantidade) guardados na conferência? (os cancelados e as notas ficam)`)) return;
+    if (!confirm(o === "cancelados" ? `Apagar os ${qtd} cancelados subidos direto na conferência? (os que vêm da aba Checagem, as notas e os SKUs guardados ficam)` : o === "notas" ? `Apagar as ${qtd} notas guardadas na conferência? (os cancelados e os SKUs ficam)` : `Apagar os ${qtd} itens (SKU e quantidade) guardados na conferência? (os cancelados e as notas ficam)`)) return;
     const { error } = await supabase.from(o === "cancelados" ? "conferencia_cancelados" : o === "notas" ? "conferencia_notas" : "conferencia_itens").delete().neq("id", 0);
     if (error) return setAviso({ tipo: "erro", linhas: ["Não consegui apagar: " + error.message] });
     setAviso({ tipo: "ok", linhas: [o === "cancelados" ? "🗑️ Cancelados da conferência apagados." : o === "notas" ? "🗑️ Notas da conferência apagadas." : "🗑️ SKUs e quantidades da conferência apagados."] });
@@ -427,7 +445,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
   return (
     <div className="space-y-6" data-conferencia>
       <div className="p-4 rounded-xl border border-indigo-900/50 bg-indigo-950/30 text-xs text-indigo-200" data-conferencia-info>
-        <strong className="text-white">Conferência de meses antigos.</strong> Suba aqui a planilha de vendas (traz os cancelados, o SKU e a quantidade); as notas (NF-e) de meses que não estão na base de Faturados são buscadas sozinhas no Tiny. Tudo fica guardado numa base separada, <strong className="text-white">não entra em Faturados</strong> e não altera dashboards, rankings nem totais. Pode voltar depois: o que foi subido continua aqui até você apagar.
+        <strong className="text-white">Conferência de meses antigos.</strong> Os cancelados vêm dos IDs de pedido da aba Checagem. Aqui o app busca sozinho no Tiny a situação da NF-e de cada um e traz o SKU e a quantidade das vendas guardadas (quando o pedido não está nas vendas, o SKU vem da própria NF-e). Tudo fica guardado numa base separada, <strong className="text-white">não entra em Faturados</strong> e não altera dashboards, rankings nem totais. Pode voltar depois: o que foi subido continua aqui até você apagar.
       </div>
 
       {aviso && (
@@ -440,9 +458,16 @@ export default function Conferencia({ canais }: { canais: string[] }) {
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4" data-conf-cancelados>
           <div>
-            <h2 className="text-sm font-black text-white uppercase tracking-wider">1. Planilha de vendas <span className="text-slate-400 font-mono" data-conf-qtd-canc>({cancelados.length} cancelados guardados)</span></h2>
-            <p className="text-[11px] text-slate-400 mt-1">Planilha do canal, do jeito que baixou. Uma só planilha traz os cancelados, o SKU e a quantidade de cada pedido.</p>
+            <h2 className="text-sm font-black text-white uppercase tracking-wider">1. Cancelados da aba Checagem <span className="text-slate-400 font-mono" data-conf-qtd-canc>({cancelados.length} pedidos)</span></h2>
+            <p className="text-[11px] text-slate-400 mt-1">Os IDs de pedido vêm da aba Checagem: tudo que foi registrado lá como cancelado já aparece aqui, sem subir planilha. Para cada um, o app busca a NF-e no Tiny (bloco 2) e o SKU e a quantidade nas vendas guardadas.</p>
+            <div className="flex flex-wrap gap-2 mt-2" data-conf-origem>
+              {porCanal.map(([c, x]) => <span key={c} className="px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-slate-950 text-slate-300 border-slate-700">{c}: {x.n}</span>)}
+              {porCanal.length === 0 && !carregando && <span className="text-xs text-amber-400">Nenhum cancelado registrado na aba Checagem ainda. Suba a planilha de um canal lá (ou use a planilha opcional abaixo).</span>}
+            </div>
           </div>
+          <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-3" data-conf-planilha-vendas>
+          <summary className="cursor-pointer text-[11px] font-bold text-slate-400">Subir planilha de vendas manualmente (opcional)</summary>
+          <div className="space-y-4 pt-4">
           <div className="grid grid-cols-2 gap-3 items-end">
             <div>
               <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Canal</label>
@@ -506,6 +531,8 @@ export default function Conferencia({ canais }: { canais: string[] }) {
           </div>
         </div>
 
+          </details>
+          </div>
           </details>
         </div>
 
@@ -584,7 +611,7 @@ export default function Conferencia({ canais }: { canais: string[] }) {
             <input type="text" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="🔍 Pedido, NF-e, comprador ou SKU" data-conf-busca className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none w-60" />
             <button type="button" onClick={baixar} disabled={base.length === 0} data-conf-baixar className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold px-4 py-2 rounded-xl text-xs uppercase cursor-pointer shadow">⬇️ Baixar Excel ({base.length})</button>
             <button type="button" onClick={baixarSaidasPorSku} disabled={baixa.length === 0} data-conf-baixar-skus title="Planilha separada: cada SKU com a quantidade total e em quantos pedidos saiu (segue os filtros da tela)" className="bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-white font-bold px-4 py-2 rounded-xl text-xs uppercase cursor-pointer shadow">⬇️ Saídas por SKU ({baixa.length})</button>
-            <button type="button" onClick={() => limpar("cancelados")} disabled={cancelados.length === 0} data-conf-limpar-cancelados className="bg-rose-950/60 text-rose-400 border border-rose-900/50 text-[11px] font-bold py-2 px-3 rounded-xl cursor-pointer disabled:opacity-40">🗑️ Apagar cancelados</button>
+            <button type="button" onClick={() => limpar("cancelados")} disabled={cancelados.every((c) => c.daChecagem)} data-conf-limpar-cancelados className="bg-rose-950/60 text-rose-400 border border-rose-900/50 text-[11px] font-bold py-2 px-3 rounded-xl cursor-pointer disabled:opacity-40">🗑️ Apagar cancelados</button>
             <button type="button" onClick={() => limpar("notas")} disabled={totalNotas === 0} data-conf-limpar-notas className="bg-rose-950/60 text-rose-400 border border-rose-900/50 text-[11px] font-bold py-2 px-3 rounded-xl cursor-pointer disabled:opacity-40">🗑️ Apagar notas</button>
             <button type="button" onClick={() => limpar("itens")} disabled={totalItens === 0} data-conf-limpar-itens className="bg-rose-950/60 text-rose-400 border border-rose-900/50 text-[11px] font-bold py-2 px-3 rounded-xl cursor-pointer disabled:opacity-40">🗑️ Apagar SKUs</button>
           </div>
