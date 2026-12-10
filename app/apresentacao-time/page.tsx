@@ -16,6 +16,7 @@ import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
 import JuntarComIA from "./JuntarComIA";
 import AcrescentarComIA from "./AcrescentarComIA";
+import { baixarPdf, baixarPptx } from "./exportar";
 import { useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import type { ResultadoAcrescimo } from "../../lib/acrescentarApresentacao";
 
@@ -421,6 +422,23 @@ export default function ApresentacaoTimePage() {
     if (e.clientX - r.left < r.width / 3) ant(); else prox();
   };
 
+  // ------------------------------------------------------------ baixar (PDF / PPTX)
+  const baixar = async (tipo: "pdf" | "pptx") => {
+    if (!slides.length || ocupado) return;
+    const rotulo = tipo === "pdf" ? "PDF" : "PowerPoint";
+    setAviso(null);
+    setOcupado(`Gerando o ${rotulo}… slide 0 de ${slides.length}`);
+    try {
+      const prog = (f: number, t: number) => setOcupado(`Gerando o ${rotulo}… slide ${f} de ${t}`);
+      if (tipo === "pdf") await baixarPdf(slides, titulo, prog); else await baixarPptx(slides, titulo, prog);
+      setAviso({ tipo: "ok", linhas: [`${rotulo} baixado (${slides.length} slides).`, alterado ? "Atenção: há alterações não salvas, e elas entraram no arquivo." : "O arquivo tem a versão que está na tela."] });
+    } catch (e) {
+      setAviso({ tipo: "erro", linhas: [`Não foi possível gerar o ${rotulo}.`, e instanceof Error ? e.message : String(e)] });
+    } finally {
+      setOcupado(null);
+    }
+  };
+
   // ------------------------------------------------------------ visual
   const abaCls = (ativa: boolean) => `px-4 py-2 rounded-lg font-bold text-xs uppercase cursor-pointer transition-all ${ativa ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`;
   const campo = "w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-indigo-500";
@@ -462,6 +480,8 @@ export default function ApresentacaoTimePage() {
             <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Criar com IA a partir de várias</button>
             <button type="button" onClick={() => setPainelAcrescentar(!painelAcrescentar)} disabled={atualId === null} data-acrescentar-ia className="bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">✨ Acrescentar com IA</button>
             {seletor}
+            <button type="button" onClick={() => baixar("pdf")} disabled={total === 0 || !!ocupado} data-baixar-pdf title="Baixar a apresentação em PDF" className="bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer">⬇ Baixar PDF</button>
+            <button type="button" onClick={() => baixar("pptx")} disabled={total === 0 || !!ocupado} data-baixar-pptx title="Baixar a apresentação em PowerPoint (cada slide como imagem)" className="bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer">⬇ Baixar PPTX</button>
           </div>
         </div>
 
