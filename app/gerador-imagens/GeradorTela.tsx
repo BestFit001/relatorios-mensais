@@ -13,7 +13,7 @@ import {
 import { extrairQuadros, quadrosIniciais, type Quadro } from "../../lib/videoQuadros";
 import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
 import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
-import { MARCA_PADRAO, TABELA_CATALOGO } from "../../lib/produtosImagens";
+import { MARCA_PADRAO, TABELA_CATALOGO, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import SubirProduto from "./SubirProduto";
@@ -23,6 +23,7 @@ import { adotarFotos, baixarFoto, excluirFotosDoBanco, listarFotosDoProduto, sal
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
 import { MAX_BENEFICIOS, dividirTitulo, normalizarBeneficios, type BeneficioModelo } from "../../lib/beneficiosModelo";
 
+const emailLogado = () => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "");
 
 /** dbId/produtoId: a foto já está guardada no banco de imagens (e de qual produto). */
@@ -272,6 +273,43 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     setModelos((data || []) as ModeloLinha[]);
   }
   const modeloAtual = useMemo(() => modelos.find((x) => x.id === modeloId) || null, [modelos, modeloId]);
+
+  // ───────── produto do Tiny pelo SKU: traz dados e variações para o catálogo e já escolhe o produto ─────────
+  const [skuTiny, setSkuTiny] = useState("");
+  const [buscandoTiny, setBuscandoTiny] = useState(false);
+  const [candidatosTiny, setCandidatosTiny] = useState<{ id: number; sku: string; nome: string }[]>([]);
+  const [avisoTiny, setAvisoTiny] = useState<{ ok: boolean; texto: string } | null>(null);
+  const escolherDepois = useRef<string | null>(null);     // produto a escolher assim que a lista de modelos da marca chegar
+  useTarefaDoEstado(buscandoTiny ? "Buscando o produto no Tiny…" : "", "Gerador de imagens: produto do Tiny");
+  useEffect(() => {
+    const id = escolherDepois.current;
+    if (id && modelos.some((x) => x.id === id)) { escolherDepois.current = null; escolherModelo(id); }
+  }, [modelos]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function buscarNoTiny(idTiny?: number) {
+    const termo = skuTiny.trim();
+    if (!idTiny && termo.length < 2) { setAvisoTiny({ ok: false, texto: "Digite o SKU do produto (ou parte do nome)." }); return; }
+    setBuscandoTiny(true); setAvisoTiny(null); setCandidatosTiny([]);
+    try {
+      const r = await fetch("/api/tiny-produtos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "modelo", termo, id: idTiny, email: emailLogado() }) });
+      const j: any = await r.json().catch(() => ({}));
+      if (j?.candidatos) { setCandidatosTiny(j.candidatos); setAvisoTiny({ ok: true, texto: "Achei mais de um produto: clique no que você quer." }); return; }
+      if (!r.ok || !j?.modelo) { setAvisoTiny({ ok: false, texto: String(j?.erro || `O Tiny não respondeu (erro ${r.status}).`) }); return; }
+      const m = j.modelo;
+      const linhas = linhasUnicas(modelosDaPlanilha(m.linhas || []).modelos);
+      if (!linhas.length) { setAvisoTiny({ ok: false, texto: "O Tiny devolveu o produto sem título: não consegui usá-lo." }); return; }
+      const g = await gravarNoCatalogo(supabase, linhas);
+      if (g.erro) { setAvisoTiny({ ok: false, texto: "Não consegui guardar o produto no catálogo: " + g.erro }); return; }
+      let id = ""; let marcaDoProduto = String(linhas[0].marca || MARCA_PADRAO);
+      const achou = async (coluna: "sku" | "chave", valor: string | null) => { if (!valor) return; const { data } = await supabase.from(TABELA_CATALOGO).select("id,marca").eq(coluna, valor).limit(1); if (data?.[0]) { id = String(data[0].id); marcaDoProduto = String(data[0].marca || marcaDoProduto); } };
+      await achou("sku", linhas[0].sku); if (!id) await achou("chave", linhas[0].chave);
+      if (!id) { setAvisoTiny({ ok: false, texto: "Guardei o produto, mas não consegui abri-lo. Escolha-o na lista de produtos." }); return; }
+      await carregarProdutos(); onCatalogoAtualizado?.(); await carregarMarcas(marcaDoProduto);
+      escolherDepois.current = id;
+      if (marca.toLowerCase() !== marcaDoProduto.toLowerCase()) setMarca(marcaDoProduto); else await carregarModelos(marcaDoProduto, true);
+      setAvisoTiny({ ok: true, texto: `${m.titulo} (SKU ${m.sku}) trazido do Tiny: ${m.variacoes ? `${m.variacoes} variação(ões)` : "produto simples"}${m.categoria ? ` · categoria ${m.categoria}` : ""}. Já está selecionado abaixo.` });
+    } catch (e: any) { setAvisoTiny({ ok: false, texto: "Erro ao buscar no Tiny: " + (e?.message || e) }); }
+    finally { setBuscandoTiny(false); }
+  }
   /** Liga ao produto as fotos que a pessoa subiu antes de escolhê-lo, tira da tela as de outro produto (continuam guardadas) e traz de volta o que já estava guardado. */
   async function vincularERestaurar(id: string, variacao = "") {
     try {
@@ -779,6 +817,22 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
 
         {aba === "gerar" && (
           <>
+            <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3" data-gi-tiny-busca>
+              <div>
+                <h2 className="text-lg font-semibold text-purple-400">Produto do Tiny pelo SKU</h2>
+                <p className="text-xs text-gray-400 mt-1 max-w-3xl">Digite o SKU do produto (ou de uma variação). O app lê no Tiny o título, a marca, a categoria, as medidas e as variações, e já seleciona o produto aqui. Depois é só gerar as fotos e, no fim da página, enviar para o Tiny.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <input data-gi-tiny-sku value={skuTiny} onChange={(e) => setSkuTiny(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") buscarNoTiny(); }} placeholder="ex.: 22819" className={campo + " max-w-xs font-mono"} />
+                <button type="button" data-gi-tiny-buscar disabled={buscandoTiny || !!ocupado} onClick={() => buscarNoTiny()} className={`${botao} bg-sky-700 hover:bg-sky-600 text-white`}>{buscandoTiny ? "Buscando no Tiny…" : "🔎 Buscar no Tiny"}</button>
+              </div>
+              {avisoTiny && <p data-gi-tiny-aviso className={`text-sm rounded-lg p-3 border whitespace-pre-line ${avisoTiny.ok ? "text-emerald-300 border-emerald-800 bg-emerald-950/30" : "text-red-300 border-red-900 bg-red-950/30"}`}>{avisoTiny.texto}</p>}
+              {candidatosTiny.length > 0 && (
+                <div className="flex flex-wrap gap-2" data-gi-tiny-candidatos>
+                  {candidatosTiny.map((c) => <button key={c.id} type="button" data-gi-tiny-candidato={c.sku} onClick={() => buscarNoTiny(c.id)} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-700 bg-[#0d0f18] text-gray-200 hover:border-purple-500 cursor-pointer"><span className="font-mono mr-2">{c.sku}</span>{c.nome}</button>)}
+                </div>
+              )}
+            </div>
             <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-4" data-gi-fotos>
               {variacoesProduto.length > 0 && (
                 <div className="space-y-2 border border-purple-900/50 rounded-lg p-3 bg-purple-950/10" data-gi-variacoes>
