@@ -15,9 +15,14 @@ const pasta = (s: string) => (s || "produto").replace(/[^\w.-]+/g, "_");
 export interface VariacaoEnvio { sku: string; rotulo: string }
 type Grupo = { chave: string; sku: string; rotulo: string; imagens: FotoBanco[]; originais: FotoBanco[] };
 
+/** Resultado de um envio de fotos ao Tiny: quantos SKUs (produto e variações) receberam e quantos não. `finalizou` = nenhum falhou e o produto foi para Finalizados. */
+export interface ResumoEnvio { ok: number; semSucesso: number; total: number; fotos: number; erros: string[]; finalizou: boolean }
+
 export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, titulo, variacoes, versaoFotos, onEnviado }: {
-  supabase: any; produtoId: string | null; produtoSku: string | null; titulo: string; variacoes: VariacaoEnvio[]; versaoFotos: number; onEnviado?: () => void;
+  supabase: any; produtoId: string | null; produtoSku: string | null; titulo: string; variacoes: VariacaoEnvio[]; versaoFotos: number; onEnviado?: (r: ResumoEnvio) => void;
 }) {
+  const [jaEnviados, setJaEnviados] = useState<Set<string>>(new Set());   // SKUs que já receberam as fotos neste produto (não vão de novo se o envio foi parcial)
+  useEffect(() => { setJaEnviados(new Set()); }, [produtoId]);
   const [fotos, setFotos] = useState<FotoBanco[]>([]);
   const [noTiny, setNoTiny] = useState<Set<string> | null>(null);       // SKUs que já existem no Tiny (null = ainda não conferi)
   const [desmarcados, setDesmarcados] = useState<Set<string>>(new Set());   // destinos que a pessoa tirou do envio (por padrão vai todo destino com foto escolhida que existe no Tiny)
@@ -86,7 +91,7 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
 
   const marcado = (g: Grupo) => !desmarcados.has(g.chave);
   const alternar = (c: string) => { setConfirmar(false); setDesmarcados((m) => { const n = new Set(m); n.has(c) ? n.delete(c) : n.add(c); return n; }); };
-  const aEnviar = grupos.filter((g) => marcado(g) && sel(g).length > 0 && existe(g));
+  const aEnviar = grupos.filter((g) => marcado(g) && sel(g).length > 0 && existe(g) && !jaEnviados.has(g.chave));
   const totalFotos = aEnviar.reduce((t, g) => t + sel(g).length, 0);
   const passaDoLimite: Grupo[] = [];
 
@@ -105,15 +110,18 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
         resultados.push(...(j.resultados || []));
       }
       const ok = resultados.filter((x) => x.ok), falhas = resultados.filter((x) => !x.ok);
-      setMsg({
-        ok: falhas.length === 0 && ok.length > 0,
-        texto: [`${ok.length} de ${itens.length} SKU(s) receberam fotos (${ok.reduce((t, x) => t + (x.fotos || 0), 0)} imagens).`, ...falhas.slice(0, 6).map((x) => `• ${x.sku}: ${x.erro}`)].join("\n"),
-      });
-      if (ok.length && !falhas.length && produtoId) {
-        // todas enviadas: o produto vai para Finalizados, de onde as fotos podem ser excluídas do banco
+      const semSucesso = itens.length - ok.length;   // inclui o que nem chegou a ser enviado (envio interrompido)
+      const erros = falhas.map((x) => `${x.sku}: ${x.erro || "não consegui enviar"}`);
+      const fotosEnviadas = ok.reduce((t, x) => t + (x.fotos || 0), 0);
+      setMsg({ ok: semSucesso === 0 && ok.length > 0, texto: [`${ok.length} de ${itens.length} SKU(s) receberam fotos (${fotosEnviadas} imagens).`, ...erros.slice(0, 6).map((x) => `• ${x}`)].join("\n") });
+      const okSkus = new Set(ok.map((x) => String(x.sku).toLowerCase()));
+      setJaEnviados((s) => { const n = new Set(s); aEnviar.forEach((g) => { if (okSkus.has(g.sku.toLowerCase())) n.add(g.chave); }); return n; });
+      const finalizou = ok.length > 0 && semSucesso === 0 && !!produtoId;
+      if (finalizou) {
+        // todas enviadas: o produto vai para Finalizados (e some da lista de Imagens); de lá as fotos podem ser excluídas do banco
         await supabase.from("padroes_anuncios").update({ enviado_tiny_em: new Date().toISOString(), fotos_excluidas_em: null }).eq("id", produtoId);
-        onEnviado?.();
       }
+      onEnviado?.({ ok: ok.length + jaEnviados.size, semSucesso, total: itens.length + jaEnviados.size, fotos: fotosEnviadas, erros, finalizou });   // soma o que já tinha ido num envio anterior deste produto
     } catch (e: any) { setMsg({ ok: false, texto: String(e?.message || e) }); }
     setOcupado("");
   }
@@ -155,7 +163,7 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
                 <span className="text-xs text-gray-400 font-mono">{g.sku || "sem SKU"}</span>
                 <span data-gi-tiny-qtd className="text-xs text-gray-300">{itens.length} foto(s) vão para este SKU{pool.length ? ` (de ${pool.length} disponíveis)` : ""}</span>
                 <span data-gi-tiny-status className={`text-xs ${!g.sku ? "text-amber-300" : noTiny === null ? "text-gray-500" : tem ? "text-emerald-300" : "text-amber-300"}`}>
-                  {!g.sku ? "sem SKU" : noTiny === null ? "conferindo no Tiny…" : tem ? "existe no Tiny" : "ainda não existe no Tiny"}
+                  {!g.sku ? "sem SKU" : jaEnviados.has(g.chave) ? "✓ fotos enviadas" : noTiny === null ? "conferindo no Tiny…" : tem ? "existe no Tiny" : "ainda não existe no Tiny"}
                 </span>
                 {itens.length >= MAX_FOTOS_TINY && <span className="text-xs text-amber-300">O Tiny aceita {MAX_FOTOS_TINY} por SKU: chegou no limite.</span>}
               </div>

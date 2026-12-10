@@ -14,12 +14,15 @@ import { acessoTotal } from "../../lib/perfis";
 
 type Secao = "novos" | "padronizacao" | "imagens" | "finalizados";
 // a permissão de cada sub-aba é a das telas antigas, para não mexer no que cada pessoa já tinha liberado
-const SECOES: { id: Secao; rotulo: string; rota: string }[] = [
+// A Padronização IA fica OCULTA para todos (o código continua aqui): hoje o produto parecido é consultado direto no Tiny. Para reativar, troque para true.
+const MOSTRAR_PADRONIZACAO = false;
+const SECOES_TODAS: { id: Secao; rotulo: string; rota: string }[] = [
   { id: "novos", rotulo: "📝 Novos cadastros", rota: "/produtos" },
   { id: "padronizacao", rotulo: "🧬 Padronização IA", rota: "/padronizacao" },
   { id: "imagens", rotulo: "🖼️ Imagens", rota: "/gerador-imagens" },
   { id: "finalizados", rotulo: "✅ Finalizados", rota: "/gerador-imagens" },
 ];
+const SECOES = SECOES_TODAS.filter((s) => s.id !== "padronizacao" || MOSTRAR_PADRONIZACAO);
 
 export default function ProdutosUnificado() {
   const router = useRouter();

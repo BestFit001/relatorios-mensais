@@ -72,9 +72,9 @@ export default function Finalizados({ recarregar = 0, onCatalogoAtualizado }: { 
     setMarcados(new Set()); setOcupado(false); await carregar();
   }
   async function reabrir(p: Produto) {
-    const { error } = await supabase.from("padroes_anuncios").update({ enviado_tiny_em: null, tiny_id: null }).eq("id", p.id);
+    const { error } = await supabase.from("padroes_anuncios").update({ enviado_tiny_em: null }).eq("id", p.id);   // mantém o tiny_id: o produto volta para a lista da sub-aba Imagens
     if (error) { setMsg({ ok: false, texto: "Não consegui reabrir: " + error.message }); return; }
-    setMsg({ ok: true, texto: `“${p.titulo}” saiu de Finalizados. Se precisar reenviar as fotos, use a sub-aba Imagens.` }); onCatalogoAtualizado?.(); await carregar();
+    setMsg({ ok: true, texto: `“${p.titulo}” voltou para a lista da sub-aba Imagens, aguardando as fotos.` }); onCatalogoAtualizado?.(); await carregar();
   }
 
   const totalFotos = fotos.length, totalBytes = soma(fotos);

@@ -17,7 +17,7 @@ import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadr
 import { MARCA_PADRAO, TABELA_CATALOGO, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
-import EnviarImagensTiny from "./EnviarImagensTiny";
+import EnviarImagensTiny, { type ResumoEnvio } from "./EnviarImagensTiny";
 import { variacoesDoCadastro } from "../../lib/tinyProduto";
 import { adotarFotos, baixarFoto, excluirFotosDoBanco, listarFotosDoProduto, salvarFotoNoBanco, type FotoBanco } from "../../lib/bancoImagens";
 import { atualizarTarefa, concluirTarefa, falharTarefa, iniciarTarefa, useTarefaDoEstado } from "../../lib/tarefasEmAndamento";
@@ -182,8 +182,13 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   const [arrastando, setArrastando] = useState<number | null>(null);
   const [fotosCena, setFotosCena] = useState<Record<number, number[]>>({});   // Cena (IA): quais fotos (1..N) vão como referência, por imagem; vazio = automático
 
+  // Lista de Imagens: só os produtos já criados no Tiny (têm tiny_id) e que ainda não tiveram as fotos enviadas (não estão em Finalizados).
+  // "Mostrar todo o catálogo" traz também os cadastros antigos, que não passaram pela criação via API.
+  const [todoCatalogo, setTodoCatalogo] = useState(false);
+  const aguardando = (q: any) => (todoCatalogo ? q : q.not("tiny_id", "is", null).is("enviado_tiny_em", null));
+  const [avisoEnvio, setAvisoEnvio] = useState<(ResumoEnvio & { titulo: string }) | null>(null);
   async function carregarMarcas(manter?: string) {
-    const [a, b] = await Promise.all([supabase.from(TABELA_CATALOGO).select("marca"), supabase.from("padroes_imagens").select("marca")]);
+    const [a, b] = await Promise.all([aguardando(supabase.from(TABELA_CATALOGO).select("marca")), supabase.from("padroes_imagens").select("marca")]);
     const todas = new Map<string, string>();
     for (const l of [...(a.data || []), ...(b.data || [])]) { const m = String((l as any).marca || "").trim(); if (m && !todas.has(m.toLowerCase())) todas.set(m.toLowerCase(), m); }
     const lista = [...todas.values()].sort((x, y) => x.localeCompare(y, "pt-BR"));
@@ -269,11 +274,12 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   fotosRef.current = fotos;
   resultadosRef.current = resultados;
   // a tela única avisa quando o catálogo mudou em outra sub-aba (cadastro novo, importação na Padronização)
+  useEffect(() => { carregarMarcas(marca); if (marca) carregarModelos(marca, true); }, [todoCatalogo]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recarregar) { carregarProdutos(); carregarMarcas(marca); if (marca) carregarModelos(marca, true); } }, [recarregar]);
   async function carregarModelos(m: string, manter = false) {
     if (!manter) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
     if (!m) { setModelos([]); return; }
-    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m).order("titulo");
+    const { data, error } = await aguardando(supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m)).order("titulo");
     if (error) { setMsg("Não consegui ler os produtos do catálogo: " + error.message); setModelos([]); return; }
     setModelos((data || []) as ModeloLinha[]);
   }
@@ -307,6 +313,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       let id = ""; let marcaDoProduto = String(linhas[0].marca || MARCA_PADRAO);
       const achou = async (coluna: "sku" | "chave", valor: string | null) => { if (!valor) return; const { data } = await supabase.from(TABELA_CATALOGO).select("id,marca").eq(coluna, valor).limit(1); if (data?.[0]) { id = String(data[0].id); marcaDoProduto = String(data[0].marca || marcaDoProduto); } };
       await achou("sku", linhas[0].sku); if (!id) await achou("chave", linhas[0].chave);
+      if (id && m.id) await supabase.from(TABELA_CATALOGO).update({ tiny_id: String(m.id), enviado_tiny_em: null }).eq("id", id);   // já existe no Tiny: entra (ou volta) na lista de Imagens
       if (!id) { setAvisoTiny({ ok: false, texto: "Guardei o produto, mas não consegui abri-lo. Escolha-o na lista de produtos." }); return; }
       await carregarProdutos(); onCatalogoAtualizado?.(); await carregarMarcas(marcaDoProduto);
       escolherDepois.current = id;
@@ -392,6 +399,18 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       setDadosModelo({ linha1: String(m.linha1 || t.linha1), linha2: String(m.linha2 || t.linha2), beneficios: benef });
       setMedidas((a) => ({ ...a, capacidade: String(m.capacidade || "") }));
     } else setDadosModelo({ linha1: t.linha1, linha2: t.linha2, beneficios: [] });
+  }
+  /** Depois do envio de fotos: mostra quantos deram certo/errado. Se tudo deu certo o produto foi para Finalizados e sai da lista (e da tela). */
+  async function concluirEnvio(r: ResumoEnvio) {
+    const titulo = modeloAtual?.titulo || "Produto";
+    const idFinalizado = modeloId;
+    setAvisoEnvio({ ...r, titulo });
+    if (r.finalizou) {
+      await escolherModelo("");
+      setFotos((l) => l.filter((f) => { if (f.produtoId === idFinalizado) { URL.revokeObjectURL(f.url); return false; } return true; }));
+      await carregarModelos(marca);
+    }
+    await carregarProdutos(); await carregarMarcas(marca); onCatalogoAtualizado?.();
   }
   async function sugerirBeneficios() {
     if (!modeloAtual) return;
@@ -796,6 +815,18 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
           </div>
         </div>}
 
+        {avisoEnvio && (
+          <div data-gi-aviso-envio className={`rounded-xl border p-4 text-sm ${avisoEnvio.semSucesso === 0 ? "bg-emerald-950/30 border-emerald-800 text-emerald-200" : "bg-amber-950/40 border-amber-800/60 text-amber-200"}`}>
+            <div className="flex items-start justify-between gap-3">
+              <p><b>{avisoEnvio.titulo}</b>: ✅ <b data-gi-envio-ok>{avisoEnvio.ok}</b> {avisoEnvio.ok === 1 ? "produto cadastrado com sucesso" : "produtos cadastrados com sucesso"}
+                {avisoEnvio.semSucesso > 0 && <> · ❌ <b data-gi-envio-falhas>{avisoEnvio.semSucesso}</b> {avisoEnvio.semSucesso === 1 ? "produto sem sucesso" : "produtos sem sucesso"}</>}
+                <span className="opacity-70"> (cada variação conta como um produto; {avisoEnvio.fotos} foto(s) enviadas)</span></p>
+              <button type="button" data-gi-envio-fechar onClick={() => setAvisoEnvio(null)} aria-label="Fechar aviso" className="text-xs opacity-70 hover:opacity-100 cursor-pointer">✕</button>
+            </div>
+            {avisoEnvio.erros.length > 0 && <ul className="mt-2 text-xs space-y-0.5">{avisoEnvio.erros.slice(0, 8).map((e, i) => <li key={i}>• {e}</li>)}</ul>}
+            <p className="mt-2 text-xs opacity-80">{avisoEnvio.finalizou ? "O produto saiu desta lista e foi para Finalizados." : "O produto continua nesta lista: corrija o que o aviso pede e envie de novo (quem já recebeu as fotos não vai outra vez)."}</p>
+          </div>
+        )}
         {msg && <div data-gi-msg className="bg-amber-950/40 border border-amber-800/60 text-amber-200 text-sm rounded-xl p-4">{msg}</div>}
         {ocupado && <div data-gi-ocupado className="bg-purple-950/40 border border-purple-800/60 text-purple-200 text-sm rounded-xl p-4">{ocupado}</div>}
 
@@ -930,11 +961,15 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
               </div>
               <div className="grid md:grid-cols-3 gap-3">
                 <div className="md:col-span-2">
-                  <label className="text-xs text-gray-400 block mb-1">Modelo (do catálogo da Padronização IA): traz as medidas e os benefícios</label>
+                  <label className="text-xs text-gray-400 block mb-1">Produto (já criado no Tiny): traz as medidas e os benefícios</label>
                   <select data-gi-modelo value={modeloId} onChange={(e) => escolherModelo(e.target.value)} disabled={!marca} className={campo}>
-                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o modelo…" : "Essa marca não tem produtos: gere a planilha em Novos Cadastros ou importe na Padronização IA"}</option>
+                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o produto…" : todoCatalogo ? "Essa marca não tem produtos no catálogo" : "Essa marca não tem produtos aguardando fotos: crie o produto no Tiny em Novos cadastros (Enviar ao Tiny) ou traga um do Tiny pelo SKU"}</option>
                     {modelos.map((m) => <option key={m.id} value={m.id}>{m.titulo}{m.sku ? ` (SKU ${m.sku})` : ""}</option>)}
                   </select>
+                  <label className="flex items-center gap-2 mt-1.5 text-[11px] text-gray-400 cursor-pointer w-fit">
+                    <input type="checkbox" data-gi-todo-catalogo className="accent-purple-600" checked={todoCatalogo} onChange={(e) => setTodoCatalogo(e.target.checked)} />
+                    Mostrar todo o catálogo (inclui cadastros antigos e já finalizados)
+                  </label>
                 </div>
                 <div>
                   <label className="text-xs text-gray-400 block mb-1">SKU (nome dos arquivos)</label>
@@ -1195,7 +1230,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
             )}
             {modeloId && (
               <EnviarImagensTiny supabase={supabase} produtoId={modeloId} produtoSku={modeloAtual?.sku || sku || null} titulo={modeloAtual?.titulo || "produto"} variacoes={variacoesProduto}
-                versaoFotos={versaoFotos} onEnviado={onCatalogoAtualizado} />
+                versaoFotos={versaoFotos} onEnviado={concluirEnvio} />
             )}
           </>
         )}

@@ -370,7 +370,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       `${enviados ? "☁️" : "⚠️"} Tiny (API): ${enviados} de ${itens.length} produto(s) enviado(s)${atualizados.length ? ` (${criados.length} novo(s), ${atualizados.length} pai(s) que já existia(m) e recebeu(ram) as variações que faltavam)` : " com as variações"}.`,
       ...(atualizados.length ? ["Pai atualizado:", ...atualizados.slice(0, 15).map((x) => `• ${x}`)] : []),
       ...(criados.length ? ["Criados:", ...criados.slice(0, 15).map((x) => `• ${x}`), ...(criados.length > 15 ? [`• …e mais ${criados.length - 15}`] : [])] : []),
-      ...(enviados ? ["As fotos entram depois, em Imagens (vão para o produto e para cada variação)."] : []),
+      ...(enviados ? ["Os produtos criados já estão na sub-aba Imagens, aguardando as fotos (elas vão para o produto e para cada variação)."] : []),
       ...(falhas.length ? ["", "Não enviados (nada foi criado para eles):", ...falhas.slice(0, 12).map((x) => `• ${x}`), ...(falhas.length > 12 ? [`• …e mais ${falhas.length - 12}`] : []), "Corrija o que o aviso pede (ou use “Baixar Planilha Tiny”) e envie de novo."] : []),
       ...(avisos.length ? ["", ...avisos.slice(0, 8).map((x) => `⚠️ ${x}`)] : []),
     ].join("\n");

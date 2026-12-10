@@ -54,7 +54,7 @@ export const SECOES_MENU: SecaoMenu[] = [
   { titulo: "Ferramentas", icone: "🛠️", submenu: true, rotas: [
     { id: "/calculadora", nome: "Calculadora" },
     { id: "/produtos", nome: "Novos Cadastros" },
-    { id: "/padronizacao", nome: "Padronização IA (sub-aba de Novos Cadastros)", oculta: true },
+    { id: "/padronizacao", nome: "Padronização IA (sub-aba de Novos Cadastros, oculta por enquanto)", oculta: true },
     { id: "/correcao-anuncios", nome: "Correção de anúncios" },
     { id: "/gerador-imagens", nome: "Imagens (sub-aba de Novos Cadastros)", oculta: true },
     { id: "/concorrentes", nome: "Análise da concorrência" },
