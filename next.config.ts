@@ -34,6 +34,19 @@ const nextConfig: NextConfig = {
     ];
   },
 
+  // O pptxgenjs (botão "Baixar PPTX" da Apresentação Time) importa node:fs e node:https, que só usa no servidor.
+  // No navegador esses módulos ficam vazios.
+  webpack: (config, { isServer, webpack }) => {
+    if (!isServer) {
+      config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:/, (res: { request: string }) => {
+        res.request = res.request.replace(/^node:/, "");
+      }));
+      config.resolve = config.resolve || {};
+      config.resolve.fallback = { ...(config.resolve.fallback || {}), fs: false, https: false, http: false };
+    }
+    return config;
+  },
+
   experimental: {
     cpus: 1,
     // Desativa paralelismo excessivo na compilação do servidor

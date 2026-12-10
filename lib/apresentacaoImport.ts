@@ -153,6 +153,12 @@ export function montarSlidesDoPptx(lidos: SlideLido[], urls: string[][]): Slide[
     const imagens = urls[i] || [];
     const novo: Slide = { id: novoId(), layout: "conteudo", titulo: "", subtitulo: "", blocos: [] };
 
+    // Slide que é só uma imagem (ex.: PPTX baixado pelo próprio Hub): vira "Imagem inteira",
+    // sem logo nem moldura do layout por cima (senão aparece o slide dentro do slide).
+    if (textos.length === 0 && imagens.length === 1) {
+      return { ...novo, layout: "imagem", imagem: imagens[0] };
+    }
+
     if (i === 0 && textos.length > 0) {   // 1º slide = capa
       return { ...novo, layout: "capa", titulo: textos[0].texto.replace(/\n+/g, " "), subtitulo: (textos[1]?.texto || "").replace(/\n+/g, " ") };
     }
