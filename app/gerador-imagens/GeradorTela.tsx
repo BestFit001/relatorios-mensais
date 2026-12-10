@@ -11,6 +11,7 @@ import {
   type CaixaFrac, type Foto, type FundoModo, type LayoutImagem, type LogoPosicao, type MedidasProduto, type PadraoImagem,
 } from "../../lib/imagensAnuncio";
 import { extrairQuadros, quadrosIniciais, type Quadro } from "../../lib/videoQuadros";
+import { MAX_COLUNAS, MAX_LINHAS, TABELA_EXEMPLO, TABELA_VAZIA, normalizarTabela, tabelaPronta, type TabelaTamanhos } from "../../lib/tabelaTamanhos";
 import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
 import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
 import { MARCA_PADRAO, TABELA_CATALOGO, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
@@ -33,7 +34,7 @@ interface VariacaoGerador { sku: string; rotulo: string }
 interface ContextoVariacao { fotos: FotoEnviada[]; resultados: Resultado[]; geradasDb: Map<number, FotoBanco> }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
-interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
+interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; tabela_tamanhos?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
 interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null; enviado_tiny_em?: string | null }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
@@ -140,6 +141,11 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   const [quadrosSel, setQuadrosSel] = useState<number[]>([]);
   const [detalhes, setDetalhes] = useState<Detalhe[]>([]);
   const [textoLogo, setTextoLogo] = useState("");
+  const [tabela, setTabela] = useState<TabelaTamanhos>(TABELA_VAZIA);   // imagem de medidas de roupa: tabela de tamanhos do produto
+  const tabelaRef = useRef(tabela); tabelaRef.current = tabela;
+  const mudarTabela = (f: (t: TabelaTamanhos) => TabelaTamanhos) => setTabela((t) => f(t));
+  /** A imagem desta posição sai como tabela de tamanhos? (posição "Tabela de tamanhos", ou "Foto com guia de medidas" quando o produto tem a tabela ligada) */
+  const ehTabela = (posicao: number) => { const q = padroes.find((x) => x.posicao === posicao); return !!q && (q.layout === "tabela_tamanhos" || (q.layout === "medidas" && tabelaPronta(tabela))); };
   const [lendoVideo, setLendoVideo] = useState(false);
   const [canva, setCanva] = useState<{ chaves: boolean; conectado: boolean; mensagem: string }>({ chaves: false, conectado: false, mensagem: "Verificando o Canva…" });
   const [fotos, setFotos] = useState<FotoEnviada[]>([]);
@@ -268,7 +274,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   async function carregarModelos(m: string, manter = false) {
     if (!manter) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
     if (!m) { setModelos([]); return; }
-    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,texto_logo").ilike("marca", m).order("titulo");
+    const { data, error } = await supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m).order("titulo");
     if (error) { setMsg("Não consegui ler os produtos do catálogo: " + error.message); setModelos([]); return; }
     setModelos((data || []) as ModeloLinha[]);
   }
@@ -379,6 +385,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     const num = (v: any) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
     setSku(m.sku || "");
     setTextoLogo(String(m.texto_logo || ""));
+    setTabela(normalizarTabela(m.tabela_tamanhos) || TABELA_VAZIA);
     setMedidas((a) => ({ ...a, altura: num(m.altura), largura: num(m.largura), comprimento: num(m.comprimento), capacidade: "", extras: Array.isArray(m.medidas_extras) ? m.medidas_extras.map((x: any) => ({ nome: String(x?.nome ?? ""), valor: String(x?.valor ?? "") })) : [] }));
     const t = dividirTitulo(m.titulo, m.marca);
     const benef = normalizarBeneficios(m.beneficios);
@@ -401,11 +408,11 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   async function salvarDadosModelo() {
     if (!modeloAtual) return;
     setOcupado("Salvando no modelo…"); setMsg("");
-    const dados = { linha1: dadosModelo.linha1.trim(), linha2: dadosModelo.linha2.trim(), capacidade: String(medidas.capacidade || "").trim(), medidas_extras: extrasValidos(medidas.extras), texto_logo: textoLogo.trim().slice(0, 120), beneficios: dadosModelo.beneficios.filter((b) => b.titulo.trim()), updated_at: new Date().toISOString() };
+    const dados = { linha1: dadosModelo.linha1.trim(), linha2: dadosModelo.linha2.trim(), capacidade: String(medidas.capacidade || "").trim(), medidas_extras: extrasValidos(medidas.extras), tabela_tamanhos: normalizarTabela(tabela), texto_logo: textoLogo.trim().slice(0, 120), beneficios: dadosModelo.beneficios.filter((b) => b.titulo.trim()), updated_at: new Date().toISOString() };
     const { error } = await supabase.from(TABELA_CATALOGO).update(dados).eq("id", modeloAtual.id);
     if (!error) setModelos((l) => l.map((x) => (x.id === modeloAtual.id ? { ...x, ...dados } : x)));
     setOcupado("");
-    setMsg(error ? "Não consegui salvar no modelo: " + error.message : "Título, capacidade, medidas extras, texto da logo e benefícios salvos no modelo. Da próxima vez é só escolher o modelo.");
+    setMsg(error ? "Não consegui salvar no modelo: " + error.message : "Título, capacidade, medidas extras, tabela de tamanhos, texto da logo e benefícios salvos no modelo. Da próxima vez é só escolher o modelo.");
   }
   function mudarBeneficio(i: number, campo2: keyof BeneficioModelo, v: string) { setDadosModelo((d) => ({ ...d, beneficios: d.beneficios.map((b, k) => (k === i ? { ...b, [campo2]: v } : b)) })); }
 
@@ -524,7 +531,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     const fotoEscolhida = ajuste?.foto ?? (p.layout === "beneficios" && fotoBeneficiosRef.current > 0 ? fotoBeneficiosRef.current : undefined);
     const usado: PadraoImagem = p.layout !== "colagem" && fotoEscolhida && fotoEscolhida <= fotos.length ? { ...p, fotos: [fotoEscolhida] } : p;
     await prepararRecortes(usado);
-    const ctxM = { fotos, logo, medidas, caixaProduto: ajuste?.corpo || null, edicaoMedidas: ajuste?.edicao || null, enquadre: ajuste?.enquadre || null, modelo: { ...dadosModelo, marca: modeloAtual?.marca || marca } } as Parameters<typeof montarImagem>[1];
+    const ctxM = { fotos, logo, medidas, tabelaTamanhos: normalizarTabela(tabelaRef.current), caixaProduto: ajuste?.corpo || null, edicaoMedidas: ajuste?.edicao || null, enquadre: ajuste?.enquadre || null, modelo: { ...dadosModelo, marca: modeloAtual?.marca || marca } } as Parameters<typeof montarImagem>[1];
     const canvas = montarImagem(usado, ctxM);
     const blob = await canvasParaBlob(canvas, p.formato);
     const g = ctxM.layoutGuia;
@@ -935,6 +942,54 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                   <input data-gi-sku value={sku} onChange={(e) => setSku(e.target.value)} onBlur={buscarMedidas} placeholder="ex.: 22819" className={campo} />
                 </div>
               </div>
+              <div className="flex flex-wrap items-center gap-2" data-gi-tipo-medidas-barra>
+                <span className="text-xs text-gray-400">Tipo de medidas deste produto:</span>
+                {([["produto", "Produto (altura, largura, comprimento)", false], ["roupa", "Roupa (tabela de tamanhos)", true]] as const).map(([k, rot, ativa]) => (
+                  <button key={k} type="button" data-gi-tipo-medidas={k} aria-pressed={tabela.ativa === ativa} onClick={() => mudarTabela((t) => ({ ...t, ativa, linhas: ativa && !t.linhas.length ? TABELA_EXEMPLO.linhas.map((l) => [...l]) : t.linhas }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${tabela.ativa === ativa ? "bg-purple-700 border-purple-500 text-white" : "bg-[#0d0f18] border-gray-700 text-gray-300 hover:border-gray-500"}`}>{rot}</button>
+                ))}
+              </div>
+              {tabela.ativa && (
+                <div data-gi-tabela className="border border-gray-800 rounded-xl p-4 space-y-3">
+                  <p className="text-sm font-semibold text-purple-300">Tabela de tamanhos (imagem de medidas de roupa)</p>
+                  <p className="text-[11px] text-gray-400">A foto 1 (ou a escolhida) entra à esquerda e a tabela à direita, como nas lojas de moda. Vale para a posição “Tabela de tamanhos” e para a “Foto com guia de medidas” deste produto. Escreva as faixas como quiser (ex.: 76 – 79).</p>
+                  <div><label className="text-xs text-gray-400 block mb-1">Título</label><textarea data-gi-tab-titulo rows={2} maxLength={160} value={tabela.titulo} onChange={(e) => mudarTabela((t) => ({ ...t, titulo: e.target.value }))} className={campo} /></div>
+                  <div className="overflow-x-auto">
+                    <table className="text-xs" data-gi-tab-grade>
+                      <thead><tr>
+                        {tabela.colunas.map((c, ci) => (
+                          <th key={ci} className="p-1 align-bottom">
+                            <input data-gi-tab-coluna={ci} value={c} maxLength={28} onChange={(e) => mudarTabela((t) => ({ ...t, colunas: t.colunas.map((x, k) => (k === ci ? e.target.value : x)) }))} className={`${campo} font-semibold min-w-[8rem]`} />
+                            {ci > 1 && <button type="button" data-gi-tab-tirar-coluna={ci} onClick={() => mudarTabela((t) => ({ ...t, colunas: t.colunas.filter((_, k) => k !== ci), linhas: t.linhas.map((l) => l.filter((_, k) => k !== ci)) }))} className="text-[10px] text-red-300 hover:text-red-200 cursor-pointer">Tirar coluna</button>}
+                          </th>
+                        ))}
+                        <th />
+                      </tr></thead>
+                      <tbody>
+                        {tabela.linhas.map((l, ri) => (
+                          <tr key={ri} data-gi-tab-linha={ri}>
+                            {tabela.colunas.map((_, ci) => (
+                              <td key={ci} className="p-1"><input data-gi-tab-celula={`${ri}-${ci}`} value={l[ci] ?? ""} maxLength={22} placeholder={ci === 0 ? "ex.: P / XS" : "ex.: 81 – 84"} onChange={(e) => mudarTabela((t) => ({ ...t, linhas: t.linhas.map((x, k) => (k === ri ? t.colunas.map((__, j) => (j === ci ? e.target.value : x[j] ?? "")) : x)) }))} className={`${campo} ${ci === 0 ? "font-semibold" : ""}`} /></td>
+                            ))}
+                            <td className="p-1"><button type="button" data-gi-tab-tirar-linha={ri} onClick={() => mudarTabela((t) => ({ ...t, linhas: t.linhas.filter((_, k) => k !== ri) }))} className="text-[11px] text-red-300 hover:text-red-200 cursor-pointer">Tirar</button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    {tabela.linhas.length < MAX_LINHAS && <button type="button" data-gi-tab-add-linha onClick={() => mudarTabela((t) => ({ ...t, linhas: [...t.linhas, t.colunas.map(() => "")] }))} className="text-xs text-purple-300 hover:text-purple-200 cursor-pointer">+ Adicionar tamanho</button>}
+                    {tabela.colunas.length < MAX_COLUNAS && <button type="button" data-gi-tab-add-coluna onClick={() => mudarTabela((t) => ({ ...t, colunas: [...t.colunas, "Medida (cm)"], linhas: t.linhas.map((l) => [...l, ""]) }))} className="text-xs text-purple-300 hover:text-purple-200 cursor-pointer">+ Adicionar medida (coluna)</button>}
+                    <button type="button" data-gi-tab-exemplo onClick={() => mudarTabela((t) => ({ ...TABELA_EXEMPLO, ativa: true, titulo: t.titulo || TABELA_EXEMPLO.titulo, rodape: t.rodape }))} className="text-xs text-gray-300 hover:text-white cursor-pointer">Preencher com o exemplo (PP a GG)</button>
+                  </div>
+                  <div><label className="text-xs text-gray-400 block mb-1">Frase do rodapé (opcional, ex.: “Por ter 3% de elastano, a peça costuma acompanhar as curvas.”)</label><input data-gi-tab-rodape maxLength={160} value={tabela.rodape} onChange={(e) => mudarTabela((t) => ({ ...t, rodape: e.target.value }))} className={campo} /></div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button type="button" data-gi-tab-salvar disabled={!modeloAtual || !!ocupado} onClick={salvarDadosModelo} className={`${botao} bg-purple-700 hover:bg-purple-600 text-white`}>Salvar tabela no modelo</button>
+                    <span className="text-[11px] text-gray-500">{modeloAtual ? "Fica guardada no produto: da próxima vez é só escolher o modelo. Depois de mudar, gere as imagens de novo." : "Escolha o modelo para poder salvar; sem salvar, vale só nesta tela."}</span>
+                  </div>
+                </div>
+              )}
+              {!tabela.ativa && (
               <div>
                 <p className="text-xs text-gray-400 mb-1">Medidas da imagem de medidas (vêm do modelo escolhido; sem modelo, da aba Dimensões e Peso pelo SKU; você pode editar). Pode usar vírgula ou ponto: 3,5.</p>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -962,6 +1017,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                   )}
                 </div>
               </div>
+              )}
               {modeloAtual && (
                 <div data-gi-beneficios className="border border-gray-800 rounded-xl p-4 space-y-3">
                   <div className="flex flex-wrap items-center gap-3 justify-between">
@@ -1045,7 +1101,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                       </div>
                       {r.aviso && <p data-gi-aviso className="text-xs text-amber-300">{r.aviso}</p>}
                       {(() => { const pc = padroes.find((x) => x.posicao === r.posicao && x.tipo === "cena_ia"); return pc && fotos.length > 0 ? <div className="border-t border-gray-800 pt-2">{escolhaFotosCena(pc, true)}</div> : null; })()}
-                      {r.montagem && !r.guia && r.url && (() => {
+                      {r.montagem && !r.guia && !ehTabela(r.posicao) && r.url && (() => {
                         const enq = ajustes[r.posicao]?.enquadre; const tam = enq?.tamanho ?? r.tamanhoAuto ?? 50;
                         return (
                           <div data-gi-enquadre={r.posicao} className="border-t border-gray-800 pt-2 space-y-1 text-xs text-gray-300">
@@ -1215,7 +1271,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                       <div><label className="text-xs text-gray-400 block mb-1">Textos de benefícios (um por linha)</label>
                         <textarea data-gi-textos rows={4} value={p.textos.join("\n")} onChange={(e) => ajustar(p.posicao, { textos: e.target.value.split("\n") })} className={campo} /></div>
                     )}
-                    {p.tipo === "montagem" && (p.layout === "medidas" || p.layout === "beneficios") && (
+                    {p.tipo === "montagem" && (p.layout === "medidas" || p.layout === "beneficios" || p.layout === "tabela_tamanhos") && (
                       <div className="grid grid-cols-2 gap-3 max-w-xs">
                         <div><label className="text-xs text-gray-400 block mb-1">Cor do texto</label><input type="color" value={p.cor_texto} onChange={(e) => ajustar(p.posicao, { cor_texto: e.target.value })} className="h-10 w-full bg-transparent" /></div>
                         <div><label className="text-xs text-gray-400 block mb-1">Cor de destaque</label><input type="color" value={p.cor_destaque} onChange={(e) => ajustar(p.posicao, { cor_destaque: e.target.value })} className="h-10 w-full bg-transparent" /></div>

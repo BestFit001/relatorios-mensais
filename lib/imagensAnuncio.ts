@@ -4,6 +4,7 @@
 
 import { MAX_EXTRAS, caixaDoCorpo, caixaTotal, calcularLayoutGuia, corDeFundo, criarMascara, textoMedida, type CaixaFrac, type EdicaoMedidas, type MedidaExtra, type LayoutGuia, type Mascara, type TipografiaMedidas } from "./guiaMedidas";
 import { classificarFundo, removerFundo } from "./recorteFundo";
+import { desenharTabela, layoutTabela, linhasValidas, medirNoCanvas, tabelaPronta, type TabelaTamanhos } from "./tabelaTamanhos";
 import { calcularLayoutBeneficios, colocarProduto, tipoIcone, type MedirTexto, type TipoIcone } from "./layoutBeneficios";
 import type { DadosImagemModelo } from "./beneficiosModelo";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA } from "./promptCena";
@@ -11,7 +12,7 @@ import { ajustarCaixaInteira, ajustarFotoNoQuadro, tamanhoAutomaticoInteira, tem
 export type { CaixaFrac } from "./guiaMedidas";
 
 export type TipoImagem = "montagem" | "cena_ia";
-export type LayoutImagem = "foto_unica" | "detalhe" | "colagem" | "medidas" | "beneficios";
+export type LayoutImagem = "foto_unica" | "detalhe" | "colagem" | "medidas" | "beneficios" | "tabela_tamanhos";
 /** liso = tira o fundo da foto e põe a cor de fundo da posição (branco, por padrão); ambientado = mantém o fundo da foto. */
 export type FundoModo = "liso" | "ambientado";
 export type LogoPosicao = "superior_esquerdo" | "superior_direito" | "inferior_esquerdo" | "inferior_direito" | "centro_inferior";
@@ -59,6 +60,7 @@ export const ROTULO_LAYOUT: Record<LayoutImagem, string> = {
   colagem: "Colagem de fotos",
   medidas: "Foto com guia de medidas (setas)",
   beneficios: "Benefícios do modelo (título, ícones e produto em fundo branco)",
+  tabela_tamanhos: "Tabela de tamanhos (roupas: foto da modelo, tabela de medidas)",
 };
 
 /** Padrão inicial de uma marca nova: 4 montagens e 1 cena de IA (travada). */
@@ -90,7 +92,7 @@ export function renumerarPosicoes(lista: PadraoImagem[]): PadraoImagem[] {
 export function normalizarPadrao(l: any): PadraoImagem {
   const num = (v: any, d: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
   const cor = (v: any, d: string) => (/^#[0-9a-fA-F]{6}$/.test(String(v || "")) ? String(v) : d);
-  const layouts: LayoutImagem[] = ["foto_unica", "detalhe", "colagem", "medidas", "beneficios"];
+  const layouts: LayoutImagem[] = ["foto_unica", "detalhe", "colagem", "medidas", "beneficios", "tabela_tamanhos"];
   const logos: LogoPosicao[] = ["superior_esquerdo", "superior_direito", "inferior_esquerdo", "inferior_direito", "centro_inferior"];
   return {
     id: l.id, marca: String(l.marca || ""), posicao: num(l.posicao, 1, 1, MAX_POSICOES), nome: String(l.nome || ""),
@@ -216,6 +218,8 @@ export interface ContextoMontagem {
   caixaProduto?: CaixaFrac | null;
   /** edição manual da imagem de medidas (tamanho/posição do produto, guia, rótulos, textos) */
   edicaoMedidas?: EdicaoMedidas | null;
+  /** tabela de tamanhos do produto (roupas); ligada, a imagem de medidas sai como tabela e a posição "Tabela de tamanhos" a usa sempre */
+  tabelaTamanhos?: TabelaTamanhos | null;
   /** preenchido por montarImagem na imagem de medidas */
   layoutGuia?: LayoutGuia;
   /** dados do modelo (Padronização IA) para a imagem de benefícios: título em 2 linhas e benefícios; `marca` vai na pílula do rodapé */
@@ -480,7 +484,14 @@ export function montarImagem(p: PadraoImagem, c: ContextoMontagem): HTMLCanvasEl
   const escala = Math.min(p.largura, p.altura) / 1200;
   const fonte = (px: number, peso = 600) => `${peso} ${Math.round(px * escala)}px "Helvetica Neue", Arial, sans-serif`;
 
-  if (fotos.length) {
+  // imagem de medidas de ROUPA: tabela de tamanhos (a posição "Tabela de tamanhos" sempre; a "Foto com guia de medidas" quando o produto tem a tabela ligada)
+  const tabela = c.tabelaTamanhos && (p.layout === "tabela_tamanhos" ? c.tabelaTamanhos.colunas.length >= 2 && linhasValidas(c.tabelaTamanhos).length > 0 : p.layout === "medidas" && tabelaPronta(c.tabelaTamanhos)) ? c.tabelaTamanhos : null;
+  if (p.layout === "tabela_tamanhos" && !tabela) c.avisoFundo = "Este produto ainda não tem tabela de tamanhos: preencha em “Medidas” (tipo Roupa) e gere de novo.";
+  if (tabela) {
+    const l = layoutTabela({ W: p.largura, H: p.altura, tabela, temFoto: fotos.length > 0, medir: medirNoCanvas(ctx) });
+    if (l.foto && fotos[0]) { const d = enquadrar(fotos[0].largura, fotos[0].altura, l.foto, "conter").destino; ctx.drawImage(fotos[0].img, d.x, d.y, d.w, d.h); }
+    desenharTabela(ctx, l, tabela, p.cor_texto);
+  } else if (fotos.length) {
     const aj = temAjuste(c.enquadre) ? c.enquadre : null;
     const naCaixa = (f: Foto, q: Retangulo) => { // foto inteira no retângulo `q`, recortada por ele (mexer no tamanho/posição só muda onde ela cai)
       const d = ajustarFotoNoQuadro(q, f.largura, f.altura, aj); ctx.save(); ctx.beginPath(); ctx.rect(q.x, q.y, q.w, q.h); ctx.clip(); ctx.drawImage(f.img, d.x, d.y, d.w, d.h); ctx.restore();
