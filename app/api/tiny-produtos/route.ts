@@ -241,7 +241,19 @@ export async function POST(req: Request) {
     if (acao === "existem") {
       const skus: string[] = (Array.isArray(c?.skus) ? c.skus : []).map((s: any) => String(s).trim()).filter(Boolean).slice(0, 200);
       const conhecidos = await idsConhecidos(skus);
-      return json({ existentes: skus.filter((s) => conhecidos.has(s.toLowerCase())) });
+      const existentes = skus.filter((s) => conhecidos.has(s.toLowerCase()));
+      // a cópia local (best_produtos) só tem o que já foi sincronizado: produto recém-criado no Tiny não está lá. Os que faltam são conferidos direto no Tiny.
+      const faltam = skus.filter((s) => !conhecidos.has(s.toLowerCase()));
+      const naoConferidos: string[] = [];
+      const inicio = Date.now();
+      for (let i = 0; i < faltam.length; i++) {
+        if (i >= 12 || Date.now() - inicio > 20000) { naoConferidos.push(...faltam.slice(i)); break; }   // limite de chamadas do Tiny: o resto fica "a conferir" e o envio confirma
+        const a = await acharPorSku(faltam[i]);
+        if (ehFalha(a)) { naoConferidos.push(...faltam.slice(i)); break; }
+        if (a) existentes.push(faltam[i]);
+        if (i < faltam.length - 1) await pausa(600);
+      }
+      return json({ existentes, naoConferidos });
     }
 
     return json({ erro: "Ação desconhecida." }, 400);

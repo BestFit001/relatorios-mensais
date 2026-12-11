@@ -83,8 +83,9 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
     const skus = skusChave ? skusChave.split("|") : [];
     if (!skus.length) { setNoTiny(new Set()); return; }
     let vivo = true;
+    // "naoConferidos" (limite de chamadas do Tiny) entram como existentes: o envio confirma e avisa se o SKU não existir
     fetch("/api/tiny-produtos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "existem", skus, email: emailLogado() }) })
-      .then((r) => r.json()).then((j) => { if (vivo) setNoTiny(new Set((j?.existentes || []).map((x: string) => x.toLowerCase()))); }).catch(() => { if (vivo) setNoTiny(null); });
+      .then((r) => r.json()).then((j) => { if (vivo) setNoTiny(new Set([...(j?.existentes || []), ...(j?.naoConferidos || [])].map((x: string) => x.toLowerCase()))); }).catch(() => { if (vivo) setNoTiny(null); });
     return () => { vivo = false; };
   }, [skusChave, versaoFotos]);
   const existe = (g: Grupo) => !!g.sku && !!noTiny && noTiny.has(g.sku.toLowerCase());
