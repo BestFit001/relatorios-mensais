@@ -95,6 +95,25 @@ export function corpoCriarProdutoV3(f: FormTiny, ids: { categoriaId?: number | n
   return o;
 }
 
+/**
+ * O Tiny recusa o pai com variações dizendo "grade: A grade é obrigatória para produtos com variações" quando o corpo só leva a grade dentro de cada variação.
+ * Formatos da grade do PAI para tentar, em ordem (a recusa de validação não cria nada, então tentar o próximo é seguro):
+ * 1) lista chave/valor igual à de uma variação; 2) só os nomes dos campos (["Cor","Tamanho"]); 3) lista de { chave } sem valor.
+ */
+export function formatosGradeDoPai(f: FormTiny): { nome: string; grade: any }[] {
+  const nomes: string[] = []; const vistos = new Set<string>();
+  f.variacoes.forEach((v) => Object.keys(v.grade).forEach((k) => { if (!vistos.has(k)) { vistos.add(k); nomes.push(k); } }));
+  if (!nomes.length) return [];
+  const primeira = f.variacoes.find((v) => Object.keys(v.grade).length) || f.variacoes[0];
+  return [
+    { nome: "chave/valor", grade: nomes.map((chave) => ({ chave, valor: txt(primeira.grade[chave]) })) },
+    { nome: "nomes", grade: nomes },
+    { nome: "chave", grade: nomes.map((chave) => ({ chave })) },
+  ];
+}
+/** A recusa do Tiny é sobre a grade do pai? (para decidir se vale tentar outro formato) */
+export const recusaDeGrade = (msg: string): boolean => /grade/i.test(msg || "");
+
 /** Corpo do POST /produtos/{idPai}/variacoes: uma variação nova num pai que já existe no Tiny (mesmos campos da variação dentro do POST /produtos). */
 export function corpoVariacaoV3(v: VariacaoTiny, precoPadrao: string = ""): Record<string, any> {
   const x: Record<string, any> = { sku: txt(v.sku), grade: Object.entries(v.grade).map(([chave, valor]) => ({ chave, valor })) };

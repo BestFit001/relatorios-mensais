@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes } from "../../../lib/tinyModelo";
+import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -195,8 +195,18 @@ export async function POST(req: Request) {
       const corpo = corpoCriarProdutoV3(f, { categoriaId, marcaId });
       if (c?.simular === true) return json({ simulacao: true, corpo, avisos });
       if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
-      const r = await chamarV3("/produtos", {}, repo, { metodo: "POST", corpo });
+      let r = await chamarV3("/produtos", {}, repo, { metodo: "POST", corpo });
+      // pai com variações: se o Tiny recusar por falta da grade do pai, tenta os outros formatos (a recusa de validação não cria nada)
+      let gradePai = "";
+      if (!r.ok && f.variacoes.length && recusaDeGrade(String(r.mensagem || ""))) {
+        for (const fmt of formatosGradeDoPai(f)) {
+          const tentativa = await chamarV3("/produtos", {}, repo, { metodo: "POST", corpo: { ...corpo, grade: fmt.grade } });
+          if (tentativa.ok || !recusaDeGrade(String(tentativa.mensagem || ""))) { r = tentativa; gradePai = fmt.nome; break; }
+          r = tentativa;
+        }
+      }
       if (!r.ok) return json(await falhaEscrita(r, "criar o produto"), r.motivo === "limite" ? 429 : 422);
+      if (gradePai) avisos.push(`O Tiny exigiu a grade no pai; aceitou o formato “${gradePai}”.`);
       const id = Number(r.json?.id ?? r.json?.dados?.id) || null;
       return json({ ok: true, id, sku: f.sku, variacoes: f.variacoes.length, avisos, resposta: r.json && typeof r.json === "object" ? r.json : null });
     }
