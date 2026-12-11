@@ -97,8 +97,8 @@ export default function InicioPage() {
   const [filtroResp, setFiltroResp] = useState("TODOS");
   const [filtroNotif, setFiltroNotif] = useState<"todas" | "full" | "devolucao" | "tarefa" | "promocao" | "correcao" | "estoque">("todas");
   // Início = duas abas: Tarefas (agenda e ações) e Acompanhamento (avisos do Full/Devoluções/Vídeos + análises dos canais)
-  const [abaInicio, setAbaInicio] = useState<"tarefas" | "acompanhamento" | "datas">("tarefas");
-  const [subAcomp, setSubAcomp] = useState<"notificacoes" | SubAnalitica>("notificacoes");
+  // Abas do Início: Tarefas, as seis visões do antigo "Acompanhamento" (cada uma agora é uma aba) e as Datas comerciais
+  const [abaInicio, setAbaInicio] = useState<"tarefas" | "notificacoes" | SubAnalitica | "datas">("tarefas");
   // Correções de vídeo: produtos marcados "Com problemas" na aba Vídeos, por canal (cada analista marca o(s) canal(is) dele)
   const [correcoes, setCorrecoes] = useState<Correcao[]>([]);
   const [resolucoes, setResolucoes] = useState<Map<string, Resolucao>>(new Map());   // marcações "Resolvido / Sem ação efetiva" das notificações
@@ -739,10 +739,10 @@ export default function InicioPage() {
         )}
 
         {/* ABAS DO INÍCIO */}
-        <div className="flex gap-2 mb-6 border-b border-slate-800" role="tablist" data-abas-inicio>
-          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["acompanhamento", "📊 Acompanhamento", totalPendentes, "aviso(s)"], ["datas", "🗓️ Datas comerciais", null, ""]] as const).map(([k, nome, n, rot]) => (
+        <div className="flex flex-wrap gap-x-0.5 mb-6 border-b border-slate-800" role="tablist" data-abas-inicio>
+          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["notificacoes", "🔔 Notificações", totalPendentes, "aviso(s)"], ["canais", "🧭 Canais e devoluções", null, ""], ["prejuizo", "⚠️ Vendas no prejuízo", null, ""], ["margem", "💰 Margem líquida", null, ""], ["vendas", "📈 Dashboard de vendas", null, ""], ["estoque", "📦 Estoque parado", null, ""], ["datas", "🗓️ Datas comerciais", null, ""]] as const).map(([k, nome, n, rot]) => (
             <button key={k} type="button" role="tab" aria-selected={abaInicio === k} data-aba-inicio={k} onClick={() => setAbaInicio(k)}
-              className={`px-5 py-3 text-sm font-black tracking-wide cursor-pointer border-b-2 -mb-px transition-colors flex items-center gap-2 ${abaInicio === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>
+              className={`px-2 py-2.5 text-xs font-black cursor-pointer border-b-2 -mb-px transition-colors flex items-center gap-1.5 whitespace-nowrap ${abaInicio === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>
               {nome}
               {n !== null && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${(n as number) > 0 ? (abaInicio === k ? "bg-indigo-600 text-white" : "bg-slate-800 text-amber-300") : "bg-slate-800 text-slate-500"}`} title={`${n} ${rot}`}>{carregando ? "…" : n}</span>}
             </button>
@@ -752,7 +752,7 @@ export default function InicioPage() {
         {/* FILTROS */}
         {abaInicio !== "datas" && (
         <div className="flex flex-wrap items-center gap-3 mb-6">
-          {(abaInicio === "tarefas" || subAcomp === "notificacoes") && (<>
+          {(abaInicio === "tarefas" || abaInicio === "notificacoes") && (<>
           <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1" data-mes-notificacoes>
             {(["atual", "anterior"] as const).map((m) => (
               <button key={m} onClick={() => setMesModo(m)} className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer transition-all ${mesModo === m ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`}>
@@ -781,17 +781,6 @@ export default function InicioPage() {
         )}
 
         {abaInicio === "datas" && <DatasComerciais podeEditar={isAdmin} />}
-
-        {abaInicio === "acompanhamento" && (
-          <div className="flex flex-wrap gap-2 mb-6" data-subabas-acompanhamento>
-            {([["notificacoes", "🔔 Notificações", totalPendentes], ["canais", "🧭 Canais e devoluções", null], ["prejuizo", "⚠️ Vendas no prejuízo", null], ["margem", "💰 Margem líquida", null], ["vendas", "📈 Dashboard de vendas", null], ["estoque", "📦 Estoque parado", null]] as const).map(([k, nome, n]) => (
-              <button key={k} type="button" data-subaba-acomp={k} onClick={() => setSubAcomp(k)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-all ${subAcomp === k ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>
-                {nome}{n !== null ? ` (${carregando ? "…" : n})` : ""}
-              </button>
-            ))}
-          </div>
-        )}
 
         {abaInicio === "tarefas" && !ocultarInfo && (
         <div data-dash-canais>
@@ -859,13 +848,13 @@ export default function InicioPage() {
         </div>
         )}
 
-        {abaInicio === "acompanhamento" && subAcomp !== "notificacoes" && (
-          <AcompanhamentoAnalitico sub={subAcomp} ocultar={ocultarInfo} usuarioEmail={usuario?.email || ""} canaisPermitidos={isAdmin && analistaFiltro === "TODOS" ? null : canaisVisiveis.map((c) => c.canal)} />
+        {abaInicio !== "tarefas" && abaInicio !== "notificacoes" && abaInicio !== "datas" && (
+          <AcompanhamentoAnalitico sub={abaInicio} ocultar={ocultarInfo} usuarioEmail={usuario?.email || ""} canaisPermitidos={isAdmin && analistaFiltro === "TODOS" ? null : canaisVisiveis.map((c) => c.canal)} />
         )}
 
         <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
           {/* NOTIFICAÇÕES */}
-          {abaInicio === "acompanhamento" && subAcomp === "notificacoes" && (
+          {abaInicio === "notificacoes" && (
           <div className="xl:col-span-5 bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl">
             <h2 className="text-sm font-black text-slate-200 uppercase tracking-wider mb-3">🔔 Notificações</h2>
             <div className="flex flex-wrap gap-2 mb-4">
