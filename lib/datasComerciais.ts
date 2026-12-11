@@ -3,7 +3,7 @@
 // este arquivo lê/valida a planilha e monta o modelo para baixar. Só lógica (sem rede nem tela), para poder testar.
 import * as XLSX from "xlsx";
 
-export const TIPOS = ["Data dupla", "Data sazonal", "Campanha de marketplace", "Feriado"] as const;
+export const TIPOS = ["Data dupla", "Data sazonal", "Campanha de marketplace", "Feriado", "Ação estratégica"] as const;
 export const STATUS = ["Confirmada", "A confirmar"] as const;
 export type Tipo = (typeof TIPOS)[number];
 export type StatusData = (typeof STATUS)[number];
@@ -17,6 +17,8 @@ export interface DataComercial {
   canais: string[];           // nomes exatos dos canais (config_regras_canais)
   status: StatusData;
   observacao: string;
+  /** E-mail do analista dono da linha (ações estratégicas e datas dele). null = calendário comercial compartilhado, mantido pelos administradores. */
+  responsavel?: string | null;
 }
 
 /** Canais usados quando a lista do banco ainda não carregou (e nos testes). */
@@ -147,7 +149,7 @@ export function interpretarMatriz(matriz: any[][], validos: string[]): Resultado
     else { const r = resolverCanais(canaisTxt, validos); canais = r.canais; if (r.desconhecidos.length) problemas.push(`canal não reconhecido: ${r.desconhecidos.join(", ")}`); }
     if (problemas.length) { erros.push({ linha, mensagem: problemas.join("; ") }); continue; }
     avisosLinha.forEach((mensagem) => avisos.push({ linha, mensagem }));
-    const item: DataComercial = { data: data!, data_fim: fim && fim !== data ? fim : null, nome, tipo, canais, status, observacao: String(cel(l, "Observação")).trim() };
+    const item: DataComercial = { data: data!, data_fim: fim && fim !== data ? fim : null, nome, tipo, canais, status, observacao: String(cel(l, "Observação")).trim(), responsavel: null };
     const chave = chaveDe(item);
     if (itens.has(chave)) avisos.push({ linha, mensagem: `“${nome}” em ${dataBR(item.data)} aparece mais de uma vez: vale a última linha` });
     itens.set(chave, item);
@@ -155,7 +157,7 @@ export function interpretarMatriz(matriz: any[][], validos: string[]): Resultado
   return { itens: [...itens.values()], erros, avisos, total };
 }
 /** Identifica a mesma data: início + nome (sem acento/maiúscula). É o que decide se a planilha atualiza uma linha ou cria outra. */
-export const chaveDe = (d: Pick<DataComercial, "data" | "nome">) => `${d.data}|${norm(d.nome)}`;
+export const chaveDe = (d: Pick<DataComercial, "data" | "nome"> & { responsavel?: string | null }) => `${norm(d.responsavel || "")}|${d.data}|${norm(d.nome)}`;   // cada calendário tem a sua chave: o mesmo nome em calendários diferentes não conflita
 
 /** Lê o arquivo .xlsx (aba "Datas comerciais" ou, se não houver, a primeira aba com dados). */
 export function lerPlanilha(bytes: Uint8Array, validos: string[]): ResultadoLeitura {
@@ -216,7 +218,7 @@ export function montarModelo(validos: string[]): XLSX.WorkBook {
 /** O calendário que está no app, no mesmo formato do modelo (baixar, editar e subir de volta). */
 export function montarExportacao(itens: DataComercial[], validos: string[]): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, planilhaDeLinhas(itens.map((d) => linhaPlanilha(d, rotuloCanais(d.canais, validos)))), NOME_ABA);
+  XLSX.utils.book_append_sheet(wb, planilhaDeLinhas(itens.filter((d) => !d.responsavel).map((d) => linhaPlanilha(d, rotuloCanais(d.canais, validos)))), NOME_ABA);   // só o calendário comercial: as ações dos analistas não vão na planilha
   XLSX.utils.book_append_sheet(wb, abaInstrucoes(validos), "Instruções");
   return wb;
 }
@@ -226,11 +228,12 @@ export const bytesDoLivro = (wb: XLSX.WorkBook): Uint8Array => new Uint8Array(XL
 export type Quando = "proximas" | "todas" | "passadas";
 /** Ainda não terminou? (data fim, ou o próprio dia, é hoje ou depois) */
 export const vigenteOuFutura = (d: DataComercial, hoje: string) => (d.data_fim || d.data) >= hoje;
-export function filtrar(lista: DataComercial[], f: { quando: Quando; canal: string; tipo: string; busca: string }, hoje: string): DataComercial[] {
+export function filtrar(lista: DataComercial[], f: { quando: Quando; canal: string; tipo: string; busca: string; resp?: string }, hoje: string): DataComercial[] {
   const b = norm(f.busca);
   return lista.filter((d) =>
     (f.quando === "todas" || (f.quando === "proximas") === vigenteOuFutura(d, hoje)) &&
     (!f.canal || d.canais.includes(f.canal)) && (!f.tipo || d.tipo === f.tipo) &&
+    (!f.resp || (f.resp === "__comercial" ? !d.responsavel : mesmoEmail(d.responsavel, f.resp))) &&
     (!b || norm(`${d.nome} ${d.observacao} ${d.tipo}`).includes(b)),
   ).sort((a, c) => (f.quando === "passadas" ? c.data.localeCompare(a.data) : a.data.localeCompare(c.data)) || a.nome.localeCompare(c.nome));
 }
@@ -282,4 +285,20 @@ export function validarDataComercial(d: DataComercial, outras: DataComercial[]):
   if (lerData(d.data) && d.nome.trim() && outras.some((o) => chaveDe(o) === chaveDe(d))) erros.push("Já existe uma data com esse nome nesse dia. Edite a que já existe.");
   return erros;
 }
-export const dataVazia = (data = ""): DataComercial => ({ data, data_fim: null, nome: "", tipo: "Data sazonal", canais: [], status: "Confirmada", observacao: "" });
+export const dataVazia = (data = "", responsavel: string | null = null): DataComercial => ({ data, data_fim: null, nome: "", tipo: responsavel ? "Ação estratégica" : "Data sazonal", canais: [], status: "Confirmada", observacao: "", responsavel });
+
+// ---------- quem vê e quem mexe ----------
+export const mesmoEmail = (a?: string | null, b?: string | null) => norm(a) !== "" && norm(a) === norm(b);
+export interface Visao { admin: boolean; email: string; meusCanais: string[] }
+/**
+ * O que cada pessoa enxerga: administradores veem tudo (o calendário comercial e as ações de todos os analistas);
+ * o analista vê as datas comerciais dos SEUS canais (se não tiver canal vinculado, todas) e só o que ele mesmo cadastrou.
+ */
+export function visiveisPara(lista: DataComercial[], v: Visao): DataComercial[] {
+  if (v.admin) return lista;
+  const meus = new Set(v.meusCanais.map(norm));
+  return lista.filter((d) => (d.responsavel ? mesmoEmail(d.responsavel, v.email) : !meus.size || d.canais.some((c) => meus.has(norm(c)))));
+}
+/** Quem pode editar/excluir a linha: administradores em qualquer uma; o analista só nas que ele cadastrou. */
+export const podeMexer = (d: Pick<DataComercial, "responsavel">, v: Pick<Visao, "admin" | "email">) => v.admin || (!!d.responsavel && mesmoEmail(d.responsavel, v.email));
+export const COMERCIAL = "__comercial";   // valor do filtro "só o calendário comercial (sem as ações dos analistas)"

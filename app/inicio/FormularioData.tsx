@@ -6,8 +6,8 @@ import { STATUS, TIPOS, ehMarketplace, validarDataComercial, type DataComercial 
 const campo = "w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500";
 const rotulo = "text-[10px] font-bold uppercase text-slate-500 space-y-1 block";
 
-export default function FormularioData({ inicial, outras, canaisValidos, salvando, onSalvar, onCancelar, onExcluir }: {
-  inicial: DataComercial; outras: DataComercial[]; canaisValidos: string[]; salvando: boolean;
+export default function FormularioData({ inicial, outras, canaisValidos, admin, donos, salvando, onSalvar, onCancelar, onExcluir }: {
+  inicial: DataComercial; outras: DataComercial[]; canaisValidos: string[]; admin: boolean; donos: { email: string; nome: string }[]; salvando: boolean;
   onSalvar: (d: DataComercial) => void; onCancelar: () => void; onExcluir?: () => void;
 }) {
   const [f, setF] = useState<DataComercial>(inicial);
@@ -31,9 +31,17 @@ export default function FormularioData({ inicial, outras, canaisValidos, salvand
           <h3 className="text-lg font-black text-white">{editando ? "Editar data comercial" : "Nova data comercial"}</h3>
           <button type="button" onClick={onCancelar} disabled={salvando} aria-label="Fechar" className="text-slate-400 hover:text-white cursor-pointer">✕</button>
         </div>
+        {admin ? (
+          <label className={rotulo}>Em qual calendário
+            <select data-f-dono value={f.responsavel || ""} onChange={(e) => { const r = e.target.value || null; setF((x) => ({ ...x, responsavel: r, tipo: !editando && !x.nome ? (r ? "Ação estratégica" : "Data sazonal") : x.tipo })); }} className={campo}>
+              <option value="">Calendário comercial (todos veem, conforme os canais)</option>
+              {donos.map((d) => <option key={d.email} value={d.email}>Ação de {d.nome}: só {d.nome} e os administradores veem</option>)}
+            </select>
+          </label>
+        ) : <p className="text-xs text-emerald-300 bg-emerald-950/30 border border-emerald-900/60 rounded-lg px-3 py-2">Vai para o seu calendário: só você e os administradores veem.</p>}
         <div className="grid sm:grid-cols-3 gap-3">
           <label className={rotulo + " sm:col-span-3"}>Nome
-            <input ref={primeiro} data-f-nome value={f.nome} onChange={(e) => set("nome", e.target.value)} placeholder="Ex.: 9.9, Black Friday, Dia das Mães" className={campo + " normal-case"} />
+            <input ref={primeiro} data-f-nome value={f.nome} onChange={(e) => set("nome", e.target.value)} placeholder={f.responsavel ? "Ex.: Coleta do FULL Amazon" : "Ex.: 9.9, Black Friday, Dia das Mães"} className={campo + " normal-case"} />
           </label>
           <label className={rotulo}>Data (início)<input data-f-data type="date" value={f.data} onChange={(e) => set("data", e.target.value)} className={campo} /></label>
           <label className={rotulo}>Data fim (opcional)<input data-f-fim type="date" value={f.data_fim || ""} min={f.data || undefined} onChange={(e) => set("data_fim", e.target.value || null)} className={campo} /></label>

@@ -14,11 +14,12 @@ const CHIP: Record<string, string> = {
   "Data sazonal": "bg-sky-600/80 text-white",
   "Campanha de marketplace": "bg-amber-500/90 text-slate-950",
   "Feriado": "bg-slate-600 text-white",
+  "Ação estratégica": "bg-emerald-600/80 text-white",
 };
 const MAX_POR_DIA = 3;
 
-export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, podeEditar, onEditar, onNova }: {
-  lista: DataComercial[]; canaisValidos: string[]; hoje: string; foco: { ym: string; n: number } | null; podeEditar: boolean; onEditar: (d: DataComercial) => void; onNova: (data: string) => void;
+export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, mexe, rotuloResp, onEditar, onNova }: {
+  lista: DataComercial[]; canaisValidos: string[]; hoje: string; foco: { ym: string; n: number } | null; mexe: (d: DataComercial) => boolean; rotuloResp?: (d: DataComercial) => string | null; onEditar: (d: DataComercial) => void; onNova: (data: string) => void;
 }) {
   const [mes, setMes] = useState(hoje.slice(0, 7));
   const [dia, setDia] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, pode
           <span className="flex items-center gap-1"><i className="w-3 h-3 rounded bg-fuchsia-600/80 inline-block" />Data dupla</span>
           <span className="flex items-center gap-1"><i className="w-3 h-3 rounded bg-sky-600/80 inline-block" />Data sazonal</span>
           <span className="flex items-center gap-1"><i className="w-3 h-3 rounded bg-amber-500/90 inline-block" />Campanha de marketplace</span>
+          <span className="flex items-center gap-1"><i className="w-3 h-3 rounded bg-emerald-600/80 inline-block" />Ação estratégica</span>
           <span className="flex items-center gap-1"><i className="w-3 h-3 rounded border border-dashed border-slate-300 inline-block" />A confirmar</span>
         </span>
       </div>
@@ -79,7 +81,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, pode
                   {feriado && c.doMes && <span className="text-[9px] font-bold uppercase text-red-400 leading-tight">{feriado}</span>}
                   <span className={`flex flex-col gap-0.5 ${c.doMes ? "" : "opacity-50"}`}>
                     {evs.slice(0, MAX_POR_DIA).map((d) => (
-                      <span key={(d.id || "") + d.nome} data-evento={d.nome} className={`text-[10px] font-bold leading-tight rounded px-1.5 py-0.5 truncate ${CHIP[d.tipo] || CHIP["Feriado"]} ${d.status === "A confirmar" ? "outline outline-1 outline-dashed outline-slate-200/70" : ""}`}>{d.nome}</span>
+                      <span key={(d.id || "") + d.nome} data-evento={d.nome} title={rotuloResp?.(d) ? `${d.nome} · ${rotuloResp(d)}` : d.nome} className={`text-[10px] font-bold leading-tight rounded px-1.5 py-0.5 truncate ${CHIP[d.tipo] || CHIP["Feriado"]} ${d.status === "A confirmar" ? "outline outline-1 outline-dashed outline-slate-200/70" : ""}`}>{d.nome}</span>
                     ))}
                     {extras > 0 && <span className="text-[10px] font-bold text-indigo-300">+{extras} mais</span>}
                   </span>
@@ -94,7 +96,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, pode
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-sm font-black text-white" data-titulo-lista-mes>{dia ? `Dia ${dataCurta(dia)}` : `Datas de ${MESES[m - 1].toLowerCase()} de ${ano}`} <span className="text-slate-500 font-semibold">({itensLista.length})</span></h3>
           {dia && <button type="button" data-ver-mes onClick={() => setDia(null)} className="text-xs font-bold text-indigo-300 hover:text-indigo-200 cursor-pointer">Ver o mês todo</button>}
-          {podeEditar && <button type="button" data-nova-no-dia onClick={() => onNova(dia || `${mes}-01`)} className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">➕ {dia ? `Nova data em ${dataCurta(dia)}` : "Nova data"}</button>}
+          {<button type="button" data-nova-no-dia onClick={() => onNova(dia || `${mes}-01`)} className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">➕ {dia ? `Novo em ${dataCurta(dia)}` : "Novo"}</button>}
         </div>
         <div className="rounded-xl border border-slate-800 divide-y divide-slate-800" data-lista-mes>
           {itensLista.slice(p.inicio, p.fim).map((d) => (
@@ -102,12 +104,13 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, pode
               <div className="w-28 shrink-0"><div className="text-sm font-bold text-white">{dataCurta(d.data)}{d.data_fim ? ` a ${dataCurta(d.data_fim)}` : ""}</div><div className="text-[10px] text-slate-500">{quandoTexto(d, hoje)}</div></div>
               <div className="flex-1 min-w-[220px]">
                 <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-slate-100">{d.nome}</span>
+                  {rotuloResp?.(d) && <span data-dono className="text-[10px] font-bold text-emerald-300">👤 {rotuloResp(d)}</span>}
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${CHIP[d.tipo] || CHIP["Feriado"]}`}>{d.tipo}</span>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${d.status === "Confirmada" ? "text-emerald-300 border-emerald-800/60" : "text-amber-300 border-amber-800/60"}`}>{d.status}</span></div>
                 <div className="text-xs text-slate-300 mt-1">{rotuloCanais(d.canais, canaisValidos) || "—"}</div>
                 {d.observacao && <div className="text-xs text-slate-500 mt-0.5">{d.observacao}</div>}
               </div>
-              {podeEditar && <button type="button" data-editar-mes={d.nome} onClick={() => onEditar(d)} title="Editar esta data" className="text-xs text-slate-500 hover:text-indigo-300 cursor-pointer">✏️ Editar</button>}
+              {mexe(d) && <button type="button" data-editar-mes={d.nome} onClick={() => onEditar(d)} title="Editar esta data" className="text-xs text-slate-500 hover:text-indigo-300 cursor-pointer">✏️ Editar</button>}
             </div>
           ))}
           {!itensLista.length && <p className="px-4 py-6 text-center text-xs text-slate-500">{dia ? "Nenhuma data comercial neste dia." : "Nenhuma data comercial neste mês (com os filtros atuais)."}</p>}

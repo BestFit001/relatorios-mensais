@@ -318,6 +318,8 @@ export default function InicioPage() {
 
   const canaisDoEmail = (email: string) => new Set(mapeamentos.filter((m: any) => String(m.email).trim().toLowerCase() === email).map((m: any) => norm(m.canal)));
 
+  // canais vinculados ao usuário logado (calendário de datas comerciais: cada analista vê as datas dos canais dele)
+  const meusCanaisNomes = useMemo(() => mapeamentos.filter((m: any) => String(m.email).trim().toLowerCase() === String(usuario?.email || "").trim().toLowerCase()).map((m: any) => String(m.canal)), [mapeamentos, usuario]);
   const emailAlvo = isAdmin ? (analistaFiltro === "TODOS" ? "" : analistaFiltro) : (usuario?.email || "");
   const canaisVisiveis: ResumoCanal[] = useMemo(() => {
     if (!usuario) return [];
@@ -780,7 +782,7 @@ export default function InicioPage() {
         </div>
         )}
 
-        {abaInicio === "datas" && <DatasComerciais podeEditar={isAdmin} />}
+        {abaInicio === "datas" && <DatasComerciais isAdmin={isAdmin} meuEmail={usuario?.email || ""} meusCanais={meusCanaisNomes} analistas={analistas} nomeDe={nomeDoEmail} />}
 
         {abaInicio === "tarefas" && !ocultarInfo && (
         <div data-dash-canais>
