@@ -54,6 +54,13 @@ const usuario = (): { email: string; perfil: string; paginas: string[] } | null 
 const campo = "bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500 cursor-pointer";
 const rotuloMes = (m: string) => resolverPeriodo({ tipo: "mes", mes: m, inicio: "", fim: "" }).rotulo;
 
+type AbaGestor = "entregas" | "faturamento" | "ajustes";
+const ABAS: { id: AbaGestor; rotulo: string }[] = [
+  { id: "entregas", rotulo: "📋 Entregas" },
+  { id: "faturamento", rotulo: "💰 Faturamento" },
+  { id: "ajustes", rotulo: "🛠️ Ajustes e-commerce" },
+];
+
 export default function AreaGestorPage() {
   useNomes();
   const router = useRouter();
@@ -63,6 +70,11 @@ export default function AreaGestorPage() {
   const [editarTarefaId, setEditarTarefaId] = useState<string | null>(null);   // ?editar=<id>: vem do lápis das tarefas no Início
 
   // ---------------- desempenho dos analistas ----------------
+  const [aba, setAba] = useState<AbaGestor>("entregas");
+  function trocarAba(a: AbaGestor) {
+    setAba(a);
+    try { localStorage.setItem("gestor_aba", a); const u = new URL(window.location.href); u.searchParams.set("aba", a); u.searchParams.delete("editar"); window.history.replaceState(null, "", u.toString()); } catch { /* sem storage */ }
+  }
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [db, setDb] = useState<Record<string, any[]>>({});
@@ -92,7 +104,14 @@ export default function AreaGestorPage() {
   useEffect(() => {
     const u = usuario();
     if (!u) { router.push("/login"); return; }
-    try { const q = new URLSearchParams(window.location.search); setEditarTarefaId(q.get("editar")); if (q.get("aba") === "tarefas") setTimeout(() => document.querySelector("[data-secao=config-tarefas]")?.scrollIntoView({ block: "start" }), 400); } catch { /* sem query */ }
+    try {
+      const q = new URLSearchParams(window.location.search); setEditarTarefaId(q.get("editar"));
+      // ?aba=tarefas e ?editar=<id> (vindos do Início) abrem as Entregas; senão vale ?aba=, depois a última aba usada
+      const pedida = q.get("aba"); const guardada = localStorage.getItem("gestor_aba");
+      const inicial: AbaGestor = q.get("editar") || pedida === "tarefas" ? "entregas" : (ABAS.find((a) => a.id === pedida)?.id || ABAS.find((a) => a.id === guardada)?.id || "entregas");
+      setAba(inicial);
+      if (q.get("aba") === "tarefas") setTimeout(() => document.querySelector("[data-secao=config-tarefas]")?.scrollIntoView({ block: "start" }), 400);
+    } catch { /* sem query */ }
     setEmail(u.email); setPermitido(acessoTotal(u.perfil)); setPronto(true);   // só administradores (acesso total)
     try {
       const f = localStorage.getItem("ranking_canais_fora"); if (f !== null) { const v = JSON.parse(f); if (Array.isArray(v)) setFora(new Set(v.filter((x) => typeof x === "string"))); }
@@ -231,16 +250,22 @@ export default function AreaGestorPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-black text-white tracking-tight">🧭 Área do gestor</h1>
-            <p className="text-sm text-slate-400">Desempenho dos analistas e qualidade dos cadastros no Tiny.</p>
+            <p className="text-sm text-slate-400">Entregas das tarefas, faturamento por analista e qualidade dos cadastros no Tiny.</p>
           </div>
           <Navbar />
         </div>
 
         {!permitido ? <p className="text-sm text-amber-300" data-sem-acesso>A Área do gestor é exclusiva dos administradores.</p> : (<>
-          {/* ---------- desempenho ---------- */}
-          <section className="space-y-4" data-secao="desempenho">
-            <div className="flex flex-wrap items-end gap-3">
-              <h2 className="text-lg font-bold text-indigo-300 mr-2">Desempenho dos analistas</h2>
+          {/* ---------- sub-abas ---------- */}
+          <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3" role="tablist" data-gestor-abas>
+            {ABAS.map((a) => (
+              <button key={a.id} type="button" role="tab" aria-selected={aba === a.id} data-gestor-aba={a.id} onClick={() => trocarAba(a.id)}
+                className={`px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition-colors ${aba === a.id ? "bg-purple-700 text-white" : "bg-slate-900 text-slate-300 hover:bg-slate-800"}`}>{a.rotulo}</button>
+            ))}
+          </div>
+          {/* o período vale para Entregas e Faturamento */}
+          {aba !== "ajustes" && (
+            <div className="flex flex-wrap items-end gap-3 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3" data-barra-periodo>
               <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Período
                 <select data-tipo-periodo value={sel.tipo} onChange={(e) => { const tipo = e.target.value as TipoPeriodo; setSel(tipo === "custom" ? { ...sel, tipo, inicio: sel.inicio || periodo.inicio, fim: sel.fim || periodo.fim } : { ...sel, tipo }); }} className={campo + " block normal-case"}>
                   {OPCOES_PERIODO.map((o) => <option key={o.tipo} value={o.tipo}>{o.rotulo}</option>)}
@@ -255,6 +280,11 @@ export default function AreaGestorPage() {
               </>}
               <span className="text-[11px] text-slate-400 pb-2" data-periodo-texto>{descreverPeriodo(periodo)}</span>
             </div>
+          )}
+
+          {aba === "faturamento" && (
+          <section className="space-y-4" data-secao="desempenho">
+            <h2 className="text-lg font-bold text-indigo-300">Desempenho dos analistas</h2>
             {erro && <p className="text-sm text-rose-300">Erro ao carregar: {erro}</p>}
             {carregando ? <p className="text-sm text-slate-400">Carregando os números…</p> : (
               <div className="overflow-x-auto rounded-xl border border-slate-800">
@@ -290,13 +320,18 @@ export default function AreaGestorPage() {
             <p className="text-[11px] text-slate-500">Os números são os mesmos do Ranking e respeitam o que está escolhido lá (canais de fora, TikTok com ou sem lives). “Faltam cadastrar” é a posição de hoje, não varia com o período.</p>
           </section>
 
-          {/* ---------- entregas no prazo x atrasos ---------- */}
-          <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
+          )}
 
-          {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
-          <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
+          {aba === "entregas" && (<>
+            {/* ---------- entregas no prazo x atrasos ---------- */}
+            <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
 
-          {/* ---------- fotos ---------- */}
+            {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
+            <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
+          </>)}
+
+          {/* ---------- ajustes e-commerce: fotos dos cadastros ---------- */}
+          {aba === "ajustes" && (
           <section className="space-y-4" data-secao="fotos">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-lg font-bold text-indigo-300 mr-2">Fotos dos cadastros no Tiny</h2>
@@ -359,6 +394,7 @@ export default function AreaGestorPage() {
             <Paginacao total={grupos.length} pagina={paginaFotos.pagina} tamanho={pagFotos.tamanho} onPagina={pagFotos.setPagina} onTamanho={pagFotos.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="produtos pai" />
             <p className="text-[11px] text-slate-500">Entram só produtos ativos e com estoque, agrupados pelo produto pai (o pai em si não é contado: o estoque fica em cada variação). “Faltam” é quanto falta para chegar a {MIN_FOTOS} fotos. A contagem é de fotos anexadas ao SKU no Tiny e fica guardada; use “Reverificar” depois de subir fotos.</p>
           </section>
+          )}
         </>)}
       </div>
     </div>
