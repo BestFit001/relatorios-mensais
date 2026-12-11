@@ -63,14 +63,26 @@ export const ROTULO_LAYOUT: Record<LayoutImagem, string> = {
   tabela_tamanhos: "Tabela de tamanhos (roupas: foto da modelo, tabela de medidas)",
 };
 
-/** Padrão inicial de uma marca nova: 4 montagens e 1 cena de IA (travada). */
-export function padraoInicial(marca: string): PadraoImagem[] {
+/** Tipo do produto: acessório (mochila, lancheira...) ou roupa (tem tabela de tamanhos). Cada marca tem um padrão de imagens para cada tipo. */
+export type CategoriaProduto = "acessorio" | "roupa";
+export const ROTULO_CATEGORIA: Record<CategoriaProduto, string> = { acessorio: "Acessório", roupa: "Roupa" };
+const SUFIXO_ROUPA = " [roupa]";
+/** Nome com que o padrão fica guardado em padroes_imagens.marca: acessório = o nome da marca (como sempre foi); roupa = "MARCA [roupa]". */
+export const marcaDoPadrao = (marca: string, categoria: CategoriaProduto): string => (categoria === "roupa" ? `${marca.trim()}${SUFIXO_ROUPA}` : marca.trim());
+/** Inverso de marcaDoPadrao: "FARM [roupa]" -> { marca: "FARM", categoria: "roupa" }. */
+export function separarMarcaDoPadrao(chave: string): { marca: string; categoria: CategoriaProduto } {
+  const t = String(chave || "").trim();
+  return t.toLowerCase().endsWith(SUFIXO_ROUPA) ? { marca: t.slice(0, -SUFIXO_ROUPA.length).trim(), categoria: "roupa" } : { marca: t, categoria: "acessorio" };
+}
+
+/** Padrão inicial de uma marca nova: 4 montagens e 1 cena de IA (travada). Para roupa, a 4ª imagem é a tabela de tamanhos. */
+export function padraoInicial(marca: string, categoria: CategoriaProduto = "acessorio"): PadraoImagem[] {
   const base = { marca, tipo: "montagem" as TipoImagem, fundo_modo: "liso" as FundoModo, largura: 1200, altura: 1200, fundo: "#FFFFFF", margem_pct: 8, formato: "jpg" as const, fotos: [] as number[], logo_url: null, logo_posicao: "inferior_direito" as LogoPosicao, logo_tamanho_pct: 14, textos: [] as string[], cor_texto: "#111111", cor_destaque: "#6D28D9", prompt_ia: "", prompt_negativo: "", ativo: true };
   return [
     { ...base, posicao: 1, nome: "Principal", layout: "foto_unica", fotos: [1] },
     { ...base, posicao: 2, nome: "Detalhe", layout: "detalhe", margem_pct: 0, fotos: [2] },
     { ...base, posicao: 3, nome: "Colagem", layout: "colagem" },
-    { ...base, posicao: 4, nome: "Medidas", layout: "medidas", fotos: [1] },
+    categoria === "roupa" ? { ...base, posicao: 4, nome: "Tabela de tamanhos", layout: "tabela_tamanhos", fotos: [1] } : { ...base, posicao: 4, nome: "Medidas", layout: "medidas", fotos: [1] },
     { ...base, posicao: 5, nome: "Cena (IA)", tipo: "cena_ia", layout: "foto_unica", fotos: [1], prompt_ia: PROMPT_CENA_PESSOA, prompt_negativo: PROMPT_NEGATIVO_CENA },
   ];
 }

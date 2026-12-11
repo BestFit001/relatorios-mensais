@@ -7,14 +7,14 @@ import { createClient } from "@supabase/supabase-js";
 import JSZip from "jszip";
 import Navbar from "../components/Navbar";
 import {
-  MAX_FOTOS, MAX_POSICOES, ROTULO_LAYOUT, canvasParaBlob, carregarFoto, extrasValidos, registrarRecorte, temRecorte, carregarImagem, fotosDaPosicao, montarImagem, nomeDoArquivoImagem, normalizarPadrao, novaPosicao, padraoInicial, renumerarPosicoes,
+  MAX_FOTOS, MAX_POSICOES, ROTULO_LAYOUT, canvasParaBlob, carregarFoto, extrasValidos, registrarRecorte, temRecorte, carregarImagem, fotosDaPosicao, montarImagem, nomeDoArquivoImagem, normalizarPadrao, novaPosicao, padraoInicial, renumerarPosicoes, marcaDoPadrao, separarMarcaDoPadrao, ROTULO_CATEGORIA, type CategoriaProduto,
   type CaixaFrac, type Foto, type FundoModo, type LayoutImagem, type LogoPosicao, type MedidasProduto, type PadraoImagem,
 } from "../../lib/imagensAnuncio";
 import { extrairQuadros, quadrosIniciais, type Quadro } from "../../lib/videoQuadros";
 import { MAX_COLUNAS, MAX_LINHAS, TABELA_EXEMPLO, TABELA_VAZIA, normalizarTabela, tabelaPronta, type TabelaTamanhos } from "../../lib/tabelaTamanhos";
 import { MAX_EXTRAS, textoMedida, type EdicaoMedidas, type TipografiaMedidas } from "../../lib/guiaMedidas";
 import { mesclarEnquadre, limitar, type AjusteEnquadre } from "../../lib/enquadreImagem";
-import { MARCA_PADRAO, TABELA_CATALOGO, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
+import { MARCA_PADRAO, TABELA_CATALOGO, chaveProduto, gravarNoCatalogo, linhasUnicas, modelosDaPlanilha } from "../../lib/produtosImagens";
 import { PROMPT_CENA_PESSOA, PROMPT_NEGATIVO_CENA, montarPromptCena, promptMelhorarLogo, type RefsDoPedido } from "../../lib/promptCena";
 import { chavePaiDe } from "../../lib/dimensoesPeso";
 import EnviarImagensTiny, { type ResumoEnvio } from "./EnviarImagensTiny";
@@ -133,6 +133,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   const [ocupado, setOcupado] = useState("");
   const [marcas, setMarcas] = useState<string[]>([]);
   const [marca, setMarca] = useState("");
+  const [categoria, setCategoria] = useState<CategoriaProduto>("acessorio");   // acessório ou roupa: cada marca tem um padrão de imagens para cada
+  const chavePadrao = marca ? marcaDoPadrao(marca, categoria) : "";
   const [novaMarca, setNovaMarca] = useState("");
   const [padroes, setPadroes] = useState<PadraoImagem[]>([]);
   const [statusIA, setStatusIA] = useState<StatusIA>({ configurado: false, mensagem: "Verificando o serviço de imagem…" });
@@ -190,14 +192,14 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   async function carregarMarcas(manter?: string) {
     const [a, b] = await Promise.all([aguardando(supabase.from(TABELA_CATALOGO).select("marca")), supabase.from("padroes_imagens").select("marca")]);
     const todas = new Map<string, string>();
-    for (const l of [...(a.data || []), ...(b.data || [])]) { const m = String((l as any).marca || "").trim(); if (m && !todas.has(m.toLowerCase())) todas.set(m.toLowerCase(), m); }
+    for (const l of [...(a.data || []), ...(b.data || [])]) { const m = separarMarcaDoPadrao(String((l as any).marca || "")).marca; if (m && !todas.has(m.toLowerCase())) todas.set(m.toLowerCase(), m); }
     const lista = [...todas.values()].sort((x, y) => x.localeCompare(y, "pt-BR"));
     setMarcas(lista);
     if (manter && !lista.some((m) => m.toLowerCase() === manter.toLowerCase())) setMarcas([...lista, manter]);
   }
-  async function carregarPadroes(m: string) {
+  async function carregarPadroes(m: string, cat: CategoriaProduto = categoria) {
     if (!m) { setPadroes([]); return; }
-    const { data, error } = await supabase.from("padroes_imagens").select("*").ilike("marca", m).order("posicao");
+    const { data, error } = await supabase.from("padroes_imagens").select("*").ilike("marca", marcaDoPadrao(m, cat)).order("posicao");
     if (error) { setMsg("Não consegui ler o padrão da marca: " + error.message); return; }
     setPadroes((data || []).map(normalizarPadrao));
   }
@@ -261,7 +263,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     if (!img.ok) throw new Error("não consegui baixar a imagem pronta");
     return await ajustarAoTamanho(await img.blob(), largura, altura);
   }
-  useEffect(() => { setResultados([]); carregarPadroes(marca); carregarModelos(marca); }, [marca]);
+  useEffect(() => { setResultados([]); carregarPadroes(marca); carregarModelos(marca); }, [marca]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setResultados([]); carregarPadroes(marca, categoria); }, [categoria]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ───────── produto (catálogo da Padronização IA): medidas e benefícios ─────────
   async function carregarProdutos() {
@@ -276,10 +279,13 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   // a tela única avisa quando o catálogo mudou em outra sub-aba (cadastro novo, importação na Padronização)
   useEffect(() => { carregarMarcas(marca); if (marca) carregarModelos(marca, true); }, [todoCatalogo]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recarregar) { carregarProdutos(); carregarMarcas(marca); if (marca) carregarModelos(marca, true); } }, [recarregar]);
+  const pedidoModelos = useRef(0);   // a última chamada vence: uma resposta atrasada (marca antiga) não pode apagar a lista da marca nova
   async function carregarModelos(m: string, manter = false) {
+    const meu = ++pedidoModelos.current;
     if (!manter) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
     if (!m) { setModelos([]); return; }
     const { data, error } = await aguardando(supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m)).order("titulo");
+    if (meu !== pedidoModelos.current) return;
     if (error) { setMsg("Não consegui ler os produtos do catálogo: " + error.message); setModelos([]); return; }
     setModelos((data || []) as ModeloLinha[]);
   }
@@ -308,6 +314,12 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       const m = j.modelo;
       const linhas = linhasUnicas(modelosDaPlanilha(m.linhas || []).modelos);
       if (!linhas.length) { setAvisoTiny({ ok: false, texto: "O Tiny devolveu o produto sem título: não consegui usá-lo." }); return; }
+      // o Tiny às vezes vem sem marca (vira BEST FIT): se o produto já está no catálogo com outra marca, essa marca fica
+      if (!String(m.marca || "").trim()) {
+        const { data: ja } = await supabase.from(TABELA_CATALOGO).select("marca").or(`sku.eq.${linhas[0].sku || "__sem_sku__"},chave.eq.${linhas[0].chave}`).limit(1);
+        const marcaJa = String(ja?.[0]?.marca || "").trim();
+        if (marcaJa && marcaJa.toLowerCase() !== MARCA_PADRAO.toLowerCase()) { linhas[0].marca = marcaJa; linhas[0].chave = chaveProduto(linhas[0].titulo, marcaJa); }
+      }
       const g = await gravarNoCatalogo(supabase, linhas);
       if (g.erro) { setAvisoTiny({ ok: false, texto: "Não consegui guardar o produto no catálogo: " + g.erro }); return; }
       let id = ""; let marcaDoProduto = String(linhas[0].marca || MARCA_PADRAO);
@@ -392,6 +404,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     setSku(m.sku || "");
     setTextoLogo(String(m.texto_logo || ""));
     setTabela(normalizarTabela(m.tabela_tamanhos) || TABELA_VAZIA);
+    setCategoria(normalizarTabela(m.tabela_tamanhos)?.ativa ? "roupa" : "acessorio");
     setMedidas((a) => ({ ...a, altura: num(m.altura), largura: num(m.largura), comprimento: num(m.comprimento), capacidade: "", extras: Array.isArray(m.medidas_extras) ? m.medidas_extras.map((x: any) => ({ nome: String(x?.nome ?? ""), valor: String(x?.valor ?? "") })) : [] }));
     const t = dividirTitulo(m.titulo, m.marca);
     const benef = normalizarBeneficios(m.beneficios);
@@ -399,6 +412,35 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       setDadosModelo({ linha1: String(m.linha1 || t.linha1), linha2: String(m.linha2 || t.linha2), beneficios: benef });
       setMedidas((a) => ({ ...a, capacidade: String(m.capacidade || "") }));
     } else setDadosModelo({ linha1: t.linha1, linha2: t.linha2, beneficios: [] });
+  }
+  /** Acessório ou roupa: muda o padrão de imagens usado e, com um produto aberto, o tipo do produto (roupa liga a tabela de tamanhos). */
+  function mudarCategoria(c: CategoriaProduto) {
+    setCategoria(c);
+    const atual = modeloAtual; if (!atual) return;
+    const ativa = c === "roupa";
+    const nova: TabelaTamanhos = { ...tabela, ativa, linhas: ativa && !tabela.linhas.length ? TABELA_EXEMPLO.linhas.map((l) => [...l]) : tabela.linhas };
+    setTabela(nova);
+    const guardada = normalizarTabela(nova);
+    setModelos((l) => l.map((x) => (x.id === atual.id ? { ...x, tabela_tamanhos: guardada } : x)));
+    supabase.from(TABELA_CATALOGO).update({ tabela_tamanhos: guardada }).eq("id", atual.id).then(({ error }) => { if (error) setMsg("Não consegui guardar o tipo do produto: " + error.message); });
+  }
+  /** Marca do produto que está aberto: trocar no seletor muda a marca DO PRODUTO (e com ela o padrão de imagens), sem perdê-lo da tela. */
+  async function mudarMarca(nova: string) {
+    const atual = modeloAtual;
+    if (!nova || !atual || atual.marca.trim().toLowerCase() === nova.trim().toLowerCase()) { setMarca(nova); return; }
+    if (!window.confirm(`Mudar a marca de “${atual.titulo}” de ${atual.marca} para ${nova}?\n\nO produto passa a usar o padrão de imagens da marca ${nova}. As fotos, as medidas e os benefícios continuam.`)) return;
+    setOcupado("Mudando a marca do produto…"); setMsg("");
+    try {
+      const chaveNova = chaveProduto(atual.titulo, nova);
+      const { data: igual } = await supabase.from(TABELA_CATALOGO).select("id").eq("chave", chaveNova).neq("id", atual.id).limit(1);
+      let idFinal = atual.id;
+      if (igual?.[0]) { idFinal = String(igual[0].id); setMsg(`Já existia um cadastro deste produto na marca ${nova}: abri esse.`); }
+      else { const { error } = await supabase.from(TABELA_CATALOGO).update({ marca: nova, chave: chaveNova }).eq("id", atual.id); if (error) throw new Error(error.message); }
+      await carregarProdutos(); onCatalogoAtualizado?.(); await carregarMarcas(nova);
+      escolherDepois.current = idFinal;
+      setMarca(nova);
+    } catch (e: any) { setMsg("Não consegui mudar a marca do produto: " + (e?.message || e)); }
+    finally { setOcupado(""); }
   }
   /** Depois do envio de fotos: mostra quantos deram certo/errado. Se tudo deu certo o produto foi para Finalizados e sai da lista (e da tela). */
   async function concluirEnvio(r: ResumoEnvio) {
@@ -702,7 +744,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     setMsg(""); setResultados([]); resultadosRef.current = []; setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
     const ativos = padroes.filter((p) => p.ativo).sort((a, b) => a.posicao - b.posicao).slice(0, MAX_POSICOES);
     if (!marca) { setMsg("Escolha a marca."); return -1; }
-    if (!ativos.length) { setMsg("Essa marca ainda não tem padrão de imagens. Cadastre na aba “Padrão da marca”."); return -1; }
+    if (!ativos.length) { setMsg(`A marca ${marca} ainda não tem padrão de imagens de ${ROTULO_CATEGORIA[categoria].toLowerCase()}. Cadastre na aba “Padrão da marca” (com a categoria ${ROTULO_CATEGORIA[categoria]} escolhida).`); return -1; }
     if (!fotosRef.current.length) { setMsg("Suba pelo menos uma foto do produto."); return -1; }
     setOcupado(`Montando as imagens… (0 de ${ativos.length} prontas)`);
     const saida: Resultado[] = [];
@@ -763,8 +805,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
 
   // ───────── padrão da marca ─────────
   function ajustar(posicao: number, mudanca: Partial<PadraoImagem>) { setPadroes((l) => l.map((p) => (p.posicao === posicao ? { ...p, ...mudanca } : p))); }
-  function criarPadraoInicial() { if (marca) setPadroes(padraoInicial(marca)); }
-  function adicionarPosicao() { const n = novaPosicao(marca, padroes); if (!n) { setMsg(`O máximo é ${MAX_POSICOES} imagens por marca.`); return; } setMsg(""); setPadroes((l) => [...l, n]); }
+  function criarPadraoInicial() { if (marca) setPadroes(padraoInicial(chavePadrao, categoria)); }
+  function adicionarPosicao() { const n = novaPosicao(chavePadrao, padroes); if (!n) { setMsg(`O máximo é ${MAX_POSICOES} imagens por marca.`); return; } setMsg(""); setPadroes((l) => [...l, n]); }
   function removerPosicao(posicao: number) {
     const p = padroes.find((x) => x.posicao === posicao); if (!p) return;
     if (padroes.length <= 1) { setMsg("A marca precisa de pelo menos uma imagem."); return; }
@@ -776,12 +818,12 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     setOcupado("Salvando o padrão…"); setMsg("");
     const ordenadas = renumerarPosicoes(padroes);
     // sem a chave "id": com `id: undefined` o supabase-js manda a coluna id como null e o banco recusa (not-null). O conflito é por marca+posição.
-    const linhas = ordenadas.map((p) => { const { id: _id, ...resto } = p; return { ...resto, marca, updated_at: new Date().toISOString() }; });
+    const linhas = ordenadas.map((p) => { const { id: _id, ...resto } = p; return { ...resto, marca: chavePadrao, updated_at: new Date().toISOString() }; });
     let { error } = await supabase.from("padroes_imagens").upsert(linhas, { onConflict: "marca,posicao" });
-    if (!error) ({ error } = await supabase.from("padroes_imagens").delete().eq("marca", marca).gt("posicao", ordenadas.length)); // imagens removidas da lista
+    if (!error) ({ error } = await supabase.from("padroes_imagens").delete().eq("marca", chavePadrao).gt("posicao", ordenadas.length)); // imagens removidas da lista
     setOcupado("");
     if (error) { setMsg("Não consegui salvar o padrão: " + error.message); return; }
-    setMsg(`Padrão da marca ${marca} salvo.`); carregarMarcas(marca); carregarPadroes(marca);
+    setMsg(`Padrão de ${ROTULO_CATEGORIA[categoria].toLowerCase()} da marca ${marca} salvo.`); carregarMarcas(marca); carregarPadroes(marca, categoria);
   }
   async function enviarLogo(posicao: number, arquivo: File | undefined, paraTodas: boolean) {
     if (!arquivo) return;
@@ -833,16 +875,22 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         <div className="bg-[#131625] p-6 rounded-xl border border-gray-800 space-y-3">
           <label className="text-xs text-gray-400 block">Marca</label>
           <div className="flex flex-wrap gap-3 items-center">
-            <select data-gi-marca value={marca} onChange={(e) => setMarca(e.target.value)} className={campo + " max-w-xs"}>
+            <select data-gi-marca value={marca} onChange={(e) => mudarMarca(e.target.value)} className={campo + " max-w-xs"}>
               <option value="">Escolha a marca…</option>
               {marcas.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
+            <label className="text-xs text-gray-400 flex items-center gap-2">Categoria
+              <select data-gi-categoria value={categoria} onChange={(e) => mudarCategoria(e.target.value as CategoriaProduto)} className={campo + " max-w-[10rem]"} title="Cada marca tem um padrão de imagens para acessórios e outro para roupas">
+                <option value="acessorio">Acessório</option>
+                <option value="roupa">Roupa</option>
+              </select>
+            </label>
             <input data-gi-nova-marca value={novaMarca} onChange={(e) => setNovaMarca(e.target.value)} placeholder="ou digite uma marca nova" className={campo + " max-w-xs"} />
             <button type="button" data-gi-usar-nova disabled={!novaMarca.trim()} className={`${botao} bg-gray-700 hover:bg-gray-600 text-white`}
-              onClick={() => { const m = novaMarca.trim(); setMarcas((l) => (l.some((x) => x.toLowerCase() === m.toLowerCase()) ? l : [...l, m])); setMarca(m); setNovaMarca(""); }}>Usar essa marca</button>
+              onClick={() => { const m = novaMarca.trim(); setMarcas((l) => (l.some((x) => x.toLowerCase() === m.toLowerCase()) ? l : [...l, m])); mudarMarca(m); setNovaMarca(""); }}>Usar essa marca</button>
           </div>
           <div data-gi-status-ia className={`text-xs flex flex-wrap items-center gap-3 ${canva.conectado || statusIA.configurado ? "text-emerald-300" : "text-gray-400"}`}>
-            <span>{canva.conectado || statusIA.configurado ? "✅ " : "🔒 "}Cena de IA: {canva.conectado ? "Canva conectado (gera pelo Canva, usando os créditos de IA da sua conta)." : canva.chaves ? "falta conectar o Canva." : statusIA.mensagem}</span>
+            <span>{canva.conectado || statusIA.configurado ? "✅ " : "🔒 "}Cena de IA: {canva.conectado ? "Canva conectado (gera pelo Canva, usando os créditos de IA da sua conta)." : canva.chaves ? (canva.mensagem && !/^Canva conectado/.test(canva.mensagem) ? canva.mensagem : "falta conectar o Canva.") : statusIA.mensagem}</span>
             {canva.chaves && !canva.conectado && (
               <button type="button" data-gi-conectar-canva onClick={conectarCanva} className={`${botao} bg-sky-700 hover:bg-sky-600 text-white py-1 text-xs`}>Conectar ao Canva</button>
             )}
@@ -979,7 +1027,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
               <div className="flex flex-wrap items-center gap-2" data-gi-tipo-medidas-barra>
                 <span className="text-xs text-gray-400">Tipo de medidas deste produto:</span>
                 {([["produto", "Produto (altura, largura, comprimento)", false], ["roupa", "Roupa (tabela de tamanhos)", true]] as const).map(([k, rot, ativa]) => (
-                  <button key={k} type="button" data-gi-tipo-medidas={k} aria-pressed={tabela.ativa === ativa} onClick={() => mudarTabela((t) => ({ ...t, ativa, linhas: ativa && !t.linhas.length ? TABELA_EXEMPLO.linhas.map((l) => [...l]) : t.linhas }))}
+                  <button key={k} type="button" data-gi-tipo-medidas={k} aria-pressed={tabela.ativa === ativa} onClick={() => mudarCategoria(ativa ? "roupa" : "acessorio")}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${tabela.ativa === ativa ? "bg-purple-700 border-purple-500 text-white" : "bg-[#0d0f18] border-gray-700 text-gray-300 hover:border-gray-500"}`}>{rot}</button>
                 ))}
               </div>

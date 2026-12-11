@@ -71,19 +71,30 @@ async function lerConexao(): Promise<{ access_token: string; refresh_token: stri
 
 export class CanvaDesconectado extends Error { constructor(msg = "O Canva não está conectado. Clique em “Conectar ao Canva”.") { super(msg); } }
 
+let renovacaoEmCurso: Promise<string> | null = null;   // várias cenas geradas ao mesmo tempo no mesmo servidor compartilham UMA renovação
+
 /** Token de acesso válido. Renova sozinho (o refresh token do Canva só vale uma vez, então a renovação grava o novo par na hora). */
 export async function tokenValido(env: EnvCanva = process.env): Promise<string> {
   const ch = chavesCanva(env); if (!ch) throw new Error(MSG_SEM_CHAVES);
   const c = await lerConexao(); if (!c) throw new CanvaDesconectado();
   if (new Date(c.expira_em).getTime() - Date.now() > FOLGA_EXPIRACAO_MS) return c.access_token;
+  // renovar o mesmo refresh token duas vezes derruba a conexão (uso único): só uma renovação por vez
+  if (!renovacaoEmCurso) renovacaoEmCurso = renovar(c, ch).finally(() => { renovacaoEmCurso = null; });
+  return renovacaoEmCurso;
+}
+
+async function renovar(c: { access_token: string; refresh_token: string; expira_em: string }, ch: { id: string; segredo: string }): Promise<string> {
   try {
     const t = await pedirToken({ grant_type: "refresh_token", refresh_token: c.refresh_token }, ch);
     await guardar(t); return t.access_token;
   } catch (e) {
-    // outra chamada pode ter renovado na frente (refresh token de uso único): relê antes de desistir
-    const c2 = await lerConexao();
-    if (c2 && c2.refresh_token !== c.refresh_token && new Date(c2.expira_em).getTime() - Date.now() > FOLGA_EXPIRACAO_MS) return c2.access_token;
-    throw new CanvaDesconectado("A conexão com o Canva expirou. Clique em “Conectar ao Canva” de novo.");
+    // outro servidor pode ter renovado na frente (refresh token de uso único): espera o par novo aparecer no banco antes de desistir
+    for (let i = 0; i < 8; i++) {
+      const c2 = await lerConexao();
+      if (c2 && c2.refresh_token !== c.refresh_token && new Date(c2.expira_em).getTime() - Date.now() > FOLGA_EXPIRACAO_MS) return c2.access_token;
+      await new Promise((r) => setTimeout(r, 750));
+    }
+    throw new CanvaDesconectado(`A conexão com o Canva expirou${e instanceof Error && e.message ? " (" + e.message.slice(0, 120) + ")" : ""}. Clique em “Conectar ao Canva” de novo.`);
   }
 }
 
@@ -91,7 +102,10 @@ export async function statusConexao(env: EnvCanva = process.env): Promise<{ chav
   if (!chavesCanva(env)) return { chaves: false, conectado: false, mensagem: MSG_SEM_CHAVES };
   try {
     const c = await lerConexao();
-    return c ? { chaves: true, conectado: true, mensagem: "Canva conectado." } : { chaves: true, conectado: false, mensagem: "Canva ainda não conectado." };
+    if (!c) return { chaves: true, conectado: false, mensagem: "Canva ainda não conectado." };
+    // ter uma linha no banco não basta: confere (e renova, se precisar) para a tela não dizer "conectado" com a conexão já vencida
+    try { await tokenValido(env); return { chaves: true, conectado: true, mensagem: "Canva conectado." }; }
+    catch (e: any) { return { chaves: true, conectado: false, mensagem: String(e?.message || "A conexão com o Canva expirou. Clique em “Conectar ao Canva” de novo.") }; }
   } catch (e: any) { return { chaves: true, conectado: false, mensagem: String(e?.message || e) }; }
 }
 
