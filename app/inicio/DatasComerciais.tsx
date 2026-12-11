@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import Paginacao from "../components/Paginacao";
+import CalendarioDatas from "./CalendarioDatas";
 import { usePaginacao } from "../components/usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import {
@@ -31,6 +32,9 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
   const [canaisValidos, setCanaisValidos] = useState<string[]>(CANAIS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
+  const [visao, setVisao] = useState<"lista" | "calendario">("calendario");
+  useEffect(() => { try { const v = localStorage.getItem("datas_comerciais_visao"); if (v === "lista" || v === "calendario") setVisao(v); } catch { /* sem storage */ } }, []);
+  const trocarVisao = (v: "lista" | "calendario") => { setVisao(v); try { localStorage.setItem("datas_comerciais_visao", v); } catch { /* ok */ } };
   const [quando, setQuando] = useState<Quando>("proximas");
   const [canal, setCanal] = useState(""); const [tipo, setTipo] = useState(""); const [busca, setBusca] = useState("");
   const pag = usePaginacao("inicio_datas_comerciais", 20);
@@ -57,6 +61,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
   useEffect(() => { pag.voltarAoInicio(); }, [quando, canal, tipo, busca]);   // eslint-disable-line react-hooks/exhaustive-deps
   const p = paginar(filtradas.length, pag.pagina, pag.tamanho);
   const pagina = filtradas.slice(p.inicio, p.fim);
+  const doCalendario = useMemo(() => filtrar(lista, { quando: "todas", canal, tipo, busca }, hoje), [lista, canal, tipo, busca, hoje]);
   const proximas = useMemo(() => lista.filter((d) => vigenteOuFutura(d, hoje) && (!canal || d.canais.includes(canal))).sort((a, b) => a.data.localeCompare(b.data)).slice(0, 3), [lista, hoje, canal]);
 
   const nomeArquivo = (sufixo: string) => `datas-comerciais-${sufixo}.xlsx`;
@@ -162,7 +167,12 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {(["proximas", "todas", "passadas"] as Quando[]).map((q) => (
+        <div className="flex bg-slate-900 border border-slate-700 rounded-lg p-0.5" role="tablist" data-visao>
+          {([["calendario", "🗓️ Calendário"], ["lista", "📋 Lista"]] as const).map(([k, nome]) => (
+            <button key={k} type="button" role="tab" aria-selected={visao === k} data-visao-btn={k} onClick={() => trocarVisao(k)} className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer ${visao === k ? "bg-indigo-600 text-white" : "text-slate-300 hover:bg-slate-800"}`}>{nome}</button>
+          ))}
+        </div>
+        {visao === "lista" && (["proximas", "todas", "passadas"] as Quando[]).map((q) => (
           <button key={q} type="button" data-quando={q} onClick={() => setQuando(q)} className={`px-3 py-2 rounded-lg text-xs font-bold border cursor-pointer ${quando === q ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"}`}>{rotuloQuando[q]} ({contagem(q)})</button>
         ))}
         <select data-filtro-canal value={canal} onChange={(e) => setCanal(e.target.value)} className={campo}><option value="">Todos os canais</option>{canaisValidos.map((c) => <option key={c} value={c}>{c}</option>)}</select>
@@ -170,7 +180,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
         <input data-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nome…" className={campo + " w-48"} />
       </div>
 
-      {carregando ? <p className="text-sm text-slate-400">Carregando o calendário…</p> : (
+      {carregando ? <p className="text-sm text-slate-400">Carregando o calendário…</p> : visao === "calendario" ? <CalendarioDatas lista={doCalendario} canaisValidos={canaisValidos} hoje={hoje} /> : (
         <div className="overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-left" data-tabela-datas>
             <thead className="bg-slate-900"><tr className="text-[10px] uppercase tracking-wider text-slate-500">
@@ -196,7 +206,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
           </table>
         </div>
       )}
-      {!carregando && <Paginacao total={filtradas.length} pagina={p.pagina} tamanho={pag.tamanho} onPagina={pag.setPagina} onTamanho={pag.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="datas" />}
+      {!carregando && visao === "lista" && <Paginacao total={filtradas.length} pagina={p.pagina} tamanho={pag.tamanho} onPagina={pag.setPagina} onTamanho={pag.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="datas" />}
       <p className="text-[11px] text-slate-500">“A confirmar” = a data do calendário é conhecida, mas a janela da campanha em cada marketplace só é anunciada perto do evento: confira no painel do canal. A base inicial foi montada a partir dos calendários públicos do e-commerce; ajuste pela planilha.</p>
     </div>
   );

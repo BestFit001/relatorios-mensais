@@ -240,3 +240,31 @@ export function quandoTexto(d: DataComercial, hoje: string): string {
   if (d.data > hoje) { const n = diasEntre(hoje, d.data); return n === 1 ? "amanhã" : `em ${n} dias`; }
   const n = diasEntre(d.data_fim || d.data, hoje); return n === 1 ? "ontem" : `há ${n} dias`;
 }
+
+// ---------- calendário mensal ----------
+export const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+export const DIAS_SEMANA_CAB = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+export interface CelulaMes { iso: string; dia: number; doMes: boolean; domingo: boolean }
+/** Grade do mês começando no domingo (5 ou 6 semanas): dias do mês anterior/seguinte completam as pontas. `mes` = 1..12. */
+export function gradeDoMes(ano: number, mes: number): CelulaMes[] {
+  const primeiro = Date.UTC(ano, mes - 1, 1);
+  const inicio = primeiro - new Date(primeiro).getUTCDay() * 86400000;
+  const celulas: CelulaMes[] = [];
+  for (let i = 0; i < 42; i++) {
+    const t = new Date(inicio + i * 86400000);
+    celulas.push({ iso: t.toISOString().slice(0, 10), dia: t.getUTCDate(), doMes: t.getUTCMonth() === mes - 1, domingo: t.getUTCDay() === 0 });
+  }
+  return celulas.slice(35).some((c) => c.doMes) ? celulas : celulas.slice(0, 35);   // sem a 6ª semana quando ela é só do mês seguinte
+}
+/** "2026-12" + n meses. */
+export function somarMeses(ym: string, n: number): string {
+  const t = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1));
+  return `${t.getUTCFullYear()}-${dois(t.getUTCMonth() + 1)}`;
+}
+/** Datas que caem no dia (campanhas de vários dias valem em todos os dias do período). */
+export const eventosDoDia = (lista: DataComercial[], iso: string) => lista.filter((d) => d.data <= iso && (d.data_fim || d.data) >= iso);
+/** Datas que tocam o mês (início, fim ou período que o atravessa), em ordem de data. */
+export function eventosDoMes(lista: DataComercial[], ym: string): DataComercial[] {
+  const ini = `${ym}-01`; const fim = `${ym}-31`;
+  return lista.filter((d) => d.data <= fim && (d.data_fim || d.data) >= ini).sort((a, b) => a.data.localeCompare(b.data) || a.nome.localeCompare(b.nome));
+}
