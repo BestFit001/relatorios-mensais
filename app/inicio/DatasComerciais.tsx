@@ -5,10 +5,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import Paginacao from "../components/Paginacao";
 import CalendarioDatas from "./CalendarioDatas";
+import FormularioData from "./FormularioData";
 import { usePaginacao } from "../components/usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import {
-  CANAIS_PADRAO, TIPOS, bytesDoLivro, chaveDe, dataBR, dataCurta, diaDaSemana, filtrar, lerPlanilha, montarExportacao, montarModelo,
+  CANAIS_PADRAO, TIPOS, bytesDoLivro, chaveDe, dataVazia, dataBR, dataCurta, diaDaSemana, filtrar, lerPlanilha, montarExportacao, montarModelo,
   quandoTexto, rotuloCanais, vigenteOuFutura, type DataComercial, type Quando, type ResultadoLeitura,
 } from "../../lib/datasComerciais";
 
@@ -44,6 +45,10 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
   const [previa, setPrevia] = useState<(ResultadoLeitura & { nomeArquivo: string }) | null>(null);
   const [modo, setModo] = useState<"atualizar" | "substituir">("atualizar");
   const [salvando, setSalvando] = useState(false);
+  // edição manual: item existente (editar) ou vazio (nova); "foco" leva o calendário para o mês da data salva
+  const [edicao, setEdicao] = useState<DataComercial | null>(null);
+  const [foco, setFoco] = useState<{ ym: string; n: number } | null>(null);
+  const novaData = (data = "") => setEdicao(dataVazia(data));
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
 
   async function carregar() {
@@ -99,6 +104,16 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
     } catch (x: any) { setAviso({ ok: false, texto: `Não consegui salvar: ${x?.message || "erro desconhecido"}. Nada foi perdido: confira a planilha e tente de novo.` }); }
     setSalvando(false);
   }
+  async function salvarManual(d: DataComercial) {
+    setSalvando(true); setAviso(null);
+    const linha = { data: d.data, data_fim: d.data_fim, nome: d.nome, tipo: d.tipo, canais: d.canais, status: d.status, observacao: d.observacao, origem: "manual", atualizado_em: new Date().toISOString() };
+    const r = d.id ? await supabase.from("datas_comerciais").update(linha).eq("id", d.id) : await supabase.from("datas_comerciais").insert(linha);
+    setSalvando(false);
+    if (r.error) { setAviso({ ok: false, texto: `Não consegui salvar: ${r.error.message}` }); return; }
+    setEdicao(null); setFoco({ ym: d.data.slice(0, 7), n: (foco?.n || 0) + 1 });
+    setAviso({ ok: true, texto: d.id ? `“${d.nome}” atualizada.` : `“${d.nome}” adicionada ao calendário.` });
+    await carregar();
+  }
   async function excluir(d: DataComercial) {
     if (!d.id || !window.confirm(`Excluir “${d.nome}” (${dataBR(d.data)}) do calendário?\n\nNão dá para desfazer (para recuperar, suba a planilha de novo).`)) return;
     const r = await supabase.from("datas_comerciais").delete().eq("id", d.id);
@@ -113,12 +128,13 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-white">🗓️ Datas comerciais</h2>
-          <p className="text-xs text-slate-400 mt-1 max-w-3xl">Datas duplas, datas sazonais e campanhas dos marketplaces, com os canais em que cada uma vale. {podeEditar ? "Para atualizar: baixe o modelo (ou o calendário atual), edite no Excel e suba de volta." : "Só os administradores atualizam o calendário."}</p>
+          <p className="text-xs text-slate-400 mt-1 max-w-3xl">Datas duplas, datas sazonais e campanhas dos marketplaces, com os canais em que cada uma vale. {podeEditar ? "Para atualizar: use “Nova data” e o lápis de cada data (à mão) ou, em volume, baixe o modelo (ou o calendário atual), edite no Excel e suba de volta." : "Só os administradores atualizam o calendário."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" data-baixar-modelo onClick={baixarModelo} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">⬇ Baixar modelo (com exemplos)</button>
           <button type="button" data-baixar-atual onClick={baixarAtual} disabled={!lista.length} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">⬇ Baixar calendário atual</button>
           {podeEditar && <>
+            <button type="button" data-nova-data onClick={() => novaData()} className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">➕ Nova data</button>
             <button type="button" data-subir onClick={() => arquivoRef.current?.click()} className="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer">⬆ Subir planilha</button>
             <input ref={arquivoRef} data-arquivo type="file" accept=".xlsx,.xls" className="hidden" onChange={escolherArquivo} />
           </>}
@@ -180,7 +196,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
         <input data-busca value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nome…" className={campo + " w-48"} />
       </div>
 
-      {carregando ? <p className="text-sm text-slate-400">Carregando o calendário…</p> : visao === "calendario" ? <CalendarioDatas lista={doCalendario} canaisValidos={canaisValidos} hoje={hoje} /> : (
+      {carregando ? <p className="text-sm text-slate-400">Carregando o calendário…</p> : visao === "calendario" ? <CalendarioDatas lista={doCalendario} canaisValidos={canaisValidos} hoje={hoje} foco={foco} podeEditar={podeEditar} onEditar={setEdicao} onNova={novaData} /> : (
         <div className="overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-left" data-tabela-datas>
             <thead className="bg-slate-900"><tr className="text-[10px] uppercase tracking-wider text-slate-500">
@@ -198,7 +214,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
                   <td className="px-3 py-2 align-top text-xs text-slate-300 max-w-xs" title={d.canais.join(", ")}>{rotuloCanais(d.canais, canaisValidos) || "—"}</td>
                   <td className="px-3 py-2 align-top"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${d.status === "Confirmada" ? "bg-emerald-950/50 text-emerald-300 border-emerald-800/60" : "bg-amber-950/50 text-amber-300 border-amber-800/60"}`}>{d.status}</span></td>
                   <td className="px-3 py-2 align-top text-xs text-slate-400 max-w-md">{d.observacao}</td>
-                  {podeEditar && <td className="px-3 py-2 align-top text-right"><button type="button" data-excluir={d.nome} onClick={() => excluir(d)} title="Excluir esta data" className="text-xs text-slate-500 hover:text-red-400 cursor-pointer">🗑</button></td>}
+                  {podeEditar && <td className="px-3 py-2 align-top text-right whitespace-nowrap"><button type="button" data-editar={d.nome} onClick={() => setEdicao(d)} title="Editar esta data" className="text-xs text-slate-500 hover:text-indigo-300 cursor-pointer mr-2">✏️</button><button type="button" data-excluir={d.nome} onClick={() => excluir(d)} title="Excluir esta data" className="text-xs text-slate-500 hover:text-red-400 cursor-pointer">🗑</button></td>}
                 </tr>
               ))}
               {!pagina.length && <tr><td colSpan={podeEditar ? 7 : 6} className="px-3 py-8 text-center text-xs text-slate-500">{lista.length ? "Nenhuma data neste filtro." : "O calendário está vazio. Baixe o modelo, preencha e suba a planilha."}</td></tr>}
@@ -208,6 +224,7 @@ export default function DatasComerciais({ podeEditar }: { podeEditar: boolean })
       )}
       {!carregando && visao === "lista" && <Paginacao total={filtradas.length} pagina={p.pagina} tamanho={pag.tamanho} onPagina={pag.setPagina} onTamanho={pag.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="datas" />}
       <p className="text-[11px] text-slate-500">“A confirmar” = a data do calendário é conhecida, mas a janela da campanha em cada marketplace só é anunciada perto do evento: confira no painel do canal. A base inicial foi montada a partir dos calendários públicos do e-commerce; ajuste pela planilha.</p>
+      {edicao && <FormularioData key={edicao.id || "nova"} inicial={edicao} outras={lista.filter((x) => x.id !== edicao.id)} canaisValidos={canaisValidos} salvando={salvando} onSalvar={salvarManual} onCancelar={() => setEdicao(null)} onExcluir={edicao.id ? async () => { await excluir(edicao); setEdicao(null); } : undefined} />}
     </div>
   );
 }

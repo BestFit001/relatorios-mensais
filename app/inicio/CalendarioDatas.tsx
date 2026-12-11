@@ -17,7 +17,9 @@ const CHIP: Record<string, string> = {
 };
 const MAX_POR_DIA = 3;
 
-export default function CalendarioDatas({ lista, canaisValidos, hoje }: { lista: DataComercial[]; canaisValidos: string[]; hoje: string }) {
+export default function CalendarioDatas({ lista, canaisValidos, hoje, foco, podeEditar, onEditar, onNova }: {
+  lista: DataComercial[]; canaisValidos: string[]; hoje: string; foco: { ym: string; n: number } | null; podeEditar: boolean; onEditar: (d: DataComercial) => void; onNova: (data: string) => void;
+}) {
   const [mes, setMes] = useState(hoje.slice(0, 7));
   const [dia, setDia] = useState<string | null>(null);
   const pag = usePaginacao("inicio_datas_mes", 10);
@@ -26,6 +28,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje }: { lista:
   const doMes = useMemo(() => eventosDoMes(lista, mes), [lista, mes]);
   const itensLista = useMemo(() => (dia ? eventosDoDia(lista, dia) : doMes), [dia, lista, doMes]);
   useEffect(() => { setDia(null); }, [mes]);
+  useEffect(() => { if (foco) setMes(foco.ym); }, [foco]);   // depois de salvar à mão, mostra o mês da data
   useEffect(() => { pag.voltarAoInicio(); }, [mes, dia]);   // eslint-disable-line react-hooks/exhaustive-deps
   const p = paginar(itensLista.length, pag.pagina, pag.tamanho);
   const irPara = (ym: string) => setMes(ym);
@@ -91,6 +94,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje }: { lista:
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-sm font-black text-white" data-titulo-lista-mes>{dia ? `Dia ${dataCurta(dia)}` : `Datas de ${MESES[m - 1].toLowerCase()} de ${ano}`} <span className="text-slate-500 font-semibold">({itensLista.length})</span></h3>
           {dia && <button type="button" data-ver-mes onClick={() => setDia(null)} className="text-xs font-bold text-indigo-300 hover:text-indigo-200 cursor-pointer">Ver o mês todo</button>}
+          {podeEditar && <button type="button" data-nova-no-dia onClick={() => onNova(dia || `${mes}-01`)} className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">➕ {dia ? `Nova data em ${dataCurta(dia)}` : "Nova data"}</button>}
         </div>
         <div className="rounded-xl border border-slate-800 divide-y divide-slate-800" data-lista-mes>
           {itensLista.slice(p.inicio, p.fim).map((d) => (
@@ -103,6 +107,7 @@ export default function CalendarioDatas({ lista, canaisValidos, hoje }: { lista:
                 <div className="text-xs text-slate-300 mt-1">{rotuloCanais(d.canais, canaisValidos) || "—"}</div>
                 {d.observacao && <div className="text-xs text-slate-500 mt-0.5">{d.observacao}</div>}
               </div>
+              {podeEditar && <button type="button" data-editar-mes={d.nome} onClick={() => onEditar(d)} title="Editar esta data" className="text-xs text-slate-500 hover:text-indigo-300 cursor-pointer">✏️ Editar</button>}
             </div>
           ))}
           {!itensLista.length && <p className="px-4 py-6 text-center text-xs text-slate-500">{dia ? "Nenhuma data comercial neste dia." : "Nenhuma data comercial neste mês (com os filtros atuais)."}</p>}

@@ -268,3 +268,18 @@ export function eventosDoMes(lista: DataComercial[], ym: string): DataComercial[
   const ini = `${ym}-01`; const fim = `${ym}-31`;
   return lista.filter((d) => d.data <= fim && (d.data_fim || d.data) >= ini).sort((a, b) => a.data.localeCompare(b.data) || a.nome.localeCompare(b.nome));
 }
+
+// ---------- edição manual ----------
+/** Confere uma data digitada no formulário. Devolve a lista de problemas (vazia = pode salvar). `outras` = as demais datas já salvas (para não duplicar data + nome). */
+export function validarDataComercial(d: DataComercial, outras: DataComercial[]): string[] {
+  const erros: string[] = [];
+  if (!d.nome.trim()) erros.push("Informe o nome.");
+  if (!lerData(d.data)) erros.push("Informe a data de início.");
+  if (d.data_fim && !lerData(d.data_fim)) erros.push("A data fim é inválida.");
+  if (d.data && d.data_fim && d.data_fim < d.data) erros.push("A data fim não pode ser antes do início.");
+  if (!d.canais.length) erros.push("Marque pelo menos um canal.");
+  if (!TIPOS.includes(d.tipo)) erros.push("Escolha o tipo.");
+  if (lerData(d.data) && d.nome.trim() && outras.some((o) => chaveDe(o) === chaveDe(d))) erros.push("Já existe uma data com esse nome nesse dia. Edite a que já existe.");
+  return erros;
+}
+export const dataVazia = (data = ""): DataComercial => ({ data, data_fim: null, nome: "", tipo: "Data sazonal", canais: [], status: "Confirmada", observacao: "" });
