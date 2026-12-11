@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import Avatar from "../components/Avatar";
+import DatasComerciais from "./DatasComerciais";
 import AcompanhamentoAnalitico, { type SubAnalitica } from "../components/AcompanhamentoAnalitico";
 import { calcularResumoCanais, TABELAS_RESUMO, type ResumoCanal } from "../../lib/resumoCanais";
 import {
@@ -96,7 +97,7 @@ export default function InicioPage() {
   const [filtroResp, setFiltroResp] = useState("TODOS");
   const [filtroNotif, setFiltroNotif] = useState<"todas" | "full" | "devolucao" | "tarefa" | "promocao" | "correcao" | "estoque">("todas");
   // Início = duas abas: Tarefas (agenda e ações) e Acompanhamento (avisos do Full/Devoluções/Vídeos + análises dos canais)
-  const [abaInicio, setAbaInicio] = useState<"tarefas" | "acompanhamento">("tarefas");
+  const [abaInicio, setAbaInicio] = useState<"tarefas" | "acompanhamento" | "datas">("tarefas");
   const [subAcomp, setSubAcomp] = useState<"notificacoes" | SubAnalitica>("notificacoes");
   // Correções de vídeo: produtos marcados "Com problemas" na aba Vídeos, por canal (cada analista marca o(s) canal(is) dele)
   const [correcoes, setCorrecoes] = useState<Correcao[]>([]);
@@ -739,16 +740,17 @@ export default function InicioPage() {
 
         {/* ABAS DO INÍCIO */}
         <div className="flex gap-2 mb-6 border-b border-slate-800" role="tablist" data-abas-inicio>
-          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["acompanhamento", "📊 Acompanhamento", totalPendentes, "aviso(s)"]] as const).map(([k, nome, n, rot]) => (
+          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["acompanhamento", "📊 Acompanhamento", totalPendentes, "aviso(s)"], ["datas", "🗓️ Datas comerciais", null, ""]] as const).map(([k, nome, n, rot]) => (
             <button key={k} type="button" role="tab" aria-selected={abaInicio === k} data-aba-inicio={k} onClick={() => setAbaInicio(k)}
               className={`px-5 py-3 text-sm font-black tracking-wide cursor-pointer border-b-2 -mb-px transition-colors flex items-center gap-2 ${abaInicio === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>
               {nome}
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${n > 0 ? (abaInicio === k ? "bg-indigo-600 text-white" : "bg-slate-800 text-amber-300") : "bg-slate-800 text-slate-500"}`} title={`${n} ${rot}`}>{carregando ? "…" : n}</span>
+              {n !== null && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${(n as number) > 0 ? (abaInicio === k ? "bg-indigo-600 text-white" : "bg-slate-800 text-amber-300") : "bg-slate-800 text-slate-500"}`} title={`${n} ${rot}`}>{carregando ? "…" : n}</span>}
             </button>
           ))}
         </div>
 
         {/* FILTROS */}
+        {abaInicio !== "datas" && (
         <div className="flex flex-wrap items-center gap-3 mb-6">
           {(abaInicio === "tarefas" || subAcomp === "notificacoes") && (<>
           <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1" data-mes-notificacoes>
@@ -776,6 +778,9 @@ export default function InicioPage() {
             </>
           )}
         </div>
+        )}
+
+        {abaInicio === "datas" && <DatasComerciais podeEditar={isAdmin} />}
 
         {abaInicio === "acompanhamento" && (
           <div className="flex flex-wrap gap-2 mb-6" data-subabas-acompanhamento>
