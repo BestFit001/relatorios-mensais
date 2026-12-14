@@ -166,9 +166,12 @@ export function planejarVariacoes(pai: any, variacoes: VariacaoTiny[]): PlanoVar
   return { existentes, faltam, problemas };
 }
 
-/** Corpo do POST /produtos/{id}/anexos: fotos pelo link público (o Tiny baixa de lá). */
+/**
+ * Corpo do POST /produtos/{id}/anexos: fotos pelo link público. `externo: false` = o Tiny BAIXA a imagem e a guarda como anexo do produto (aparece na galeria);
+ * `externo: true` só guardaria o link, como "imagem externa", e a foto não ficaria no cadastro.
+ */
 export function corpoAnexosV3(urls: string[]): { anexos: { url: string; externo: boolean }[] } {
-  return { anexos: urls.filter(Boolean).map((url) => ({ url, externo: true })) };
+  return { anexos: urls.filter(Boolean).map((url) => ({ url, externo: false })) };
 }
 
 /**
@@ -178,8 +181,8 @@ export function corpoAnexosV3(urls: string[]): { anexos: { url: string; externo:
 export function formatosAnexosV3(urls: string[]): { nome: string; corpo: any }[] {
   const lista = urls.filter(Boolean);
   return [
-    { nome: "anexos", corpo: { anexos: lista.map((url) => ({ url, externo: true })) } },
-    { nome: "lista", corpo: lista.map((url) => ({ url, externo: true })) },
+    { nome: "anexos", corpo: { anexos: lista.map((url) => ({ url, externo: false })) } },
+    { nome: "lista", corpo: lista.map((url) => ({ url, externo: false })) },
     { nome: "anexos-sem-externo", corpo: { anexos: lista.map((url) => ({ url })) } },
   ];
 }
