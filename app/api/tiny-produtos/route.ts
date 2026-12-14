@@ -208,6 +208,18 @@ export async function POST(req: Request) {
       if (!r.ok) return json(await falhaEscrita(r, "criar o produto"), r.motivo === "limite" ? 429 : 422);
       if (gradePai) avisos.push(`O Tiny exigiu a grade no pai; aceitou o formato “${gradePai}”.`);
       const id = Number(r.json?.id ?? r.json?.dados?.id) || null;
+      // confere se o Tiny gravou "Controlar estoque = Sim"; se veio "Não", tenta corrigir e, se não der, avisa para ativar à mão
+      if (id) {
+        try {
+          const lido = await chamarV3(`/produtos/${id}`, {}, repo);
+          const controla = lido.ok ? lido.json?.estoque?.controlar : undefined;
+          if (lido.ok && controla === false) {
+            const ajuste = await chamarV3(`/produtos/${id}`, {}, repo, { metodo: "PUT", corpo: { estoque: { controlar: true } } });
+            const depois = ajuste.ok ? await chamarV3(`/produtos/${id}`, {}, repo) : null;
+            if (!(depois?.ok && depois.json?.estoque?.controlar === true)) avisos.push("O Tiny criou o produto com “Controlar estoque: Não” e não consegui mudar para “Sim”: ative em Produto > Estoque.");
+          }
+        } catch { /* a conferência é só um extra: o produto já foi criado */ }
+      }
       return json({ ok: true, id, sku: f.sku, variacoes: f.variacoes.length, avisos, resposta: r.json && typeof r.json === "object" ? r.json : null });
     }
 

@@ -65,6 +65,8 @@ export function corpoCriarProdutoV3(f: FormTiny, ids: { categoriaId?: number | n
     ncm: txt(f.ncm).replace(/\D/g, ""), origem: Number(txt(f.origem) || "0"),
   };
   const opc = (k: string, v: any) => { if (v !== undefined && v !== null && v !== "") o[k] = v; };
+  // "Controlar estoque" = Sim (sem isso o Tiny cria o produto com "Não"). Vale para o pai; as variações seguem o pai.
+  o.estoque = { controlar: true };
   opc("descricaoComplementar", txt(f.descricaoComplementar)); opc("garantia", txt(f.garantia));
   const gtin = txt(f.gtin).replace(/\D/g, ""); opc("gtin", gtin);
   if (ids.categoriaId) o.categoria = { id: ids.categoriaId };
