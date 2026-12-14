@@ -241,7 +241,22 @@ export async function POST(req: Request) {
           if (r.ok || !recusaDeFormato(String(r.mensagem || "")) || metodo === "POST") break;
           metodo = "POST"; aviso = "O Tiny não aceitou substituir as fotos: elas foram acrescentadas (as antigas continuam; apague-as no Tiny se precisar).";
         }
-        if (r.ok) resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length, ...(aviso ? { aviso } : {}) }); else { const f = await falhaEscrita(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite || f.reconectar) break; }
+        if (r.ok) {
+          // HTTP 2xx não prova que as fotos ficaram no produto: confere no Tiny (ele baixa as imagens pelo link, então dá uns segundos)
+          let noTiny = -1; let formaResposta = "";
+          for (let v = 0; v < 3 && noTiny < 1; v++) {
+            await pausa(v === 0 ? 1500 : 2500);
+            const g = await chamarV3(`/produtos/${id}/anexos`, {}, repo);
+            if (!g.ok) { formaResposta = `a conferência falhou (${g.motivo}${g.mensagem ? ": " + g.mensagem : ""})`; if (g.motivo === "limite") break; continue; }
+            const j: any = g.json;
+            const lista = Array.isArray(j) ? j : Array.isArray(j?.itens) ? j.itens : Array.isArray(j?.anexos) ? j.anexos : Array.isArray(j?.dados) ? j.dados : null;
+            formaResposta = lista ? "" : `resposta inesperada do Tiny (campos: ${Object.keys(j || {}).join(", ") || "vazia"})`;
+            noTiny = lista ? lista.length : -1;
+            if (!lista) break;
+          }
+          if (noTiny === 0) resultados.push({ sku: it.sku, ok: false, erro: `O Tiny respondeu que aceitou (${metodo}), mas o produto ${id} continua sem fotos. Confira no Tiny em alguns minutos; se não aparecerem, o link das imagens pode estar sendo recusado por ele. Resposta: ${JSON.stringify(r.json ?? null).slice(0, 160)}` });
+          else resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length, ...(aviso || formaResposta ? { aviso: [aviso, formaResposta ? `Não consegui confirmar no Tiny: ${formaResposta}.` : ""].filter(Boolean).join(" ") } : {}) });
+        } else { const f = await falhaEscrita(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite || f.reconectar) break; }
         await pausa(2100);
       }
       return json({ ok: resultados.every((x) => x.ok), resultados });
