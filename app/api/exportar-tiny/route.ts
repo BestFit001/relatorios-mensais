@@ -6,6 +6,7 @@ import { gerarTexto, provedoresConfigurados, resumirFalhas, type ProvedorIA } fr
 import { normSkuPai } from "../../../lib/dimensoesPeso";
 import { limparDescricao } from "../../../lib/textoDescricao";
 import { conteudoPeloModelo, pedidoDescricaoDoModelo, pedidoDescricaoGenerica } from "../../../lib/comparacaoModelos";
+import { lerAnuncioML, pedidoDescricaoDoAnuncio } from "../../../lib/anuncioML";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +61,7 @@ function gerarPalavrasChave(titulo: string) {
   return `${base},${base} Confortável,${base} Original Best Fit,Moda Fitness e Casual`;
 }
 
-type FonteConteudo = "historico" | "modelo-ia" | "modelo-igual" | "ia" | "texto-padrao";
+type FonteConteudo = "historico" | "modelo-ia" | "modelo-igual" | "ia" | "texto-padrao" | "anuncio-ia";
 interface ConteudoPai {
   descricao: string;
   fonte: FonteConteudo;
@@ -87,6 +88,8 @@ interface Escolha {
   titulo?: string;
   /** deixar a IA escrever/ajustar a descrição (gasta tokens). false = só as trocas automáticas / texto padrão */
   usarIA?: boolean;
+  /** link de um anúncio do Mercado Livre usado como fonte de dados para a IA escrever a descrição (as fotos do anúncio são tratadas só no navegador) */
+  linkAnuncio?: string;
 }
 
 function textoPadraoSemIA(nomePaiFormatado: string, marcaPai: string): string {
@@ -148,6 +151,40 @@ function textoPadraoSemIA(nomePaiFormatado: string, marcaPai: string): string {
  *  3) "não é esse modelo": descrição genérica pela IA (se marcada e configurada) ou texto padrão.
  */
 async function conteudoDoPai(
+  nomePaiFormatado: string,
+  marcaPai: string,
+  histSku: { resposta_ia?: string | null } | null,
+  modelo: any | null,
+  escolha: Escolha,
+  provedores: ProvedorIA[],
+  prazoFinal: number,
+  linhas: string[] = []
+): Promise<ConteudoPai> {
+  const link = typeof escolha.linkAnuncio === "string" ? escolha.linkAnuncio.trim().slice(0, 500) : "";
+  // descrição já aprovada no histórico do SKU sempre vale; sem link, o caminho é o de sempre
+  if (!link || histSku?.resposta_ia) return conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, escolha, provedores, prazoFinal, linhas);
+
+  let motivo = "";
+  if (!provedores.length) motivo = `anúncio de referência: ${MOTIVO_SEM_CHAVE}`;
+  else {
+    try {
+      const anuncio = await lerAnuncioML(link);
+      const modeloTexto = modelo && String(modelo.descricao_complementar || "").trim() ? limparDescricao(modelo.descricao_complementar) : "";
+      const res = await gerarTexto(provedores, pedidoDescricaoDoAnuncio(anuncio, nomePaiFormatado, marcaPai, modeloTexto), { prazoFinal, maxTokens: MAX_TOKENS_DESCRICAO });
+      if (res.texto) {
+        // título, SEO, palavras-chave, medidas e categoria seguem o fluxo normal (modelo ou nome do produto); só a descrição vem do anúncio
+        const base = await conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, { ...escolha, usarIA: false }, provedores, prazoFinal, linhas);
+        return { ...base, descricao: limparDescricao(res.texto), fonte: "anuncio-ia", provedorIA: res.provedor || undefined, modeloSemIA: false, motivoIA: undefined };
+      }
+      motivo = `anúncio de referência: a IA devolveu uma resposta vazia. ${resumirFalhas(res.falhas)}`.trim();
+    } catch (e: any) { motivo = `anúncio de referência (${link.slice(0, 80)}): ${e?.message || e}`; }
+  }
+  // não deu para usar o anúncio: segue como se não houvesse link e avisa por quê
+  const base = await conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, escolha, provedores, prazoFinal, linhas);
+  return { ...base, motivoIA: base.motivoIA ? `${motivo} | ${base.motivoIA}` : motivo };
+}
+
+async function conteudoDoPaiBase(
   nomePaiFormatado: string,
   marcaPai: string,
   histSku: { resposta_ia?: string | null } | null,
@@ -333,7 +370,7 @@ export async function POST(req: Request) {
       produtos: 0, medidasReais: 0, medidasProprias: 0, medidasDoPadrao: 0, genericas: 0,
       padroesUsados: [] as string[], skusGenericos: [] as string[],
       // de onde veio a descrição de cada produto pai
-      descricoes: { modeloIA: 0, modeloIgual: 0, historico: 0, iaSemModelo: 0, textoPadrao: 0 },
+      descricoes: { modeloIA: 0, modeloIgual: 0, historico: 0, iaSemModelo: 0, textoPadrao: 0, anuncioIA: 0 },
       paisSemIA: [] as string[],   // havia modelo do mesmo tipo, mas a IA não respondeu (texto genérico)
       motivosIA: [] as string[],   // por que a IA não foi aproveitada (sem repetição)
       iaUsada: {} as Record<string, number>,   // quantos produtos pai cada IA respondeu
@@ -353,6 +390,7 @@ export async function POST(req: Request) {
       else if (cont.fonte === "modelo-igual") resumo.descricoes.modeloIgual++;
       else if (cont.fonte === "historico") resumo.descricoes.historico++;
       else if (cont.fonte === "ia") resumo.descricoes.iaSemModelo++;
+      else if (cont.fonte === "anuncio-ia") resumo.descricoes.anuncioIA++;
       else resumo.descricoes.textoPadrao++;
       if (cont.modeloSemIA) resumo.paisSemIA.push(`${paiKey} (${nomePaiFormatado})`);
       if (cont.motivoIA && !resumo.motivosIA.includes(cont.motivoIA)) resumo.motivosIA.push(cont.motivoIA);

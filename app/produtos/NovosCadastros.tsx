@@ -12,6 +12,8 @@ import CadastrosTiny from "../components/CadastrosTiny";
 import { descobrirLinhas } from "../../lib/estampa";
 import { salvarCadastrosNoGerador, linhasUnicas, gravarNoCatalogo, modelosDaPlanilha } from "../../lib/produtosImagens";
 import { formDasLinhasTiny } from "../../lib/tinyModelo";
+import { listarFotosDoProduto, salvarFotoNoBanco } from "../../lib/bancoImagens";
+import { MAX_FOTOS } from "../../lib/imagensAnuncio";
 import { validarFormTiny } from "../../lib/tinyProduto";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar, type RespostaBuscaTiny } from "../components/ComparacaoModelos";
 import Paginacao from "../components/Paginacao";
@@ -376,6 +378,44 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
     ].join("\n");
   };
 
+  /** Fotos de anúncios do Mercado Livre escolhidas na tela de comparação: baixa (pelo servidor) e guarda como fotos originais do produto no banco de imagens; o Gerador as abre junto com o produto. */
+  const guardarFotosDosAnuncios = async (escolhas: Record<string, EscolhaTela>, linhas: any[]): Promise<string> => {
+    const comFotos = Object.entries(escolhas).filter(([, e]) => (e.fotosAnuncio || []).length > 0);
+    if (!comFotos.length) return "";
+    const unicas = linhasUnicas(modelosDaPlanilha(linhas).modelos);
+    const total = comFotos.reduce((n, [, e]) => n + (e.fotosAnuncio || []).length, 0);
+    const tarefa = iniciarTarefa("Guardando as fotos dos anúncios de referência", `Foto 1 de ${total}`, total);
+    const relato: string[] = []; let feitas = 0, guardadas = 0;
+    for (const [pai, e] of comFotos) {
+      const alvo = unicas.find((u: any) => String(u.sku || "").trim() === pai);
+      let produtoId = "";
+      if (alvo) {
+        const { data } = await supabase.from("padroes_anuncios").select("id").eq("chave", alvo.chave).limit(1);
+        produtoId = data?.[0]?.id ? String(data[0].id) : "";
+      }
+      if (!produtoId) { relato.push(`• ${pai}: não achei o produto no catálogo para guardar as fotos`); feitas += (e.fotosAnuncio || []).length; continue; }
+      let livres = MAX_FOTOS;
+      try { livres = Math.max(0, MAX_FOTOS - (await listarFotosDoProduto(supabase, produtoId)).length); } catch { /* sem a contagem: tenta guardar */ }
+      const urls = (e.fotosAnuncio || []).slice(0, livres);
+      feitas += (e.fotosAnuncio || []).length - urls.length;
+      let ok = 0; const falhas: string[] = [];
+      for (let i = 0; i < urls.length; i++) {
+        atualizarTarefa(tarefa, { detalhe: `${pai} · foto ${i + 1} de ${urls.length}`, feito: feitas });
+        try {
+          const r = await fetch(`/api/anuncio-ml?foto=${encodeURIComponent(urls[i])}`);
+          if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro || `HTTP ${r.status}`);
+          const blob = await r.blob();
+          await salvarFotoNoBanco(supabase, { produtoId, origem: "original", nome: `anuncio-referencia-${i + 1}.${/png/.test(blob.type) ? "png" : /webp/.test(blob.type) ? "webp" : "jpg"}`, blob });
+          ok++; guardadas++;
+        } catch (err: any) { falhas.push(`foto ${i + 1}: ${err?.message || err}`); }
+        feitas++;
+      }
+      relato.push(`• ${pai}: ${ok} de ${(e.fotosAnuncio || []).length} foto(s) guardada(s)${falhas.length ? ` (${falhas.slice(0, 3).join("; ")})` : ""}`);
+    }
+    if (guardadas) concluirTarefa(tarefa, `${guardadas} foto(s) guardada(s)`); else falharTarefa(tarefa, "Nenhuma foto guardada");
+    return `\n\n🖼️ Fotos dos anúncios de referência (já estão no produto, na sub-aba Imagens):\n${relato.join("\n")}`;
+  };
+
   const gerarPlanilhaTiny = async (escolhas: Record<string, EscolhaTela>) => {
     const destino = destinoRef.current;
     const linhasDoLote = comparacao?.linhas || [];
@@ -402,9 +442,11 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
 
       tarefa = iniciarTarefa(destino === "api" ? "Preparando os cadastros para o Tiny" : "Gerando a planilha do Tiny", "Preparando o primeiro lote… a IA escreve as descrições, por isso pode levar alguns minutos", lotes.length);
       const linhas: any[] = [];
+      // o servidor só precisa do link do anúncio (as fotos ficam no navegador)
+      const escolhasParaServidor = Object.fromEntries(Object.entries(escolhas).map(([k, e]) => [k, { ...e, fotosAnuncio: undefined }]));
       const resumo = {
         produtos: 0, medidasReais: 0, medidasProprias: 0, medidasDoPadrao: 0, genericas: 0, skusGenericos: [] as string[],
-        descricoes: { modeloIA: 0, modeloIgual: 0, historico: 0, iaSemModelo: 0, textoPadrao: 0 },
+        descricoes: { modeloIA: 0, modeloIgual: 0, historico: 0, iaSemModelo: 0, textoPadrao: 0, anuncioIA: 0 },
         paisSemIA: [] as string[],
         motivosIA: [] as string[],
         iaUsada: {} as Record<string, number>,
@@ -415,7 +457,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         const res = await fetch("/api/exportar-tiny", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ skus: lotes[i], escolhas, linhas: linhasDoLote })
+          body: JSON.stringify({ skus: lotes[i], escolhas: escolhasParaServidor, linhas: linhasDoLote })
         });
         const texto = await res.text();
         let data: any = {};
@@ -452,6 +494,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       atualizarTarefa(tarefa, { detalhe: "Salvando os produtos no catálogo (Padronização IA)…", feito: lotes.length });
       const noGerador = await salvarCadastrosNoGerador(supabase, linhas);
       onCatalogoAtualizado?.();
+      const notaFotosAnuncio = await guardarFotosDosAnuncios(escolhas, linhas);
       concluirTarefa(tarefa, destino === "api" ? "Cadastros prontos e salvos no catálogo" : "Planilha baixada e produtos salvos no catálogo");
       reconectarTinyRef.current = false;
       const relatorioApi = destino === "api" ? await enviarCadastrosPelaApi(linhas) : "";
@@ -462,6 +505,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         d.modeloIgual ? `- ${d.modeloIgual} produto(s) pai: modelo da Padronização com a estampa trocada automaticamente (sem IA)` : "",
         d.historico ? `- ${d.historico} produto(s) pai: texto já salvo no histórico do SKU` : "",
         d.iaSemModelo ? `- ${d.iaSemModelo} produto(s) pai: sem modelo, descrição genérica escrita pela IA` : "",
+        d.anuncioIA ? `- ${d.anuncioIA} produto(s) pai: descrição escrita pela IA a partir do anúncio de referência do Mercado Livre` : "",
         d.textoPadrao ? `- ${d.textoPadrao} produto(s) pai: texto padrão genérico` : "",
       ].filter(Boolean).join("\n");
       const iaTexto = Object.entries(resumo.iaUsada).map(([nome, n]) => `${nome}: ${n}`).join(" · ");
@@ -477,7 +521,8 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
         `- ${resumo.medidasProprias} com as medidas informadas no cadastro\n` +
         `- ${resumo.medidasDoPadrao} com as medidas do modelo da aba Padronização\n` +
         `- ${resumo.genericas} com medidas genéricas (20x20x20 cm, 0,5 kg)` +
-        (resumo.skusGenericos.length ? `\n\nSem medidas (revise no Tiny): ${resumo.skusGenericos.slice(0, 12).join(", ")}${resumo.skusGenericos.length > 12 ? "…" : ""}` : "")
+        (resumo.skusGenericos.length ? `\n\nSem medidas (revise no Tiny): ${resumo.skusGenericos.slice(0, 12).join(", ")}${resumo.skusGenericos.length > 12 ? "…" : ""}` : "") +
+        notaFotosAnuncio
       );
       // permissão liberada no Tiny depois da conexão só vale num token novo: leva direto para a tela de autorização da Best Fit
       if (reconectarTinyRef.current && window.confirm("O Tiny recusou criar os produtos por falta de permissão no token atual.\n\nReconectar agora ao Tiny da Best Fit? (depois, volte aqui e envie de novo)")) {
