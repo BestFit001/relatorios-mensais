@@ -33,7 +33,7 @@ interface VariacaoGerador { sku: string; rotulo: string }
 interface ContextoVariacao { fotos: FotoEnviada[]; resultados: Resultado[]; geradasDb: Map<number, FotoBanco> }
 interface GuiaUsado { foto: number; corpo: CaixaFrac; limpo: boolean; fator: number }
 interface Resultado { posicao: number; nome: string; arquivo: string; url?: string; blob?: Blob; largura: number; altura: number; travada?: string; erro?: string; guia?: GuiaUsado; aviso?: string; logoMelhorada?: boolean; montagem?: boolean; layout?: LayoutImagem; fotoUsada?: number; tamanhoAuto?: number }
-interface ModeloLinha { texto_logo?: string | null; medidas_extras?: any; tabela_tamanhos?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
+interface ModeloLinha { enviado_tiny_em?: string | null; texto_logo?: string | null; medidas_extras?: any; tabela_tamanhos?: any; id: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; descricao_complementar: string | null; descricao_seo: string | null; linha1?: string | null; linha2?: string | null; capacidade?: string | null; beneficios?: any }
 interface ProdutoLista { id: string; chave: string; titulo: string; marca: string; sku: string | null; categoria: string | null; altura: number | null; largura: number | null; comprimento: number | null; beneficios: any; preco?: number | null; ncm?: string | null; qtd_variacoes?: number | null; enviado_tiny_em?: string | null }
 interface DadosModelo { linha1: string; linha2: string; beneficios: BeneficioModelo[] }
 const DADOS_VAZIOS: DadosModelo = { linha1: "", linha2: "", beneficios: [] };
@@ -187,7 +187,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   // Lista de Imagens: só os produtos já criados no Tiny (têm tiny_id) e que ainda não tiveram as fotos enviadas (não estão em Finalizados).
   // "Mostrar todo o catálogo" traz também os cadastros antigos, que não passaram pela criação via API.
   const [todoCatalogo, setTodoCatalogo] = useState(false);
-  const aguardando = (q: any) => (todoCatalogo ? q : q.not("tiny_id", "is", null).is("enviado_tiny_em", null));
+  // produtos que já existem no Tiny ficam sempre na lista, inclusive os que já tiveram as fotos enviadas (dá para refazer; o app pergunta antes de substituir)
+  const aguardando = (q: any) => (todoCatalogo ? q : q.not("tiny_id", "is", null));
   const [avisoEnvio, setAvisoEnvio] = useState<(ResumoEnvio & { titulo: string }) | null>(null);
   async function carregarMarcas(manter?: string) {
     const [a, b] = await Promise.all([aguardando(supabase.from(TABELA_CATALOGO).select("marca")), supabase.from("padroes_imagens").select("marca")]);
@@ -284,7 +285,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     const meu = ++pedidoModelos.current;
     if (!manter) { setModeloId(""); setDadosModelo(DADOS_VAZIOS); }
     if (!m) { setModelos([]); return; }
-    const { data, error } = await aguardando(supabase.from(TABELA_CATALOGO).select("id,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m)).order("titulo");
+    const { data, error } = await aguardando(supabase.from(TABELA_CATALOGO).select("id,enviado_tiny_em,titulo,marca,sku,categoria,altura,largura,comprimento,descricao_complementar,descricao_seo,linha1,linha2,capacidade,beneficios,medidas_extras,tabela_tamanhos,texto_logo").ilike("marca", m)).order("titulo");
     if (meu !== pedidoModelos.current) return;
     if (error) { setMsg("Não consegui ler os produtos do catálogo: " + error.message); setModelos([]); return; }
     setModelos((data || []) as ModeloLinha[]);
@@ -740,7 +741,10 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
     return { ...base, nome: r.semLogo ? base.nome + " (logo não carregou)" : base.nome, blob, url: URL.createObjectURL(blob), guia: r.guia, aviso, logoMelhorada, montagem: true, layout: p.layout, fotoUsada: r.fotoUsada, tamanhoAuto: r.tamanhoAuto };
   }
   /** Gera as imagens do padrão da marca para a variação em edição (ou para o produto todo). Devolve quantas ficaram prontas; -1 se faltou algo para começar. */
-  async function gerarAtual(): Promise<number> {
+  async function gerarAtual(perguntar = true): Promise<number> {
+    // já existem imagens geradas (guardadas ou na tela)? pergunta antes de substituir; "não" deixa tudo como está
+    const jaGeradas = Math.max(geradasDb.current.size, resultadosRef.current.filter((r) => r.blob || r.url).length);
+    if (perguntar && jaGeradas > 0 && !window.confirm(`Este produto${variacaoAtiva ? " (nesta variação)" : ""} já tem ${jaGeradas} imagem(ns) gerada(s).\n\nSubstituir as imagens geradas anteriormente por novas?`)) return -1;
     setMsg(""); setResultados([]); resultadosRef.current = []; setAjustes({}); ajustesRef.current = {}; seqAjuste.current = {}; avisosRecorte.current.clear();
     const ativos = padroes.filter((p) => p.ativo).sort((a, b) => a.posicao - b.posicao).slice(0, MAX_POSICOES);
     if (!marca) { setMsg("Escolha a marca."); return -1; }
@@ -761,6 +765,8 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
   async function gerarTodasVariacoes() {
     const lista = variacoesProduto;
     if (!lista.length) return;
+    const comImagens = lista.filter((v) => (contagemVar[v.sku]?.imagens || 0) > 0).length;
+    if (comImagens > 0 && !window.confirm(`${comImagens} de ${lista.length} variação(ões) já têm imagens geradas.\n\nSubstituir as imagens geradas anteriormente por novas?`)) return;
     const original = variacaoRef.current;
     const prontas: string[] = [], semFotos: string[] = [];
     try {
@@ -769,7 +775,7 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
         setEmLote(`Variação ${v.rotulo} (${i + 1} de ${lista.length})`);
         await trocarVariacao(v.sku); await new Promise((r) => setTimeout(r, 80));
         if (!fotosRef.current.length) { semFotos.push(v.rotulo); continue; }
-        const n = await gerarAtual();
+        const n = await gerarAtual(false);
         if (n > 0) { await guardarGeradas(resultadosRef.current, modeloIdRef.current, variacaoRef.current, geradasDb.current); prontas.push(`${v.rotulo} (${n})`); }
         else if (n < 0) break;
       }
@@ -1011,12 +1017,12 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
                 <div className="md:col-span-2">
                   <label className="text-xs text-gray-400 block mb-1">Produto (já criado no Tiny): traz as medidas e os benefícios</label>
                   <select data-gi-modelo value={modeloId} onChange={(e) => escolherModelo(e.target.value)} disabled={!marca} className={campo}>
-                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o produto…" : todoCatalogo ? "Essa marca não tem produtos no catálogo" : "Essa marca não tem produtos aguardando fotos: crie o produto no Tiny em Novos cadastros (Enviar ao Tiny) ou traga um do Tiny pelo SKU"}</option>
-                    {modelos.map((m) => <option key={m.id} value={m.id}>{m.titulo}{m.sku ? ` (SKU ${m.sku})` : ""}</option>)}
+                    <option value="">{!marca ? "Escolha a marca primeiro" : modelos.length ? "Escolha o produto…" : todoCatalogo ? "Essa marca não tem produtos no catálogo" : "Essa marca não tem produtos criados no Tiny: crie o produto em Novos cadastros (Enviar ao Tiny) ou traga um do Tiny pelo SKU"}</option>
+                    {modelos.map((m) => <option key={m.id} value={m.id}>{m.titulo}{m.sku ? ` (SKU ${m.sku})` : ""}{m.enviado_tiny_em ? " ✓ fotos já enviadas ao Tiny" : ""}</option>)}
                   </select>
                   <label className="flex items-center gap-2 mt-1.5 text-[11px] text-gray-400 cursor-pointer w-fit">
                     <input type="checkbox" data-gi-todo-catalogo className="accent-purple-600" checked={todoCatalogo} onChange={(e) => setTodoCatalogo(e.target.checked)} />
-                    Mostrar todo o catálogo (inclui cadastros antigos e já finalizados)
+                    Mostrar todo o catálogo (inclui cadastros que ainda não existem no Tiny)
                   </label>
                 </div>
                 <div>
