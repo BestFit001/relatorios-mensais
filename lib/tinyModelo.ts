@@ -171,6 +171,21 @@ export function corpoAnexosV3(urls: string[]): { anexos: { url: string; externo:
   return { anexos: urls.filter(Boolean).map((url) => ({ url, externo: true })) };
 }
 
+/**
+ * Formatos de corpo para anexos, em ordem. O Tiny responde "Corpo da requisição não informado ou mal formatado" quando o formato não é o esperado
+ * (nada é alterado nesse caso), então o envio tenta o próximo. O primeiro é o formato do POST /produtos/{id}/anexos.
+ */
+export function formatosAnexosV3(urls: string[]): { nome: string; corpo: any }[] {
+  const lista = urls.filter(Boolean);
+  return [
+    { nome: "anexos", corpo: { anexos: lista.map((url) => ({ url, externo: true })) } },
+    { nome: "lista", corpo: lista.map((url) => ({ url, externo: true })) },
+    { nome: "anexos-sem-externo", corpo: { anexos: lista.map((url) => ({ url })) } },
+  ];
+}
+/** A recusa do Tiny é por formato do corpo? */
+export const recusaDeFormato = (msg: string): boolean => /mal formatado|n[aã]o informado/i.test(msg || "");
+
 /** Formulário do cadastro a partir das linhas da planilha (a do pai e as variações), já com a descrição completa em HTML como saiu na planilha. */
 export function formDasLinhasTiny(pai: LinhaPlanilha, variacoes: LinhaPlanilha[]): FormTiny {
   const col = (l: LinhaPlanilha, nome: string) => { const n = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim(); const k = Object.keys(l || {}).find((x) => n(x) === n(nome)); return k === undefined ? "" : txt(l[k]); };

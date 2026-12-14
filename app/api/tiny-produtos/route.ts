@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { modeloDoProdutoV3, corpoAnexosV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade } from "../../../lib/tinyModelo";
+import { modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -223,15 +223,25 @@ export async function POST(req: Request) {
       }
       if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
       const conhecidos = await idsConhecidos(itens.map((i) => i.sku));
-      const resultados: { sku: string; ok: boolean; fotos?: number; erro?: string }[] = [];
+      const resultados: { sku: string; ok: boolean; fotos?: number; erro?: string; aviso?: string }[] = [];
       const inicio = Date.now();
       for (const it of itens) {
         if (Date.now() - inicio > 48000) { resultados.push({ sku: it.sku, ok: false, erro: "Ficou para a próxima rodada (tempo do servidor)." }); continue; }
         let id = conhecidos.get(it.sku.toLowerCase()) || 0;
         if (!id) { const a = await acharPorSku(it.sku); if (ehFalha(a)) { resultados.push({ sku: it.sku, ok: false, erro: a.erro }); if (a.limite) break; continue; } id = a?.id || 0; await pausa(1500); }
         if (!id) { resultados.push({ sku: it.sku, ok: false, erro: "O SKU não existe no Tiny." }); continue; }
-        const r = await chamarV3(`/produtos/${id}/anexos`, {}, repo, { metodo: c?.substituir === true ? "PUT" : "POST", corpo: corpoAnexosV3(it.urls) });
-        if (r.ok) resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length }); else { const f = await falhaEscrita(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite || f.reconectar) break; }
+        // tenta os formatos de corpo (recusa de formato não altera nada); "substituir" = PUT; se o PUT não aceitar nenhum formato, acrescenta com POST e avisa
+        let metodo: "PUT" | "POST" = c?.substituir === true ? "PUT" : "POST"; let aviso = ""; let r: any = null;
+        const formatos = formatosAnexosV3(it.urls);
+        for (let tentativa = 0; tentativa < 2; tentativa++) {
+          for (const fmt of formatos) {
+            r = await chamarV3(`/produtos/${id}/anexos`, {}, repo, { metodo, corpo: fmt.corpo });
+            if (r.ok || !recusaDeFormato(String(r.mensagem || ""))) break;
+          }
+          if (r.ok || !recusaDeFormato(String(r.mensagem || "")) || metodo === "POST") break;
+          metodo = "POST"; aviso = "O Tiny não aceitou substituir as fotos: elas foram acrescentadas (as antigas continuam; apague-as no Tiny se precisar).";
+        }
+        if (r.ok) resultados.push({ sku: it.sku, ok: true, fotos: it.urls.length, ...(aviso ? { aviso } : {}) }); else { const f = await falhaEscrita(r, "enviar as fotos"); resultados.push({ sku: it.sku, ok: false, erro: f.erro }); if (f.limite || f.reconectar) break; }
         await pausa(2100);
       }
       return json({ ok: resultados.every((x) => x.ok), resultados });

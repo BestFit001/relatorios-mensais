@@ -99,7 +99,7 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
   async function enviar() {
     setOcupado("Enviando as imagens ao Tiny…"); setMsg(null); setConfirmar(false);
     const itens = aEnviar.map((g) => ({ sku: g.sku, urls: sel(g).slice(0, MAX_FOTOS_TINY).map((f) => f.url) }));
-    const resultados: { sku: string; ok: boolean; fotos?: number; erro?: string }[] = [];
+    const resultados: { sku: string; ok: boolean; fotos?: number; erro?: string; aviso?: string }[] = [];
     try {
       for (let i = 0; i < itens.length; i += 6) {
         const lote = itens.slice(i, i + 6);
@@ -114,7 +114,7 @@ export default function EnviarImagensTiny({ supabase, produtoId, produtoSku, tit
       const semSucesso = itens.length - ok.length;   // inclui o que nem chegou a ser enviado (envio interrompido)
       const erros = falhas.map((x) => `${x.sku}: ${x.erro || "não consegui enviar"}`);
       const fotosEnviadas = ok.reduce((t, x) => t + (x.fotos || 0), 0);
-      setMsg({ ok: semSucesso === 0 && ok.length > 0, texto: [`${ok.length} de ${itens.length} SKU(s) receberam fotos (${fotosEnviadas} imagens).`, ...erros.slice(0, 6).map((x) => `• ${x}`)].join("\n") });
+      setMsg({ ok: semSucesso === 0 && ok.length > 0, texto: [`${ok.length} de ${itens.length} SKU(s) receberam fotos (${fotosEnviadas} imagens).`, ...erros.slice(0, 6).map((x) => `• ${x}`), ...Array.from(new Set(ok.map((x) => x.aviso).filter(Boolean))).map((x) => `⚠ ${x}`)].join("\n") });
       const okSkus = new Set(ok.map((x) => String(x.sku).toLowerCase()));
       setJaEnviados((s) => { const n = new Set(s); aEnviar.forEach((g) => { if (okSkus.has(g.sku.toLowerCase())) n.add(g.chave); }); return n; });
       const finalizou = ok.length > 0 && semSucesso === 0 && !!produtoId;
