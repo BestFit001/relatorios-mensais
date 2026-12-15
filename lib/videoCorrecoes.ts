@@ -1,6 +1,7 @@
 // Vídeos "com problemas" -> correções para os analistas dos canais. Só lógica (sem rede nem tela), para poder testar.
 import { acessoTotal } from "./perfis";
 import { normalizarNomeCanal } from "./vendasCanaisLogica";
+import { canalCumprido, type RegraMarcaCanal } from "./videoMarcaCanal";
 
 export const STATUS_SEM_ESTOQUE = "__sem_estoque";   // chave dentro de clipes_enviados (não é canal)
 export type SituacaoVideo = "" | "sem_estoque" | "com_problemas";
@@ -12,9 +13,10 @@ export interface Responsavel { email: string; canal: string }
 const mesmoCanal = (a: any, b: any) => normalizarNomeCanal(a) === normalizarNomeCanal(b);
 const email = (e: any) => String(e ?? "").trim().toLowerCase();
 
-/** Canais ativos em que o produto ainda NÃO está marcado (em todos os itens do grupo): para estes vai a correção. */
-export function canaisNaoMarcados(itens: { clipes_enviados?: Record<string, any> | null }[], canaisAtivos: string[]): string[] {
-  return canaisAtivos.filter((c) => !itens.every((it) => Boolean((it.clipes_enviados || {})[c])));
+/** Canais ativos em que o produto ainda NÃO está marcado (em todos os itens do grupo): para estes vai a correção.
+ *  Canais bloqueados para a marca (regra "marca + canal" das Configurações) contam como cumpridos: não há vídeo a corrigir ali. */
+export function canaisNaoMarcados(itens: { marca?: string | null; clipes_enviados?: Record<string, any> | null }[], canaisAtivos: string[], regras: RegraMarcaCanal[] = []): string[] {
+  return canaisAtivos.filter((c) => !canalCumprido(itens, regras, c));
 }
 
 /** E-mails dos responsáveis do canal (home_responsaveis_canais). */

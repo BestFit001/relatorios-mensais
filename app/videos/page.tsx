@@ -3,11 +3,15 @@
 // Antes era a sub-aba "Vídeos / Clipes" de Produtos & Vídeos (hoje "Novos Cadastros"); a lógica é a mesma.
 import React, { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { canaisSemRepeticao } from "../../lib/vendasCanaisLogica";
+import { canaisSemRepeticao, normalizarNomeCanal } from "../../lib/vendasCanaisLogica";
 import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
 import { STATUS_SEM_ESTOQUE, canaisNaoMarcados, estadoDaCorrecao, paisEmCorrecao, produtoConcluido, situacaoDoItem, type Correcao, type CorrecaoCanal, type SituacaoVideo } from "../../lib/videoCorrecoes";
 import { lerSemAcaoLinhas } from "../../lib/notifResolucao";
+import { CAMPO_REGRAS_VIDEO, adicionarRegra, canalCumprido, canalPostado, grupoBloqueado, lerRegras, marcasDisponiveis, removerRegra, serializarRegras, type RegraMarcaCanal } from "../../lib/videoMarcaCanal";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
 
 const CHAVE_CONFIG_CLIPES = "bestfit_canais_clipes_config";   // mesma chave de antes: a escolha de canais já feita continua valendo
 // "Pasta" = o vídeo já foi salvo na pasta de vídeos. Fica junto dos clipes (mesma coluna clipes_enviados), com uma chave que não é de canal.
@@ -23,6 +27,14 @@ export default function VideosPage() {
   const [produtosVideosManual, setProdutosVideosManual] = useState<any[]>([]);
   const [canaisLista, setCanaisLista] = useState<string[]>([]);
   const [canaisComClipesConfig, setCanaisComClipesConfig] = useState<{ [canal: string]: boolean }>({});
+  // Regras "marca + canal" em que não se posta vídeo (ex.: FARM na Shopee): a caixa fica sempre marcada e travada. Salvas no banco, valem para todos.
+  const [regras, setRegras] = useState<RegraMarcaCanal[]>([]);
+  const [novaMarca, setNovaMarca] = useState("");
+  const [marcaDigitada, setMarcaDigitada] = useState("");
+  const [novoCanal, setNovoCanal] = useState("");
+  const [salvandoRegra, setSalvandoRegra] = useState(false);
+  const [erroRegras, setErroRegras] = useState("");
+  const pagRegras = usePaginacao("videos_regras_marca_canal", 10);
 
   const [pesquisa, setPesquisa] = useState("");
   const [filtroStatusVideo, setFiltroStatusVideo] = useState<"pendentes" | "finalizados" | "sem_estoque" | "todos">("pendentes");
@@ -59,7 +71,33 @@ export default function VideosPage() {
     await carregarRealizadosDoBanco();
     await carregarVideosManuaisDoBanco();
     await carregarCorrecoes();
+    await carregarRegras();
     setLoading(false);
+  };
+
+  const carregarRegras = async () => {
+    const { data, error } = await supabase.from("config_regras_tiny").select("coluna").eq("campo", CAMPO_REGRAS_VIDEO).maybeSingle();
+    if (error) { setErroRegras("Não consegui ler as regras de marca e canal: " + error.message); return; }
+    setRegras(lerRegras((data as any)?.coluna));
+  };
+
+  // Salva a lista inteira; só atualiza a tela se o banco aceitou (senão a caixa pareceria marcada sem a regra existir)
+  const gravarRegras = async (novas: RegraMarcaCanal[]): Promise<boolean> => {
+    setSalvandoRegra(true); setErroRegras("");
+    const { error } = await supabase.from("config_regras_tiny").upsert({ campo: CAMPO_REGRAS_VIDEO, coluna: serializarRegras(novas) }, { onConflict: "campo" });
+    setSalvandoRegra(false);
+    if (error) { setErroRegras("Não consegui salvar a regra: " + error.message); return false; }
+    setRegras(lerRegras(novas));
+    return true;
+  };
+  const adicionarRegraMarcaCanal = async () => {
+    const marca = (novaMarca === "__outra" ? marcaDigitada : novaMarca).trim();
+    if (!marca || !novoCanal) return;
+    if (await gravarRegras(adicionarRegra(regras, { marca, canal: novoCanal }))) { setNovaMarca(""); setMarcaDigitada(""); setNovoCanal(""); pagRegras.voltarAoInicio(); }
+  };
+  const removerRegraMarcaCanal = async (r: RegraMarcaCanal) => {
+    if (!confirm(`Deixar de marcar automaticamente ${r.marca} em ${r.canal}?\n\nAs caixas voltam a depender de marcação manual.`)) return;
+    await gravarRegras(removerRegra(regras, r));
   };
 
   const inicializarConfigPadrao = (listaCanais: string[]) => {
@@ -100,11 +138,11 @@ export default function VideosPage() {
   const mudarSituacao = async (item: any, nova: SituacaoVideo | "com_problemas") => {
     const itens: any[] = item.tipo === "realizado" ? item.itensGrupo : [item.itemManual];
     if (nova === "com_problemas") {
-      const canais = canaisNaoMarcados(itens, canaisAtivosClipes);
+      const canais = canaisNaoMarcados(itens, canaisAtivosClipes, regras);
       if (canaisAtivosClipes.length === 0) return alert("Nenhum canal com clipe marcado. Escolha os canais em Configurações.");
       if (canais.length === 0) return alert("Todos os canais já estão marcados neste produto: não há o que corrigir.");
       if (emCorrecao.has(String(item.sku))) return alert("Este produto já está em correção com os analistas.");
-      const jaTemCanal = canaisAtivosClipes.some((c) => itens.every((it) => Boolean((it.clipes_enviados || {})[c])));
+      const jaTemCanal = canaisAtivosClipes.some((c) => canalPostado(itens, regras, c));
       if (!confirm(`Enviar o Pai ${item.sku} para correção?\n\nOs analistas de ${canais.join(", ")} serão avisados.\n${jaTemCanal ? "O produto vai para \"Vídeos finalizados\" enquanto eles corrigem" : "O produto continua nos pendentes (nenhum canal marcado ainda) enquanto eles corrigem"}. Quando um analista marcar \"Resolvido\", ele volta para os pendentes com a tag verde \"Corrigido\".`)) return;
       const usuario = (() => { try { return JSON.parse(localStorage.getItem("usuario_logado") || "{}"); } catch { return {}; } })();
       const { data: nova1, error } = await supabase.from("video_correcoes").insert({ sku_pai: String(item.sku), produto: item.produto, origem: item.tipo, status: "aberta", criado_por: String(usuario.email || "") }).select("*").single();
@@ -232,13 +270,13 @@ export default function VideosPage() {
     ...chavesGrupos.map((paiKey) => {
       const itens = gruposRealizados[paiKey];
       const titulo = String(itens[0].produto || "").split("-")[0].trim();
-      const finalizado = canaisAtivosClipes.length > 0 && canaisAtivosClipes.every((canal) => itens.every((it) => Boolean((it.clipes_enviados || {})[canal])));
+      const finalizado = canaisAtivosClipes.length > 0 && canaisAtivosClipes.every((canal) => canalCumprido(itens, regras, canal));
       const algumMarcado = canaisAtivosClipes.some((canal) => itens.every((it) => Boolean((it.clipes_enviados || {})[canal])));
       return { tipo: "realizado", chave: paiKey, sku: paiKey, produto: titulo, itensGrupo: itens, finalizado, algumMarcado } as any;
     }),
     ...videosManuaisFiltrados.map((item) => {
       const titulo = String(item.produto || "").split("-")[0].trim();
-      const finalizado = canaisAtivosClipes.length > 0 && canaisAtivosClipes.every((canal) => Boolean((item.clipes_enviados || {})[canal]));
+      const finalizado = canaisAtivosClipes.length > 0 && canaisAtivosClipes.every((canal) => canalCumprido([item], regras, canal));
       const algumMarcado = canaisAtivosClipes.some((canal) => Boolean((item.clipes_enviados || {})[canal]));
       return { tipo: "manual", chave: item.sku, sku: paiDe(item), produto: titulo, itemManual: item, finalizado, algumMarcado } as any;
     }),
@@ -265,9 +303,10 @@ export default function VideosPage() {
     return null;
   };
 
-  const totalPaginasVideos = Math.ceil(itensUnificadosVideos.length / itensPorPaginaVideos) || 1;
+  const porPaginaVideos = itensPorPaginaVideos > 0 ? itensPorPaginaVideos : Math.max(itensUnificadosVideos.length, 1);   // 0 = todos
+  const totalPaginasVideos = Math.ceil(itensUnificadosVideos.length / porPaginaVideos) || 1;
   const paginaSegura = Math.min(paginaAtualVideos, totalPaginasVideos);
-  const itensAtuaisVideos = itensUnificadosVideos.slice((paginaSegura - 1) * itensPorPaginaVideos, paginaSegura * itensPorPaginaVideos);
+  const itensAtuaisVideos = itensUnificadosVideos.slice((paginaSegura - 1) * porPaginaVideos, paginaSegura * porPaginaVideos);
 
   // ---- período ----
   // Unidade = a mesma da aba Vídeos/Clipes: um SKU Pai (cadastrados) ou um produto incluído manualmente.
@@ -290,13 +329,22 @@ export default function VideosPage() {
     ...Object.values(unidadesPeriodoMap).map((itens) => ({ tipo: "realizado" as const, itens })),
     ...produtosVideosManual.filter((it) => noPeriodo(it.created_at)).map((it) => ({ tipo: "manual" as const, itens: [it] })),
   ];
-  const marcado = (itens: any[], canal: string) => itens.every((it) => Boolean((it.clipes_enviados || {})[canal]));
+  // "cumprido" = marcado ou bloqueado pela regra marca+canal (conta para ter todos os canais); "postado" = vídeo de verdade (não conta o bloqueado)
+  const cumprido = (itens: any[], canal: string) => canalCumprido(itens, regras, canal);
+  const postado = (itens: any[], canal: string) => canalPostado(itens, regras, canal);
   const totalCadastros = unidadesPeriodo.length;
-  const produtosComVideo = canaisAtivosClipes.length === 0 ? 0 : unidadesPeriodo.filter((u) => canaisAtivosClipes.every((c) => marcado(u.itens, c))).length;
+  const produtosComVideo = canaisAtivosClipes.length === 0 ? 0 : unidadesPeriodo.filter((u) => canaisAtivosClipes.every((c) => cumprido(u.itens, c))).length;
   // Vídeo feito = a unidade tem QUALQUER caixa marcada (algum canal ativo ou a Pasta)
   const caixasDeVideo = [...canaisAtivosClipes, PASTA];
   const videosFeitos = unidadesPeriodo.filter((u) => u.itens.some((it) => caixasDeVideo.some((c) => Boolean((it.clipes_enviados || {})[c])))).length;
-  const totalVideosPostados = unidadesPeriodo.reduce((soma, u) => soma + canaisAtivosClipes.filter((c) => marcado(u.itens, c)).length, 0);
+  const totalVideosPostados = unidadesPeriodo.reduce((soma, u) => soma + canaisAtivosClipes.filter((c) => postado(u.itens, c)).length, 0);
+
+  // Marca com vídeo proibido neste canal (regra das Configurações): caixa marcada e travada
+  const celulaBloqueada = (canal: string, chave: number) => (
+    <td key={chave} className="p-3 text-center" data-clipe-bloqueado={canal}>
+      <input type="checkbox" checked readOnly disabled title="Vídeo não é postado neste canal para esta marca (regra em Configurações)" className="w-4 h-4 accent-amber-600 rounded cursor-not-allowed opacity-70" />
+    </td>
+  );
 
   const celulaSituacao = (item: any) => (
     <select data-situacao={item.sku} value={item.situacao || ""} onChange={(e) => mudarSituacao(item, e.target.value as any)}
@@ -355,7 +403,7 @@ export default function VideosPage() {
                   <span className="text-slate-400">Mostrar por página:</span>
                   <select value={itensPorPaginaVideos} onChange={(e) => { setItensPorPaginaVideos(Number(e.target.value)); setPaginaAtualVideos(1); }}
                     className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1 text-white outline-none cursor-pointer font-bold">
-                    <option value={10}>10</option><option value={20}>20</option><option value={30}>30</option>
+                    <option value={10}>10</option><option value={20}>20</option><option value={50}>50</option><option value={0}>Todos</option>
                   </select>
                 </div>
                 <button onClick={() => setModalVideoAberto(true)} data-incluir-video
@@ -414,6 +462,7 @@ export default function VideosPage() {
                             </td>
                             <td className="p-3 text-center">{celulaSituacao(item)}</td>
                             {canaisAtivosClipes.map((canal, cIdx) => {
+                              if (grupoBloqueado(item.itensGrupo, regras, canal)) return celulaBloqueada(canal, cIdx);
                               const todosMarcadosGrupo = item.itensGrupo.every((it: any) => Boolean((it.clipes_enviados || {})[canal]));
                               return (
                                 <td key={cIdx} className="p-3 text-center">
@@ -449,7 +498,7 @@ export default function VideosPage() {
                               className="w-4 h-4 accent-emerald-600 rounded cursor-pointer" />
                           </td>
                           <td className="p-3 text-center">{celulaSituacao(item)}</td>
-                          {canaisAtivosClipes.map((canal, cIdx) => (
+                          {canaisAtivosClipes.map((canal, cIdx) => grupoBloqueado([itemManual], regras, canal) ? celulaBloqueada(canal, cIdx) : (
                             <td key={cIdx} className="p-3 text-center">
                               <input type="checkbox" checked={Boolean((itemManual.clipes_enviados || {})[canal])} data-clipe={canal}
                                 onChange={(e) => toggleClipeVideoManual(itemManual.sku, canal, e.target.checked)}
@@ -512,12 +561,12 @@ export default function VideosPage() {
               <div className="bg-slate-950 p-6 rounded-xl border border-slate-800 shadow">
                 <span className="text-xs font-bold text-slate-400 uppercase">Produtos com Vídeo</span>
                 <p className="text-3xl font-black text-purple-400 mt-2" data-produtos-com-video>{produtosComVideo}</p>
-                <span className="text-[10px] text-slate-500 mt-1 block">Com todos os canais ativos marcados</span>
+                <span className="text-[10px] text-slate-500 mt-1 block">Com todos os canais ativos marcados (canais proibidos para a marca contam como feitos)</span>
               </div>
               <div className="bg-slate-950 p-6 rounded-xl border border-slate-800 shadow">
                 <span className="text-xs font-bold text-slate-400 uppercase">Total Vídeos Postados</span>
                 <p className="text-3xl font-black text-indigo-400 mt-2" data-total-videos>{totalVideosPostados}</p>
-                <span className="text-[10px] text-slate-500 mt-1 block">Itens marcados nos canais ativos</span>
+                <span className="text-[10px] text-slate-500 mt-1 block">Itens marcados nos canais ativos (não conta os proibidos para a marca)</span>
               </div>
             </div>
           </div>
@@ -538,6 +587,63 @@ export default function VideosPage() {
                   <span className="text-xs font-bold text-white">{canal}</span>
                 </label>
               ))}
+            </div>
+
+            <div className="border-t border-slate-800 pt-6 space-y-4" data-config-regras>
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Marcas sem vídeo em certos canais</h3>
+                <p className="text-xs text-slate-400 mt-1">Escolha a marca e o canal em que ela não pode ter vídeo (ex.: FARM na Shopee). Nesse canal a caixa aparece sempre marcada e travada, o produto não fica pendente por causa dele e ele não entra na contagem de vídeos postados. Vale para toda a equipe e pode ser removido a qualquer momento.</p>
+              </div>
+              {erroRegras && <p data-erro-regras className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2">{erroRegras}</p>}
+              <div className="flex flex-col md:flex-row gap-3 md:items-end">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Marca</label>
+                  <select data-regra-marca value={novaMarca} onChange={(e) => setNovaMarca(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer min-w-[200px]">
+                    <option value="">Selecione…</option>
+                    {marcasDisponiveis(cadastrosRealizados, produtosVideosManual, regras).map((m) => <option key={m} value={m}>{m}</option>)}
+                    <option value="__outra">Outra marca (digitar)…</option>
+                  </select>
+                </div>
+                {novaMarca === "__outra" && (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase">Nome da marca</label>
+                    <input data-regra-marca-texto value={marcaDigitada} onChange={(e) => setMarcaDigitada(e.target.value)} placeholder="Ex.: FARM" className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none" />
+                  </div>
+                )}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase">Canal</label>
+                  <select data-regra-canal value={novoCanal} onChange={(e) => setNovoCanal(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer min-w-[200px]">
+                    <option value="">Selecione…</option>
+                    {canaisLista.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <button type="button" data-regra-adicionar onClick={adicionarRegraMarcaCanal}
+                  disabled={salvandoRegra || !novoCanal || !(novaMarca === "__outra" ? marcaDigitada.trim() : novaMarca)}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-5 py-2.5 rounded-xl text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                  {salvandoRegra ? "Salvando…" : "Adicionar regra"}
+                </button>
+              </div>
+              {regras.length === 0 ? (
+                <p data-regras-vazio className="text-xs text-slate-500">Nenhuma regra ainda.</p>
+              ) : (() => {
+                const pr = paginar(regras.length, pagRegras.pagina, pagRegras.tamanho);
+                return (
+                  <div className="space-y-2">
+                    <Paginacao total={regras.length} pagina={pagRegras.pagina} tamanho={pagRegras.tamanho} onPagina={pagRegras.setPagina} onTamanho={pagRegras.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="regras" />
+                    <div className="rounded-xl border border-slate-800 divide-y divide-slate-800/60 bg-slate-950">
+                      {regras.slice(pr.inicio, pr.fim).map((r) => (
+                        <div key={`${r.marca}|${r.canal}`} data-regra={`${r.marca}|${r.canal}`} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                          <span className="text-slate-200"><b className="text-white">{r.marca}</b> não tem vídeo em <b className="text-amber-300">{r.canal}</b> <span className="text-slate-500">(caixa sempre marcada)</span></span>
+                          <button type="button" data-regra-remover onClick={() => removerRegraMarcaCanal(r)} disabled={salvandoRegra} className="bg-rose-950/80 hover:bg-rose-900 text-rose-300 px-2.5 py-1 rounded text-[10px] font-bold cursor-pointer disabled:opacity-40">Remover</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              {regras.some((r) => !canaisAtivosClipes.some((c) => normalizarNomeCanal(c) === normalizarNomeCanal(r.canal))) && (
+                <p data-aviso-regra-inativa className="text-[11px] text-slate-500">Algumas regras são de canais que não estão marcados acima com clipes: elas só aparecem na tabela quando o canal estiver ativo.</p>
+              )}
             </div>
           </div>
         )}
