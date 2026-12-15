@@ -8,6 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
 import Navbar from "../components/Navbar";
 import EditarFichaTiny from "../components/EditarFichaTiny";
+import CorrigirProdutoTiny from "../components/CorrigirProdutoTiny";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
 import { descobrirLinhas } from "../../lib/estampa";
 import { conteudoPeloModelo } from "../../lib/comparacaoModelos";
@@ -35,7 +36,7 @@ const ROTULOS_OPCOES: { campo: keyof OpcoesCorrecao; nome: string; dica: string 
 const resumo = (t: string, n = 90) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
 
 export default function CorrecaoAnunciosPage() {
-  const [aba, setAba] = useState<"planilha" | "ficha">("planilha");
+  const [aba, setAba] = useState<"produto" | "planilha" | "ficha">("produto");
   const [planilha, setPlanilha] = useState<Planilha | null>(null);
   const [msg, setMsg] = useState("");
   const [opcoes, setOpcoes] = useState<OpcoesCorrecao>(OPCOES_PADRAO);
@@ -173,17 +174,18 @@ export default function CorrecaoAnunciosPage() {
         <div className="bg-[#131625] p-6 rounded-xl border border-gray-800">
           <h1 className="text-2xl font-bold">Correção de anúncios</h1>
           <p className="text-gray-400 text-sm mt-1">
-            Suba a planilha de produtos exportada do Tiny, escolha com qual produto da Padronização IA cada anúncio deve se parecer e baixe a planilha corrigida
-            para subir de volta no Tiny. Nada é salvo no app.
+            Corrija um produto direto no Tiny com a IA (textos e/ou fotos), ou suba a planilha de produtos exportada do Tiny e escolha com qual produto da Padronização IA
+            cada anúncio deve se parecer para baixar a planilha corrigida.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2" data-abas-correcao>
-          {([["planilha", "Planilha do Tiny"], ["ficha", "Editar ficha técnica (IA)"]] as const).map(([id, nome]) => (
+          {([["produto", "Corrigir produto no Tiny (IA)"], ["planilha", "Planilha do Tiny"], ["ficha", "Editar ficha técnica (IA)"]] as const).map(([id, nome]) => (
             <button key={id} type="button" data-aba-correcao={id} onClick={() => setAba(id)} className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer border ${aba === id ? "bg-purple-700 border-purple-500 text-white" : "bg-[#131625] border-gray-800 text-gray-300 hover:bg-gray-800"}`}>{nome}</button>
           ))}
         </div>
 
+        {aba === "produto" && <CorrigirProdutoTiny />}
         {aba === "ficha" && <EditarFichaTiny />}
 
         {aba === "planilha" && (<>

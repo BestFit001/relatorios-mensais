@@ -217,6 +217,21 @@ export default function GeradorImagensPage({ embutido = false, modo = "imagens",
       window.history.replaceState(null, "", window.location.pathname + (q.toString() ? "?" + q.toString() : ""));
     }
   }, []);
+  // Atalho vindo de outra tela (ex.: Correção de anúncios): /produtos?aba=imagens&produto=<id no catálogo> abre o produto já selecionado
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("produto");
+    if (!id) return;
+    (async () => {
+      const { data } = await supabase.from(TABELA_CATALOGO).select("id,marca").eq("id", id).maybeSingle();
+      q.delete("produto"); window.history.replaceState(null, "", window.location.pathname + (q.toString() ? "?" + q.toString() : ""));
+      if (!data) { setMsg("Não achei esse produto no catálogo para abrir."); return; }
+      const m = String((data as any).marca || MARCA_PADRAO);
+      await carregarMarcas(m);
+      escolherDepois.current = String((data as any).id);
+      if (marca.toLowerCase() !== m.toLowerCase()) setMarca(m); else await carregarModelos(m, true);
+    })();
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   async function escolherVideo(e: React.ChangeEvent<HTMLInputElement>) {
     const arq = e.target.files?.[0]; e.target.value = "";
     if (!arq) return;
