@@ -1,11 +1,17 @@
 "use client";
-import { acessoTotal } from "../../lib/perfis";
-import React, { useEffect, useMemo, useState } from "react";
+import { acessoTotal, veCanais } from "../../lib/perfis";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import Avatar from "../components/Avatar";
 import DatasComerciais from "./DatasComerciais";
+import FormularioEvento from "./FormularioEvento";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
+import { corpoEvento, diasDoPeriodo, eventosDoDia, podeEditarEvento, type EventoCal } from "../../lib/eventosCalendario";
+import { classificarTarefa, contarPorSituacao, ROTULO_SITUACAO, type AbaTarefa } from "../../lib/tarefasSituacao";
 import AcompanhamentoAnalitico, { type SubAnalitica } from "../components/AcompanhamentoAnalitico";
 import { calcularResumoCanais, TABELAS_RESUMO, type ResumoCanal } from "../../lib/resumoCanais";
 import {
@@ -31,7 +37,6 @@ import { CAMPO_CANAIS_ESTOQUE, canaisVisiveis as canaisEstoqueVisiveis } from ".
 // Tela inicial: canais de cada analista (números do Dashboard), notificações e tarefas do administrador
 // ---------------------------------------------------------------------------------------------
 
-const POR_PAGINA = 10;
 const DEV_ATENCAO = 5;     // % de devolução que gera aviso (mesmo padrão da aba Full)
 const DEV_CRITICO = 10;    // % a partir da qual o envio ao Full não é recomendado
 const DEV_AMOSTRA_MIN = 5; // vendas mínimas para a taxa ser considerada
@@ -92,8 +97,10 @@ export default function InicioPage() {
   const alternarOcultar = () => setOcultarInfo((v) => { const n = !v; try { localStorage.setItem("inicio_ocultar_info", n ? "1" : "0"); } catch { /* ignora */ } return n; });
 
   // Tarefas
-  const [aba, setAba] = useState<"andamento" | "concluidas" | "todos">("andamento");
-  const [pagina, setPagina] = useState(1);
+  // Lista de tarefas: Vencidos / No prazo / Concluído / Todos (abre em Vencidos; se não houver nenhum, em No prazo)
+  const [aba, setAba] = useState<AbaTarefa>("vencidos");
+  const abaEscolhida = useRef(false);
+  const pagTarefas = usePaginacao("inicio_tarefas", 10);
   const [filtroResp, setFiltroResp] = useState("TODOS");
   const [filtroNotif, setFiltroNotif] = useState<"todas" | "full" | "devolucao" | "tarefa" | "promocao" | "correcao" | "estoque">("todas");
   // Início = duas abas: Tarefas (agenda e ações) e Acompanhamento (avisos do Full/Devoluções/Vídeos + análises dos canais)
@@ -114,6 +121,12 @@ export default function InicioPage() {
   const [verMarcados, setVerMarcados] = useState(false);
   const [erroPromo, setErroPromo] = useState("");
   const [subAbaTarefas, setSubAbaTarefas] = useState<"lista" | "calendario">("lista");
+  // Eventos pessoais e férias no calendário (tabela home_eventos)
+  const [eventos, setEventos] = useState<EventoCal[]>([]);
+  const [eventosFaltam, setEventosFaltam] = useState(false);
+  const [formEvento, setFormEvento] = useState<EventoCal | null>(null);
+  const [salvandoEvento, setSalvandoEvento] = useState(false);
+  const [erroEvento, setErroEvento] = useState("");
   const [mesCal, setMesCal] = useState(() => agoraSP().data.slice(0, 7));   // YYYY-MM exibido no calendário
   const [diaSel, setDiaSel] = useState<string | null>(null);                  // dia aberto (lista completa)
   const [temPush, setTemPush] = useState(false);                              // este navegador recebe alertas com o sistema fechado
@@ -284,10 +297,15 @@ export default function InicioPage() {
     // trocas de data feitas pelos analistas (tarefa vencida); se a tabela ainda não existir, segue sem elas
     const ad = await supabase.from("home_tarefas_adiamentos").select("*").order("id");
     setAdiamentos(ad.error ? [] : ad.data || []);
+    // eventos e férias do calendário; se a tabela ainda não existir, o calendário segue só com as tarefas
+    const ev = await supabase.from("home_eventos").select("*").order("data_inicio");
+    setEventosFaltam(!!ev.error);
+    setEventos(ev.error ? [] : (ev.data || []).map((x: any) => ({ ...x, email: String(x.email || "").trim().toLowerCase(), data_inicio: String(x.data_inicio).slice(0, 10), data_fim: String(x.data_fim).slice(0, 10), hora: x.hora ? String(x.hora).slice(0, 5) : null })));
   };
 
   const isAdmin = acessoTotal(usuario?.perfil);
   const hoje = agoraSP(agora).data;
+  const usuarioCal = usuario ? { email: usuario.email, perfil: usuario.perfil } : null;
 
   // ---- Mês (mesma regra do Dashboard)
   const mesIso = useMemo(() => {
@@ -320,6 +338,11 @@ export default function InicioPage() {
 
   // canais vinculados ao usuário logado (calendário de datas comerciais: cada analista vê as datas dos canais dele)
   const meusCanaisNomes = useMemo(() => mapeamentos.filter((m: any) => String(m.email).trim().toLowerCase() === String(usuario?.email || "").trim().toLowerCase()).map((m: any) => String(m.canal)), [mapeamentos, usuario]);
+  // abas de canais, faturamento e metas: só admin, analista (ou quem tem canal atribuído); os demais ficam com Tarefas e Notificações
+  const podeVerCanais = veCanais(usuario?.perfil, meusCanaisNomes.length);
+  useEffect(() => {
+    if (usuario && !podeVerCanais && abaInicio !== "tarefas" && abaInicio !== "notificacoes") setAbaInicio("tarefas");
+  }, [usuario, podeVerCanais, abaInicio]);
   const emailAlvo = isAdmin ? (analistaFiltro === "TODOS" ? "" : analistaFiltro) : (usuario?.email || "");
   const canaisVisiveis: ResumoCanal[] = useMemo(() => {
     if (!usuario) return [];
@@ -360,25 +383,37 @@ export default function InicioPage() {
     return st.length > 0 && st.every((s) => s.concluida);
   };
 
-  // diária em fim de semana/feriado fica de folga: não é pendência nem concluída (só aparece em "Todas")
-  const qtdAndamento = minhasTarefas.filter((t: any) => !emFolga(t, hojeData) && !tarefaFeita(t)).length;
-  const qtdConcluidas = minhasTarefas.filter((t: any) => !emFolga(t, hojeData) && tarefaFeita(t)).length;
+  // Situação de cada tarefa para o usuário em foco: Vencidos (passou do prazo e não concluiu), No prazo (pendente dentro do prazo), Concluído.
+  // Diária em fim de semana/feriado fica de folga: não é pendência nem concluída (só aparece em "Todos").
+  const situacaoDe = (t: any) => classificarTarefa({ folga: emFolga(t, hojeData), feita: tarefaFeita(t), atrasada: estaAtrasada(t, hojeData, hojeInfo.hora) });
+  const contagem = contarPorSituacao(minhasTarefas.map(situacaoDe));
+  const qtdVencidos = contagem.vencidos, qtdNoPrazo = contagem.no_prazo, qtdConcluidas = contagem.concluidas;
+  const qtdAndamento = qtdVencidos + qtdNoPrazo;   // selo da aba "Tarefas" e do resumo: tudo o que ainda está pendente
+  // abre em Vencidos; sem nenhum vencido, em No prazo (só na primeira carga: depois vale a escolha da pessoa)
+  useEffect(() => {
+    if (carregando || abaEscolhida.current) return;
+    abaEscolhida.current = true;
+    if (qtdVencidos === 0 && qtdNoPrazo > 0) setAba("no_prazo");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregando, qtdVencidos, qtdNoPrazo]);
   const chaveVenc = (t: any) => {
     const v = vencimento(t, hojeData);
     return v.data ? `${v.data} ${v.hora || "23:59"}` : "9999-12-31 23:59";
   };
   const tarefasFiltradas = useMemo(() => {
-    const base = minhasTarefas.filter((t: any) => (aba === "andamento" ? !emFolga(t, hojeData) && !tarefaFeita(t) : aba === "concluidas" ? !emFolga(t, hojeData) && tarefaFeita(t) : true));
+    const base = minhasTarefas.filter((t: any) => {
+      const sit = situacaoDe(t);
+      return aba === "todos" ? true : aba === "vencidos" ? sit === "vencida" : aba === "no_prazo" ? sit === "no_prazo" : sit === "concluida";
+    });
     return base.slice().sort((a: any, b: any) => {
       const fa = tarefaFeita(a), fb = tarefaFeita(b);
       if (fa !== fb) return fa ? 1 : -1;
       return chaveVenc(a).localeCompare(chaveVenc(b)) || Number(a.id) - Number(b.id);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [minhasTarefas, aba, conclusoes, hojeData, emailRef]);
-  const totalPaginas = Math.max(1, Math.ceil(tarefasFiltradas.length / POR_PAGINA));
-  const paginaAtual = Math.min(pagina, totalPaginas);
-  const tarefasPagina = tarefasFiltradas.slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA);
+  }, [minhasTarefas, aba, conclusoes, hojeData, hojeInfo.hora, emailRef]);
+  const pgT = paginar(tarefasFiltradas.length, pagTarefas.pagina, pagTarefas.tamanho);
+  const tarefasPagina = tarefasFiltradas.slice(pgT.inicio, pgT.fim);
 
   // Marca/desmarca a conclusão de UM responsável na ocorrência vigente. O analista só mexe na própria; o admin em qualquer uma.
   const alternarConclusao = async (t: any, email: string) => {
@@ -618,6 +653,55 @@ export default function InicioPage() {
   };
   const rotuloPapel = (papel: string | null) => (papel === "renova" ? "renova hoje" : papel === "vence" ? "vence hoje" : papel === "diaria" ? "diária" : papel === "mensal" ? "mensal · 1º dia útil" : "entrega");
 
+  // ---- Eventos pessoais e férias (home_eventos): cada um cria e edita os próprios; o administrador mexe em qualquer um
+  const primeiroNome = (email: string) => nomeDoEmail(email).split(" ")[0];
+  const pessoasEvento = useMemo(() => {
+    const lista = analistas.map((a) => ({ email: a.email, nome: nomeDoEmail(a.email) }));
+    if (usuario && !lista.some((p) => p.email === usuario.email)) lista.unshift({ email: usuario.email, nome: nomeDoEmail(usuario.email) });
+    return lista;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analistas, usuario]);
+  const abrirNovoEvento = (tipo: "evento" | "ferias") => {
+    if (!usuario) return;
+    const dia = diaSel || hojeData;
+    // administrador com uma pessoa em foco cria para ela; sem foco, para si
+    const dono = isAdmin && emailRef ? emailRef : usuario.email;
+    setErroEvento(""); setFormEvento({ email: dono, tipo, titulo: "", descricao: "", data_inicio: dia, data_fim: dia, hora: null, criado_por: usuario.email });
+  };
+  const abrirEdicaoEvento = (e: EventoCal) => { if (podeEditarEvento(usuarioCal, e)) { setErroEvento(""); setFormEvento({ ...e }); } };
+  const salvarEvento = async (e: EventoCal) => {
+    if (!usuario) return;
+    const original = e.id ? eventos.find((x) => x.id === e.id) : undefined;
+    if (original && !podeEditarEvento(usuarioCal, original)) return setErroEvento("Você só pode editar os seus próprios eventos.");
+    // quem não é administrador só cria em nome próprio
+    const dono = isAdmin ? e.email : usuario.email;
+    const corpo = corpoEvento({ ...e, email: dono, criado_por: original?.criado_por || e.criado_por || usuario.email });
+    setSalvandoEvento(true); setErroEvento("");
+    const r = e.id
+      ? await supabase.from("home_eventos").update(corpo).eq("id", e.id).select().single()
+      : await supabase.from("home_eventos").insert(corpo).select().single();
+    setSalvandoEvento(false);
+    if (r.error || !r.data) {
+      return setErroEvento(`Não consegui salvar: ${r.error?.message || "sem resposta"}${/home_eventos|relation|does not exist/i.test(r.error?.message || "") ? " (rode o SQL 20261215140000_home_eventos.sql no Supabase)" : ""}`);
+    }
+    const salvo: EventoCal = { ...(r.data as any), email: String((r.data as any).email).trim().toLowerCase(), data_inicio: String((r.data as any).data_inicio).slice(0, 10), data_fim: String((r.data as any).data_fim).slice(0, 10), hora: (r.data as any).hora ? String((r.data as any).hora).slice(0, 5) : null };
+    setEventos((prev) => (e.id ? prev.map((x) => (x.id === e.id ? salvo : x)) : [...prev, salvo]));
+    setEventosFaltam(false); setFormEvento(null);
+    setMesCal(salvo.data_inicio.slice(0, 7)); setDiaSel(salvo.data_inicio);
+  };
+  const excluirEvento = async () => {
+    const e = formEvento;
+    if (!e?.id || !usuario) return;
+    const original = eventos.find((x) => x.id === e.id);
+    if (original && !podeEditarEvento(usuarioCal, original)) return setErroEvento("Você só pode excluir os seus próprios eventos.");
+    if (!confirm(e.tipo === "ferias" ? `Excluir as férias de ${primeiroNome(e.email)} (${dataBR(e.data_inicio)} a ${dataBR(e.data_fim)})?` : `Excluir o evento "${e.titulo}"?`)) return;
+    setSalvandoEvento(true); setErroEvento("");
+    const { error } = await supabase.from("home_eventos").delete().eq("id", e.id);
+    setSalvandoEvento(false);
+    if (error) return setErroEvento("Não consegui excluir: " + error.message);
+    setEventos((prev) => prev.filter((x) => x.id !== e.id)); setFormEvento(null);
+  };
+
   const renderCalendario = () => {
     const [ano, mes] = mesCal.split("-").map(Number);
     const primeiro = `${mesCal}-01`;
@@ -626,12 +710,16 @@ export default function InicioPage() {
     const semanas = Math.ceil((diaDaSemana(primeiro) + qtdDias) / 7);
     const dias = Array.from({ length: semanas * 7 }, (_, i) => addDias(inicioGrade, i));
     const doDiaSel = diaSel ? tarefasDoDia(diaSel) : [];
+    const eventosSel = diaSel ? eventosDoDia(eventos, diaSel, usuarioCal, emailRef) : [];
     return (
       <div data-calendario>
+        {eventosFaltam && <p data-eventos-faltam className="mb-3 text-[11px] text-amber-200 bg-amber-950/30 border border-amber-800/50 rounded-lg px-3 py-2">⚠️ Eventos e férias ainda não estão ativos no banco. Execute o SQL <strong>20261215140000_home_eventos.sql</strong> no Supabase.</p>}
         <div className="flex items-center justify-between mb-3">
           <button type="button" data-cal-anterior onClick={() => mudarMes(-1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">‹</button>
           <div className="text-sm font-black text-white capitalize" data-cal-titulo>{NOMES_MESES[mes - 1]} de {ano}</div>
           <div className="flex gap-2">
+            <button type="button" data-novo-evento onClick={() => abrirNovoEvento("evento")} className="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-cyan-800 bg-cyan-950/40 text-cyan-300 hover:text-white cursor-pointer">+ Evento</button>
+            <button type="button" data-novas-ferias onClick={() => abrirNovoEvento("ferias")} className="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-amber-800 bg-amber-950/40 text-amber-300 hover:text-white cursor-pointer">🏖️ Férias</button>
             <button type="button" onClick={() => { setMesCal(hojeData.slice(0, 7)); setDiaSel(hojeData); }} className="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">Hoje</button>
             <button type="button" data-cal-proximo onClick={() => mudarMes(1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 cursor-pointer">›</button>
           </div>
@@ -642,19 +730,29 @@ export default function InicioPage() {
         <div className="grid grid-cols-7 gap-1">
           {dias.map((dia) => {
             const lista = tarefasDoDia(dia);
+            const evs = eventosDoDia(eventos, dia, usuarioCal, emailRef);
+            const temFerias = evs.some((e) => e.tipo === "ferias");
             const foraDoMes = dia.slice(0, 7) !== mesCal;
             const ehHoje = dia === hojeData;
             const sel = dia === diaSel;
             const pendentes = lista.filter((x) => !tarefaFeitaEm(x.t, dia)).length;
             return (
-              <button key={dia} type="button" data-dia={dia} onClick={() => setDiaSel(sel ? null : dia)}
-                className={`text-left min-h-[5.5rem] rounded-lg border p-1.5 cursor-pointer transition-all overflow-hidden ${sel ? "border-indigo-400 bg-indigo-950/40" : ehHoje ? "border-cyan-600 bg-cyan-950/20" : "border-slate-800 bg-slate-950/60 hover:border-slate-600"} ${foraDoMes ? "opacity-40" : ""}`}>
+              <div key={dia} role="button" tabIndex={0} data-dia={dia} onClick={() => setDiaSel(sel ? null : dia)} onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setDiaSel(sel ? null : dia); } }}
+                className={`text-left min-h-[5.5rem] rounded-lg border p-1.5 cursor-pointer transition-all overflow-hidden ${sel ? "border-indigo-400 bg-indigo-950/40" : ehHoje ? "border-cyan-600 bg-cyan-950/20" : temFerias ? "border-amber-800/60 bg-amber-950/20 hover:border-amber-600" : "border-slate-800 bg-slate-950/60 hover:border-slate-600"} ${foraDoMes ? "opacity-40" : ""}`}>
                 <div className="flex items-center justify-between">
                   <span className={`text-[11px] font-black ${ehHoje ? "text-cyan-300" : "text-slate-300"}`}>{Number(dia.slice(8))}{nomeFeriado(dia) && <span data-feriado={dia} title={nomeFeriado(dia) || ""} className="ml-1 text-[8px] font-bold text-amber-400">feriado</span>}</span>
                   {lista.length > 0 && <span data-dia-total className={`text-[9px] font-bold px-1.5 rounded ${pendentes === 0 ? "bg-emerald-900/50 text-emerald-300" : dia < hojeData ? "bg-rose-900/50 text-rose-300" : "bg-amber-900/40 text-amber-300"}`}>{pendentes === 0 ? "✔" : pendentes}</span>}
                 </div>
                 <div className="mt-1 space-y-0.5">
-                  {lista.slice(0, 2).map(({ t }) => {
+                  {evs.slice(0, 2).map((e) => (
+                    <div key={`ev-${e.id}`} data-dia-evento={e.tipo} role={podeEditarEvento(usuarioCal, e) ? "button" : undefined}
+                      onClick={podeEditarEvento(usuarioCal, e) ? (ev) => { ev.stopPropagation(); abrirEdicaoEvento(e); } : undefined}
+                      className={`truncate text-[9px] leading-tight font-bold rounded px-1 ${e.tipo === "ferias" ? "bg-amber-900/40 text-amber-300" : "bg-cyan-900/40 text-cyan-300"} ${podeEditarEvento(usuarioCal, e) ? "hover:brightness-125" : ""}`}
+                      title={e.tipo === "ferias" ? `${nomeDoEmail(e.email)} de férias (${dataBR(e.data_inicio)} a ${dataBR(e.data_fim)})` : `${e.titulo}${podeEditarEvento(usuarioCal, e) ? " — clique para editar" : ""}`}>
+                      {e.tipo === "ferias" ? `🏖️ ${primeiroNome(e.email)}` : `${e.hora ? e.hora + " " : ""}${e.titulo}`}
+                    </div>
+                  ))}
+                  {lista.slice(0, Math.max(0, 2 - Math.min(evs.length, 2))).map(({ t }) => {
                     const feita = tarefaFeitaEm(t, dia);
                     return (
                       <div key={t.id} data-dia-item className={`truncate text-[9px] leading-tight ${feita ? "text-emerald-400/80 line-through" : dia < hojeData ? "text-rose-300" : "text-slate-300"}`} title={t.titulo}>
@@ -662,9 +760,9 @@ export default function InicioPage() {
                       </div>
                     );
                   })}
-                  {lista.length > 2 && <div className="text-[9px] text-slate-500 font-bold">+{lista.length - 2} mais</div>}
+                  {evs.length + lista.length > 2 && <div className="text-[9px] text-slate-500 font-bold">+{evs.length + lista.length - 2} mais</div>}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -673,12 +771,33 @@ export default function InicioPage() {
           <div data-dia-detalhe className="mt-4 border border-indigo-900/50 bg-slate-950/70 rounded-xl p-4">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-xs font-black text-indigo-300 uppercase tracking-wider">
-                {DIAS_SEMANA[diaDaSemana(diaSel)]}, {dataBR(diaSel)} — {doDiaSel.length} tarefa(s)
+                {DIAS_SEMANA[diaDaSemana(diaSel)]}, {dataBR(diaSel)} — {doDiaSel.length} tarefa(s){eventosSel.length > 0 ? ` · ${eventosSel.length} evento(s)` : ""}
               </h3>
-              <button type="button" onClick={() => setDiaSel(null)} className="text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer">✕ Fechar</button>
+              <div className="flex items-center gap-3">
+                <button type="button" data-evento-neste-dia onClick={() => abrirNovoEvento("evento")} className="text-[11px] font-bold text-cyan-300 hover:text-white cursor-pointer">+ Evento neste dia</button>
+                <button type="button" onClick={() => setDiaSel(null)} className="text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer">✕ Fechar</button>
+              </div>
             </div>
-            {doDiaSel.length === 0 && <p className="text-xs text-slate-500">Nenhuma tarefa neste dia.</p>}
+            {doDiaSel.length === 0 && eventosSel.length === 0 && <p className="text-xs text-slate-500">Nenhuma tarefa ou evento neste dia.</p>}
             <div className="space-y-2">
+              {eventosSel.map((e) => {
+                const pode = podeEditarEvento(usuarioCal, e);
+                return (
+                  <div key={`ev-${e.id}`} data-dia-evento-detalhe={e.tipo} className={`rounded-lg border p-3 ${e.tipo === "ferias" ? "border-amber-900/50 bg-amber-950/15" : "border-cyan-900/50 bg-cyan-950/15"}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-bold text-white">{e.tipo === "ferias" ? `🏖️ ${nomeDoEmail(e.email)} — férias` : `🗓️ ${e.titulo}`}</div>
+                      {pode && <button type="button" data-editar-evento onClick={() => abrirEdicaoEvento(e)} title={e.tipo === "ferias" ? "Editar férias" : "Editar evento"} className="text-slate-400 hover:text-cyan-300 text-sm cursor-pointer">✏️</button>}
+                    </div>
+                    {e.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line">{e.descricao}</div>}
+                    <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-slate-400">
+                      {e.tipo === "ferias"
+                        ? <span>{dataBR(e.data_inicio)} a {dataBR(e.data_fim)} · {diasDoPeriodo(e)} dia(s)</span>
+                        : <span>{e.data_fim !== e.data_inicio ? `${dataBR(e.data_inicio)} a ${dataBR(e.data_fim)}` : "Evento"}{e.hora ? ` · ${e.hora}` : ""}</span>}
+                      {e.tipo === "evento" && isAdmin && <span className="text-slate-500">de {nomeDoEmail(e.email)}</span>}
+                    </div>
+                  </div>
+                );
+              })}
               {doDiaSel.map(({ t, o }) => {
                 const feita = tarefaFeitaEm(t, diaSel);
                 const resp = statusPorResponsavel(t, conclusoes, diaSel);
@@ -710,16 +829,21 @@ export default function InicioPage() {
                 );
               })}
             </div>
-            <p className="text-[10px] text-slate-500 mt-3">Para marcar como concluída, use a aba “Lista”.</p>
+            <p className="text-[10px] text-slate-500 mt-3">Para marcar uma tarefa como concluída, use a aba “Lista”. Os eventos e as férias você mesmo edita pelo lápis (o administrador edita os de todos).</p>
           </div>
         ) : (
-          <p className="text-[10px] text-slate-500 mt-3">Clique em um dia para ver todas as tarefas dele por extenso.</p>
+          <p className="text-[10px] text-slate-500 mt-3">Clique em um dia para ver tudo dele por extenso, ou em um evento para editá-lo. Use “+ Evento” e “🏖️ Férias” para registrar os seus.</p>
+        )}
+        {formEvento && (
+          <FormularioEvento inicial={formEvento} admin={isAdmin} pessoas={pessoasEvento} salvando={salvandoEvento} erroServidor={erroEvento}
+            onSalvar={salvarEvento} onCancelar={() => { if (!salvandoEvento) setFormEvento(null); }} onExcluir={formEvento.id ? excluirEvento : undefined} />
         )}
       </div>
     );
   };
 
   if (!usuario) return null;
+
 
   return (
     <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
@@ -728,7 +852,7 @@ export default function InicioPage() {
           <div>
             <h1 className="text-2xl font-black text-white tracking-tight flex items-center gap-3"><Avatar email={usuario.email} tamanho={40} />Olá, {nomeDoEmail(usuario.email).split(" ")[0] || "bem-vindo"} 👋</h1>
             <p className="text-sm font-medium text-slate-400">
-              {isAdmin ? "Visão do administrador — todos os canais, notificações e tarefas." : "Seus canais, avisos e tarefas."}
+              {isAdmin ? "Visão do administrador — todos os canais, notificações e tarefas." : podeVerCanais ? "Seus canais, avisos e tarefas." : "Seus avisos e tarefas."}
             </p>
           </div>
           <Navbar />
@@ -742,7 +866,7 @@ export default function InicioPage() {
 
         {/* ABAS DO INÍCIO */}
         <div className="flex flex-wrap gap-x-0.5 mb-6 border-b border-slate-800" role="tablist" data-abas-inicio>
-          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["notificacoes", "🔔 Notificações", totalPendentes, "aviso(s)"], ["canais", "🧭 Canais e devoluções", null, ""], ["prejuizo", "⚠️ Vendas no prejuízo", null, ""], ["margem", "💰 Margem líquida", null, ""], ["vendas", "📈 Dashboard de vendas", null, ""], ["estoque", "📦 Estoque parado", null, ""], ["datas", "🗓️ Datas comerciais", null, ""]] as const).map(([k, nome, n, rot]) => (
+          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["notificacoes", "🔔 Notificações", totalPendentes, "aviso(s)"], ["canais", "🧭 Canais e devoluções", null, ""], ["prejuizo", "⚠️ Vendas no prejuízo", null, ""], ["margem", "💰 Margem líquida", null, ""], ["vendas", "📈 Dashboard de vendas", null, ""], ["estoque", "📦 Estoque parado", null, ""], ["datas", "🗓️ Datas comerciais", null, ""]] as const).filter(([k]) => podeVerCanais || k === "tarefas" || k === "notificacoes").map(([k, nome, n, rot]) => (
             <button key={k} type="button" role="tab" aria-selected={abaInicio === k} data-aba-inicio={k} onClick={() => setAbaInicio(k)}
               className={`px-2 py-2.5 text-xs font-black cursor-pointer border-b-2 -mb-px transition-colors flex items-center gap-1.5 whitespace-nowrap ${abaInicio === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>
               {nome}
@@ -752,7 +876,7 @@ export default function InicioPage() {
         </div>
 
         {/* FILTROS */}
-        {abaInicio !== "datas" && (
+        {abaInicio !== "datas" && (podeVerCanais || abaInicio === "notificacoes") && (
         <div className="flex flex-wrap items-center gap-3 mb-6">
           {(abaInicio === "tarefas" || abaInicio === "notificacoes") && (<>
           <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1" data-mes-notificacoes>
@@ -764,10 +888,10 @@ export default function InicioPage() {
           </div>
           <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Competência {mesBarra}</span>
           </>)}
-          <button onClick={alternarOcultar} title={ocultarInfo ? "Mostrar faturamento, metas e valores em R$" : "Esconder faturamento, metas e valores em R$"}
+          {podeVerCanais && <button onClick={alternarOcultar} title={ocultarInfo ? "Mostrar faturamento, metas e valores em R$" : "Esconder faturamento, metas e valores em R$"}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer border transition-all flex items-center gap-2 ${ocultarInfo ? "bg-slate-700 border-slate-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:text-white"}`}>
             <span aria-hidden>{ocultarInfo ? "🙈" : "👁️"}</span>{ocultarInfo ? "Mostrar informações" : "Ocultar informações"}
-          </button>
+          </button>}
           {isAdmin && (
             <>
               <select value={analistaFiltro} onChange={(e) => { setAnalistaFiltro(e.target.value); setFiltroNotif("todas"); }} className="bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs font-bold text-white outline-none cursor-pointer">
@@ -784,7 +908,7 @@ export default function InicioPage() {
 
         {abaInicio === "datas" && <DatasComerciais isAdmin={isAdmin} meuEmail={usuario?.email || ""} meusCanais={meusCanaisNomes} analistas={analistas} nomeDe={nomeDoEmail} />}
 
-        {abaInicio === "tarefas" && !ocultarInfo && (
+        {abaInicio === "tarefas" && !ocultarInfo && podeVerCanais && (
         <div data-dash-canais>
         {/* RESUMO */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
@@ -1039,7 +1163,7 @@ export default function InicioPage() {
                 <span className="text-[10px] text-amber-300" title="Clique no cadeado ao lado do endereço do site e libere as Notificações">🔕 Alertas bloqueados no navegador</span>
               )}
               {isAdmin && (
-                <select value={filtroResp} onChange={(e) => { setFiltroResp(e.target.value); setPagina(1); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
+                <select value={filtroResp} onChange={(e) => { setFiltroResp(e.target.value); pagTarefas.voltarAoInicio(); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
                   <option value="TODOS">Todos os responsáveis</option>
                   {analistas.map((a) => <option key={a.email} value={a.email}>{nomeDoEmail(a.email)}</option>)}
                 </select>
@@ -1055,13 +1179,16 @@ export default function InicioPage() {
             {subAbaTarefas === "calendario" && renderCalendario()}
             {subAbaTarefas === "lista" && (<>
             <div className="flex flex-wrap gap-2 mb-4">
-              {([["andamento", "Em andamento", qtdAndamento], ["concluidas", "Concluído", qtdConcluidas], ["todos", "Todos", minhasTarefas.length]] as const).map(([k, nome, n]) => (
-                <button key={k} onClick={() => { setAba(k); setPagina(1); }} className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-all ${aba === k ? (k === "concluidas" ? "bg-emerald-600 border-emerald-400 text-white" : "bg-indigo-600 border-indigo-400 text-white") : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>{nome} ({n})</button>
+              {([["vencidos", "Vencidos", qtdVencidos], ["no_prazo", "No prazo", qtdNoPrazo], ["concluidas", "Concluído", qtdConcluidas], ["todos", "Todos", minhasTarefas.length]] as const).map(([k, nome, n]) => (
+                <button key={k} data-aba-tarefas={k} onClick={() => { abaEscolhida.current = true; setAba(k); pagTarefas.voltarAoInicio(); }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border cursor-pointer transition-all ${aba === k ? (k === "concluidas" ? "bg-emerald-600 border-emerald-400 text-white" : k === "vencidos" ? "bg-rose-600 border-rose-400 text-white" : "bg-indigo-600 border-indigo-400 text-white") : "bg-slate-950 border-slate-700 text-slate-400 hover:text-white"}`}>
+                  {nome} <span data-contagem-tarefas={k} className={`ml-1 px-1.5 rounded ${aba === k ? "bg-black/25" : k === "vencidos" && n > 0 ? "bg-rose-950 text-rose-300" : "bg-slate-800"}`}>{n}</span>
+                </button>
               ))}
             </div>
 
             <div className="space-y-2">
-              {tarefasPagina.length === 0 && <p className="text-xs text-slate-500 py-6 text-center">{aba === "andamento" ? "Nenhuma tarefa em andamento." : aba === "concluidas" ? "Nenhuma tarefa concluída." : "Nenhuma tarefa."}</p>}
+              {tarefasPagina.length === 0 && <p data-tarefas-vazio className="text-xs text-slate-500 py-6 text-center">{ROTULO_SITUACAO[aba].vazio}</p>}
               {tarefasPagina.map((t: any) => {
                 const v = vencimento(t, hoje);
                 const cicl = ehCiclica(t);
@@ -1136,16 +1263,9 @@ export default function InicioPage() {
               })}
             </div>
 
-            {tarefasFiltradas.length > POR_PAGINA && (
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-slate-800">
-                <span className="text-[11px] text-slate-500">{(paginaAtual - 1) * POR_PAGINA + 1}–{Math.min(paginaAtual * POR_PAGINA, tarefasFiltradas.length)} de {tarefasFiltradas.length}</span>
-                <div className="flex items-center gap-1">
-                  <button disabled={paginaAtual <= 1} onClick={() => setPagina(paginaAtual - 1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 disabled:opacity-30 cursor-pointer">‹ Anterior</button>
-                  {Array.from({ length: totalPaginas }, (_, i) => i + 1).map((n) => (
-                    <button key={n} onClick={() => setPagina(n)} className={`w-8 h-8 rounded-lg text-xs font-bold border cursor-pointer ${n === paginaAtual ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-950 border-slate-700 text-slate-400"}`}>{n}</button>
-                  ))}
-                  <button disabled={paginaAtual >= totalPaginas} onClick={() => setPagina(paginaAtual + 1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 disabled:opacity-30 cursor-pointer">Próxima ›</button>
-                </div>
+            {tarefasFiltradas.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-slate-800">
+                <Paginacao total={tarefasFiltradas.length} pagina={pagTarefas.pagina} tamanho={pagTarefas.tamanho} onPagina={pagTarefas.setPagina} onTamanho={pagTarefas.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="tarefas" />
               </div>
             )}
             </>)}

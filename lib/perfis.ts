@@ -17,3 +17,9 @@ export const ehAdminGeral = (perfil?: string | null) => perfil === "admin";
 export const acessoTotal = (perfil?: string | null) => perfil === "admin" || perfil === "admin_area";
 export const nomeDoNivel = (perfil?: string | null) =>
   NIVEIS.find((n) => n.valor === perfil)?.nome || (perfil === "compras" ? "Operacional (antigo)" : perfil || "—");
+
+/**
+ * Quem vê as abas de canais da tela inicial (Canais e devoluções, Vendas no prejuízo, Margem líquida, Dashboard de vendas, Estoque parado e Datas comerciais)
+ * e os cartões de faturamento e meta: administradores e analistas. Outros níveis só enxergam se tiverem canal atribuído (aí há o que acompanhar).
+ */
+export const veCanais = (perfil?: string | null, qtdCanais = 0) => acessoTotal(perfil) || perfil === "analista" || qtdCanais > 0;
