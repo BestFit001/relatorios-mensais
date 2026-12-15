@@ -9,6 +9,7 @@ import * as XLSX from "xlsx";
 import Navbar from "../components/Navbar";
 import EditarFichaTiny from "../components/EditarFichaTiny";
 import CorrigirProdutoTiny from "../components/CorrigirProdutoTiny";
+import EnviarCorrecaoTiny from "../components/EnviarCorrecaoTiny";
 import ComparacaoModelos, { type EscolhaTela, type ModeloResumo, type PaiParaComparar } from "../components/ComparacaoModelos";
 import { descobrirLinhas } from "../../lib/estampa";
 import { conteudoPeloModelo } from "../../lib/comparacaoModelos";
@@ -244,6 +245,7 @@ export default function CorrecaoAnunciosPage() {
               <button type="button" data-corr-relatorio onClick={baixarRelatorio} className="bg-gray-700 hover:bg-gray-600 text-white px-5 py-2.5 rounded-lg text-sm cursor-pointer">Baixar relatório de alterações</button>
               <button type="button" data-corr-trocar onClick={escolherModelos} className="bg-gray-800 hover:bg-gray-700 text-gray-200 px-5 py-2.5 rounded-lg text-sm cursor-pointer">Refazer as escolhas</button>
             </div>
+            <EnviarCorrecaoTiny resultados={resultado.resultados} />
             <div className="space-y-2">
               {resultado.resultados.map((r) => (
                 <details key={r.chave} data-corr-anuncio={r.chave} className="bg-[#0d0f18] border border-gray-800 rounded-lg p-3">

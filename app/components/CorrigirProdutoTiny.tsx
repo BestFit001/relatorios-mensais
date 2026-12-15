@@ -128,6 +128,15 @@ export default function CorrigirProdutoTiny() {
 
   const diferencas = produto && proposta ? mudancas(produto.texto, proposta) : {};
 
+  // Sem IA: abre os campos marcados com o texto atual do Tiny para o analista corrigir à mão e enviar
+  function editarAMao() {
+    if (!produto || camposEscolhidos.length === 0) return;
+    const p: Partial<TextoProduto> = {};
+    camposEscolhidos.forEach((c) => { p[c] = produto.texto[c]; });
+    setProposta(p); setResultado(null);
+    setAviso({ ok: true, texto: "Edite os textos abaixo e clique em “Enviar ao Tiny”. Nada foi alterado no Tiny ainda." });
+  }
+
   async function enviar() {
     if (!produto || !proposta || enviando) return;
     const lista = Object.keys(diferencas) as CampoTexto[];
@@ -270,9 +279,12 @@ export default function CorrigirProdutoTiny() {
             )}
           </div>
           {comTexto && (
-            <button type="button" data-cp-gerar onClick={() => gerar(false)} disabled={!podeGerar || gerando} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
-              {gerando && !ajuste ? "A IA está corrigindo…" : proposta ? "✨ Gerar de novo do zero" : "✨ Gerar correção com IA"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" data-cp-gerar onClick={() => gerar(false)} disabled={!podeGerar || gerando} className={`${botao} bg-indigo-600 text-white hover:bg-indigo-500`}>
+                {gerando && !ajuste ? "A IA está corrigindo…" : proposta ? "✨ Gerar de novo do zero" : "✨ Gerar correção com IA"}
+              </button>
+              <button type="button" data-cp-a-mao onClick={editarAMao} disabled={!podeGerar || gerando} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>✏️ Editar à mão (sem IA)</button>
+            </div>
           )}
         </div>
 
@@ -301,6 +313,13 @@ export default function CorrigirProdutoTiny() {
               <button type="button" onClick={copiar} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Copiar textos</button>
               <button type="button" onClick={() => { setProposta(null); setResultado(null); }} className={`${botao} bg-slate-800 text-slate-400 hover:bg-slate-700`}>Descartar</button>
             </div>
+          </div>
+        )}
+        {comTexto && !proposta && (
+          <div className="bg-slate-900/90 rounded-2xl border border-dashed border-slate-700 p-4 space-y-2" data-cp-enviar-espera>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase">4. Revisar e enviar ao Tiny</label>
+            <p className="text-xs text-slate-400">Gere a correção com IA (ou edite à mão) no passo 3: o texto proposto aparece aqui para você revisar e o botão de envio é liberado. Nada vai ao Tiny sem o seu clique e a sua confirmação.</p>
+            <button type="button" data-cp-enviar-desabilitado disabled className={`${botao} bg-emerald-700 text-white`}>Enviar ao Tiny</button>
           </div>
         )}
         {resultado && resultado.naoGravou.length > 0 && <p data-cp-nao-gravou className="text-[11px] text-amber-300">O Tiny ainda não aceita alterar esses campos por API neste app: {resultado.naoGravou.join(", ")}. Use “Copiar textos” e cole no produto, no Tiny.</p>}
