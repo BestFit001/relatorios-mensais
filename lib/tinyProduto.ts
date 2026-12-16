@@ -3,7 +3,11 @@
 // O mapeamento dos campos segue a API 2 do Tiny e deve ser conferido na primeira chamada real (o retorno do Tiny aponta o campo com problema).
 
 /** Uma variação (filho) do produto: o SKU completo, a grade (Cor, Tamanho...) e o que muda de uma para outra. */
-export interface VariacaoTiny { sku: string; grade: Record<string, string>; preco: string; precoPromocional: string; gtin: string }
+export interface VariacaoTiny {
+  sku: string; grade: Record<string, string>; preco: string; precoPromocional: string; gtin: string;
+  /** Marca, peso e medidas da variação (se faltarem, valem os do pai). O Tiny não herda do pai: cada variação precisa ter os seus. */
+  marca?: string; peso?: string; altura?: string; largura?: string; comprimento?: string;
+}
 
 export interface FormTiny {
   /** SKU do produto (do pai, com 5 dígitos, quando tem variações). Vem do cadastro gerado em Novos Cadastros. */

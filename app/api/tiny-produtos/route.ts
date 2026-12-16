@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
+import { ajusteDaVariacao, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -272,6 +272,58 @@ export async function POST(req: Request) {
         await pausa(2100);
       }
       return json({ ok: resultados.every((x) => x.ok), resultados });
+    }
+
+    // ── marca, peso e medidas nas VARIAÇÕES (o Tiny não herda do pai): lê cada filho e corrige só o que falta; pode ser chamada de novo até restantes = 0 ──
+    if (acao === "completarFilhos") {
+      const f: FormTiny = { ...FORM_TINY_VAZIO, ...(c?.form || {}), variacoes: Array.isArray(c?.form?.variacoes) ? c.form.variacoes : [] };
+      if (!txtV(f.sku) || !f.variacoes.length) return json({ erro: "Informe o pai e as variações." }, 400);
+      const conhecidos = await idsConhecidos([f.sku, ...f.variacoes.map((v) => v.sku)]);
+      let idPai = conhecidos.get(f.sku.trim().toLowerCase()) || 0;
+      if (!idPai) { const a = await acharPorSku(f.sku); if (ehFalha(a)) return json(a, a.limite ? 429 : 422); idPai = a?.id || 0; }
+      if (!idPai) return json({ erro: `O pai ${f.sku} não existe no Tiny.` }, 404);
+      const rp = await chamarV3(`/produtos/${idPai}`, {}, repo);
+      if (!rp.ok) return json(falha(rp, "ler o produto pai"), rp.motivo === "limite" ? 429 : 422);
+      const filhasTiny: any[] = Array.isArray(rp.json?.variacoes) ? rp.json.variacoes : [];
+      const idDe = (sku: string) => { const x = filhasTiny.find((y) => txtV(y?.sku ?? y?.codigo).toLowerCase() === sku.trim().toLowerCase()); return Number(x?.id) || 0; };
+      let marcaId: number | null = Number(c?.marcaId) || null;
+      const marcas = Array.from(new Set(f.variacoes.map((v) => txtV(v.marca) || txtV(f.marca)).filter(Boolean)));
+      const idsMarca = new Map<string, number | null>();
+      if (!marcaId) for (const m of marcas) idsMarca.set(m, await marcaPorNome(m));
+      const avisos: string[] = [];
+      for (const [m, id] of idsMarca) if (!id) avisos.push(`Não achei a marca “${m}” no Tiny: as variações dela ficaram sem marca.`);
+      const confirmar = c?.confirmar === true;
+      const inicio = Date.now();
+      const atualizadas: string[] = [], certas: string[] = [], erros: string[] = [];
+      let restantes = 0, verificou = false;
+      const pendentes = f.variacoes.filter((v) => !(c?.feitas || []).includes(v.sku));
+      for (let i = 0; i < pendentes.length; i++) {
+        const v = pendentes[i];
+        if (Date.now() - inicio > 38000) { restantes = pendentes.length - i; break; }
+        const id = idDe(v.sku) || (await (async () => { const a = await acharPorSku(v.sku); return ehFalha(a) ? 0 : a?.id || 0; })());
+        if (!id) { erros.push(`${v.sku}: não achei a variação no Tiny`); continue; }
+        const lido = await chamarV3(`/produtos/${id}`, {}, repo);
+        if (!lido.ok) { if (lido.motivo === "limite") { restantes = pendentes.length - i; break; } erros.push(`${v.sku}: não consegui ler (${lido.mensagem || lido.motivo})`); continue; }
+        const mid = marcaId || idsMarca.get(txtV(v.marca) || txtV(f.marca)) || null;
+        const ajuste = ajusteDaVariacao(lido.json, v, f, mid);
+        if (!ajuste) { certas.push(v.sku); continue; }
+        if (!confirmar) { atualizadas.push(v.sku); continue; }   // simulação: só diz o que mudaria
+        const r = await chamarV3(`/produtos/${id}`, {}, repo, { metodo: "PUT", corpo: ajuste });
+        if (!r.ok) {
+          if (r.motivo === "sem_acesso" || r.motivo === "nao_conectado" || r.motivo === "venceu") return json(await falhaEscrita(r, "atualizar a variação"), 422);
+          if (r.motivo === "limite") { restantes = pendentes.length - i; break; }
+          erros.push(`${v.sku}: o Tiny recusou (${r.mensagem || "sem detalhe"})`); await pausa(2100); continue;
+        }
+        atualizadas.push(v.sku);
+        // na primeira variação alterada confere se o Tiny gravou; se não gravou, para (não adianta repetir nas outras)
+        if (!verificou) {
+          verificou = true; await pausa(800);
+          const depois = await chamarV3(`/produtos/${id}`, {}, repo);
+          if (depois.ok && ajusteDaVariacao(depois.json, v, f, mid)) { erros.push(`${v.sku}: o Tiny aceitou o envio, mas a marca/medidas da variação continuam diferentes. Confira no Tiny; as outras variações não foram alteradas.`); break; }
+        }
+        if (i < pendentes.length - 1) await pausa(2100);
+      }
+      return json({ ok: true, simulacao: !confirmar, id: idPai, variacoes: f.variacoes.length, atualizadas, jaCertas: certas, restantes, parcial: restantes > 0, avisos: [...avisos, ...erros] });
     }
 
     // ── quais SKUs já existem no Tiny (para a tela mostrar se dá para enviar fotos) ──

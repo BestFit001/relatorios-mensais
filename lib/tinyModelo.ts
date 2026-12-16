@@ -202,6 +202,44 @@ export function formDasLinhasTiny(pai: LinhaPlanilha, variacoes: LinhaPlanilha[]
     ncm: col(pai, "Classificação fiscal"), origem: col(pai, "Origem").slice(0, 1) || "0", gtin: col(pai, "GTIN/EAN"), cest: col(pai, "CEST"), marca: col(pai, "Marca"), categoria: col(pai, "Categoria"),
     descricaoComplementar: col(pai, "Descrição complementar"), peso, altura: col(pai, "Altura embalagem"), largura: col(pai, "Largura embalagem"), comprimento: col(pai, "Comprimento embalagem"),
     garantia: col(pai, "Garantia") || "30 dias", slug: col(pai, "Slug"), tituloSeo: col(pai, "Título SEO"), descricaoSeo: col(pai, "Descrição SEO"), palavrasChaveSeo: col(pai, "Palavras chave SEO"),
-    variacoes: variacoes.map((v) => ({ sku: col(v, "Código (SKU)"), grade: gradeDe(col(v, "Variações")), preco: col(v, "Preço"), precoPromocional: col(v, "Preço promocional"), gtin: col(v, "GTIN/EAN").replace(/\D/g, "") })).filter((v) => v.sku),
+    variacoes: variacoes.map((v) => ({
+      sku: col(v, "Código (SKU)"), grade: gradeDe(col(v, "Variações")), preco: col(v, "Preço"), precoPromocional: col(v, "Preço promocional"), gtin: col(v, "GTIN/EAN").replace(/\D/g, ""),
+      marca: col(v, "Marca") || col(pai, "Marca"), peso: col(v, "Peso bruto (Kg)") || col(v, "Peso líquido (Kg)") || peso,
+      altura: col(v, "Altura embalagem") || col(pai, "Altura embalagem"), largura: col(v, "Largura embalagem") || col(pai, "Largura embalagem"), comprimento: col(v, "Comprimento embalagem") || col(pai, "Comprimento embalagem"),
+    })).filter((v) => v.sku),
   };
+}
+
+
+/** Marca, peso e medidas que a variação deve ter no Tiny: os dela, ou os do pai quando ela não tem. */
+export function dadosDaVariacao(v: VariacaoTiny, f: FormTiny) {
+  const pick = (a: string | undefined, b: string) => (txt(a) !== "" ? a! : b);
+  return {
+    marca: txt(pick(v.marca, f.marca)), peso: num(pick(v.peso, f.peso)), altura: num(pick(v.altura, f.altura)),
+    largura: num(pick(v.largura, f.largura)), comprimento: num(pick(v.comprimento, f.comprimento)),
+  };
+}
+
+/**
+ * Compara a variação lida do Tiny (GET /produtos/{id}) com o que ela deve ter e devolve o corpo do PUT só com o que falta/difere
+ * (marca e/ou dimensões), ou null quando já está certa.
+ */
+export function ajusteDaVariacao(noTiny: any, v: VariacaoTiny, f: FormTiny, marcaId: number | null): Record<string, any> | null {
+  const d = dadosDaVariacao(v, f);
+  const igual = (a: any, b: number | undefined) => b === undefined || (Number.isFinite(Number(a)) && Math.abs(Number(a) - b) < 0.0005);
+  const o: Record<string, any> = {};
+  if (marcaId && Number(noTiny?.marca?.id) !== marcaId) o.marca = { id: marcaId };
+  const t = noTiny?.dimensoes || {};
+  const pesoOk = igual(t.pesoBruto, d.peso) && igual(t.pesoLiquido, d.peso);
+  const medidasOk = igual(t.altura, d.altura) && igual(t.largura, d.largura) && igual(t.comprimento, d.comprimento);
+  if (!pesoOk || !medidasOk) {
+    const dim: Record<string, any> = { quantidadeVolumes: 1 };
+    // mantém o que o Tiny já tem quando o cadastro não informa o campo
+    const put = (k: string, novo: number | undefined) => { const v2 = novo !== undefined ? novo : (Number.isFinite(Number(t[k])) && t[k] !== null && t[k] !== "" ? Number(t[k]) : undefined); if (v2 !== undefined) dim[k] = v2; };
+    if (d.peso !== undefined) { dim.pesoLiquido = d.peso; dim.pesoBruto = d.peso; } else { put("pesoLiquido", undefined); put("pesoBruto", undefined); }
+    put("altura", d.altura); put("largura", d.largura); put("comprimento", d.comprimento);
+    dim.embalagem = { tipo: Number(t.embalagem?.tipo) || 2 };
+    o.dimensoes = dim;
+  }
+  return Object.keys(o).length ? o : null;
 }
