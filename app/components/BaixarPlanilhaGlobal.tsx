@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { EVENTO_ABAS_EXTRAS, baixarPlanilhaDaTela, tabelasDaTela, temAbasExtras } from "../../lib/planilhaDaTela";
 
-const SEM_BOTAO = ["/login", "/admin", "/upload", "/agenda", "/gerador-imagens", "/correcao-anuncios", "/padronizacao", "/marketing", "/mapa-best", "/mapa-gca", "/calculadora"];
+const SEM_BOTAO = ["/login", "/admin", "/upload", "/agenda", "/gerador-imagens", "/correcao-anuncios", "/padronizacao", "/marketing", "/mapa-best", "/mapa-gca", "/calculadora", "/sugestoes"];
 
 export default function BaixarPlanilhaGlobal() {
   const caminho = usePathname() || "";

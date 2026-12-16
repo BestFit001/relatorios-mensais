@@ -14,7 +14,7 @@ import Avatar from "./Avatar";
 import { abrirEscolhaDeAvatar } from "./EscolherAvatar";
 import {
   BarChart3, CalendarDays, ChevronDown, Circle, Compass, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
-  RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
+  Lightbulb, RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 
 /** Ícone de cada seção do menu (o texto vem de lib/rotasMenu.ts). */
@@ -273,6 +273,12 @@ export default function Navbar() {
           <Link href="/inicio" title="Início" className="hub-item" data-ativo={pathname === "/inicio"}>
             <Home size={18} />
             {sidebarAberta && <span className="hub-rotulo">Início</span>}
+          </Link>
+
+          {/* SUGESTÕES PARA O APLICATIVO — liberado para todos os usuários logados */}
+          <Link href="/sugestoes" title="Sugestões para o aplicativo" className="hub-item" data-ativo={pathname === "/sugestoes"} data-menu-sugestoes>
+            <Lightbulb size={18} />
+            {sidebarAberta && <span className="hub-rotulo">Sugestões para o aplicativo</span>}
           </Link>
 
           {/* SEÇÕES (geradas a partir de lib/rotasMenu.ts: mesma lista do Painel Admin) */}
