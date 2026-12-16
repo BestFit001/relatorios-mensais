@@ -87,7 +87,8 @@ export default function CoberturaEstoque({
 }: {
   linhas: LinhaABC[]; dias: number; periodo: string; mes: string; colunasOcultas: string[]; onIrParaConfig: () => void;
 }) {
-  const [estoque, setEstoque] = useState<Map<string, number>>(new Map());
+  const [estoque, setEstoque] = useState<Map<string, number>>(new Map());   // disponível (saldo − reservado)
+  const [reservados, setReservados] = useState<Map<string, number>>(new Map());
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState("");
   const [retornos, setRetornos] = useState<Record<string, string>>({});
   const [retornosCarregados, setRetornosCarregados] = useState(false);
@@ -120,15 +121,19 @@ export default function CoberturaEstoque({
   const [padraoRegras, setPadraoRegras] = useState<{ sku: string; estoque: string }>({ sku: "", estoque: "" });
 
   const carregarEstoque = useCallback(async () => {
-    const r = await lerTodos("cadastros_base_tiny", "id, sku, estoque, atualizado_em");
-    const m = new Map<string, number>();
+    const r = await lerTodos("cadastros_base_tiny", "id, sku, estoque, estoque_reservado, atualizado_em");
+    const m = new Map<string, number>();      // disponível = saldo − reservado (é o que a cobertura usa)
+    const res = new Map<string, number>();    // reservado, só para mostrar
     let ultima = "";
     r.dados.forEach((x) => {
       const k = String(x.sku ?? "").trim();
       if (!k) return;
-      m.set(k, (m.get(k) || 0) + (Number(x.estoque) || 0));
+      const reservado = Number(x.estoque_reservado) || 0;
+      m.set(k, (m.get(k) || 0) + (Number(x.estoque) || 0) - reservado);
+      res.set(k, (res.get(k) || 0) + reservado);
       if (x.atualizado_em && String(x.atualizado_em) > ultima) ultima = String(x.atualizado_em);
     });
+    setReservados(res);
     setEstoque(m); setUltimaAtualizacao(ultima);
     return r.erro;
   }, []);
@@ -286,7 +291,7 @@ export default function CoberturaEstoque({
     if (comparacao.grandeRemocao && !confirmoRemocao) return;
     setEnviando(true); setAviso(null);
     const ts = new Date().toISOString();
-    const payload = leitura.registros.map((r) => ({ sku: r.sku, estoque: r.estoque, atualizado_em: ts }));
+    const payload = leitura.registros.map((r) => ({ sku: r.sku, estoque: r.estoque, estoque_reservado: 0, atualizado_em: ts }));   // a planilha não traz reservado
     // 1) grava tudo (se algo falhar aqui, nada foi apagado); 2) remove quem não veio na planilha nova
     for (let i = 0; i < payload.length; i += 500) {
       const { error } = await supabase.from("cadastros_base_tiny").upsert(payload.slice(i, i + 500), { onConflict: "sku" });
@@ -335,7 +340,7 @@ export default function CoberturaEstoque({
         </td>
       );
       case "media_diaria": return <td key={id} data-col="media_diaria" className="py-2 px-3 text-right text-slate-300">{n2(d.mediaDiaria)}</td>;
-      case "estoque": return <td key={id} data-col="estoque" className={`py-2 px-3 text-right font-bold ${d.temCadastro ? "text-slate-100" : "text-slate-600"}`} title={d.temCadastro ? "" : "SKU não encontrado na base do Tiny"}>{d.estoque}</td>;
+      case "estoque": return <td key={id} data-col="estoque" className={`py-2 px-3 text-right font-bold ${d.temCadastro ? "text-slate-100" : "text-slate-600"}`} title={d.temCadastro ? ((reservados.get(d.skuNorm) || 0) > 0 ? `Disponível = saldo ${d.estoque + (reservados.get(d.skuNorm) || 0)} − reservado ${reservados.get(d.skuNorm)}` : "Disponível (sem reservado)") : "SKU não encontrado na base do Tiny"}>{d.estoque}</td>;
       case "cobertura_dias": return (
         <td key={id} data-col="cobertura_dias" className="py-2 px-3 text-right text-slate-200 whitespace-nowrap">
           {Number.isFinite(d.coberturaDias) ? <><span className={`inline-block w-2 h-2 rounded-full mr-1.5 ${SEMAFORO[corCoberturaDias(d.coberturaDias)]}`} />{n1(d.coberturaDias)}</> : "—"}
@@ -385,7 +390,7 @@ export default function CoberturaEstoque({
         )}
         <div className="bg-slate-900/90 p-4 rounded-2xl border border-rose-500/30"><span className="text-[10px] font-bold text-rose-400 uppercase">Sugestão de compra</span><h3 className="text-xl font-black text-rose-400" data-total-sugestoes>{totais.sugestoes} SKUs</h3></div>
         <div className="bg-slate-900/90 p-4 rounded-2xl border border-amber-500/30"><span className="text-[10px] font-bold text-amber-300 uppercase">Validar (não é curva A)</span><h3 className="text-xl font-black text-amber-300">{totais.validar} SKUs</h3></div>
-        <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800"><span className="text-[10px] font-bold text-slate-400 uppercase">Estoque (Tiny)</span><h3 className="text-xl font-black text-white">{estoque.size} SKUs</h3>
+        <div className="bg-slate-900/90 p-4 rounded-2xl border border-slate-800"><span className="text-[10px] font-bold text-slate-400 uppercase" title="Saldo do Tiny menos o reservado">Estoque disponível (Tiny)</span><h3 className="text-xl font-black text-white">{estoque.size} SKUs</h3>
           <p className="text-[9px] text-slate-500">{ultimaAtualizacao ? "atualizado " + new Date(ultimaAtualizacao).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "sem data"}</p></div>
       </div>
 
@@ -468,7 +473,7 @@ export default function CoberturaEstoque({
         <div className="bg-slate-900/90 p-5 rounded-2xl border border-indigo-500/30 space-y-4" data-upload-painel>
           <div>
             <h3 className="font-black text-white text-sm">Subir estoque do Tiny</h3>
-            <p className="text-[11px] text-emerald-300" data-aviso-estoque-auto>O estoque da Best Fit já chega sozinho do Tiny (Mapa Best, de hora em hora, das 8h às 20h). Esta planilha só serve como plano B e substitui o que está na base.</p>
+            <p className="text-[11px] text-emerald-300" data-aviso-estoque-auto>O estoque da Best Fit já chega sozinho do Tiny (Mapa Best, de hora em hora, das 8h às 20h) e a cobertura usa o disponível: saldo menos o reservado. Esta planilha só serve como plano B e substitui o que está na base.</p>
             <p className="text-[11px] text-slate-400">Só o SKU e a quantidade são guardados. Você escolhe as colunas. <strong className="text-amber-300">O estoque da Sede é substituído por completo</strong> (o Fulfillment e o Mapa de Cadastros usam essa mesma base).</p>
           </div>
           <input type="file" accept=".xls,.xlsx,.csv" data-upload-arquivo onChange={(e) => { escolherArquivo(e.target.files?.[0]); e.target.value = ""; }}

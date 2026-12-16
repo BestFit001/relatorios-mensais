@@ -118,7 +118,7 @@ export default function ConfigMapaCadastros({
       }
 
       const ts = new Date().toISOString();
-      const erro = await gravarEmLotes("cadastros_base_tiny", leitura.registros.map((r) => ({ sku: r.sku, estoque: r.estoque, atualizado_em: ts })), { onConflict: "sku" });
+      const erro = await gravarEmLotes("cadastros_base_tiny", leitura.registros.map((r) => ({ sku: r.sku, estoque: r.estoque, estoque_reservado: 0, atualizado_em: ts })), { onConflict: "sku" });
       if (erro) return terminar("erro", "Falhou ao gravar a base do Tiny (nada foi apagado): " + erro);
       for (let i = 0; i < idsRemover.length; i += 200) {   // só depois de gravar tudo
         const del = await supabase.from("cadastros_base_tiny").delete().in("id", idsRemover.slice(i, i + 200));

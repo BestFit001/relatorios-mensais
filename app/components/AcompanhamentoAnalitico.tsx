@@ -78,7 +78,7 @@ export default function AcompanhamentoAnalitico({ sub, canaisPermitidos, ocultar
           buscarTudo("plp_pedidos", "id, numero_pedido, canal, modalidade, valor_frete"),
           buscarTudo("tarifas_site", "id, id_pedido, valor_tarifa"),
           buscarTudo("config_regras_canais", "id, canal, col_pdv, col_quantidade, formula_excel"),
-          buscarTudo("cadastros_base_tiny", "id, sku, estoque"),
+          buscarTudo("cadastros_base_tiny", "id, sku, estoque, estoque_reservado"),
           buscarTudo("status_skus_catalogo", "id, sku, status"),
           // lançamentos de ADS (aba Ads): se falhar, só o bloco de ADS avisa; o resto do painel segue
           buscarTudo("ads_campanhas_lancamentos", "id, canal, mes_referencia, sku, unidades_vendidas, investimento, retorno_bruto").catch(() => null),

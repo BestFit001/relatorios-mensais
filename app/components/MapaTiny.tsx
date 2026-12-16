@@ -93,7 +93,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   const chamar = useCallback(async (corpo: any) => {
     const r = await fetch("/api/tiny-gca", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, conta, email: emailLogado() }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok && !j?.limite) { const e: any = new Error(j?.erro || `Erro ${r.status}`); e.reconectar = !!j?.reconectar; throw e; }
+    if (!r.ok && !j?.limite) { const e: any = new Error(j?.erro || `Erro ${r.status}`); e.reconectar = !!j?.reconectar; e.status = r.status; throw e; }
     return j;
   }, [conta]);
 
@@ -287,8 +287,15 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
     const tarefa = iniciarTarefa(`Lendo o estoque da ${info.nome}`, "Consultando o Tiny…");
     let feitos = 0, antesDe: string | undefined;
     try {
+      let tempoEsgotado = 0;
       for (;;) {
-        const r: any = await chamar({ acao: "estoque", antesDe });
+        let r: any;
+        try { r = await chamar({ acao: "estoque", antesDe }); tempoEsgotado = 0; }
+        catch (e: any) {
+          // 502/503/504 = o servidor demorou (Tiny lento) e cortou a rodada; o que já foi lido ficou gravado, então só tenta de novo
+          if ([502, 503, 504].includes(e?.status) && ++tempoEsgotado <= 3) { atualizarTarefa(tarefa, { detalhe: `O servidor demorou para responder; tentando de novo (${tempoEsgotado}/3)` }); await dormir(3000); continue; }
+          throw e;
+        }
         feitos += r.feitos || 0;
         if (r.limite) { for (let s = Number(r.esperarS) || 60; s > 0 && !cancelar.current; s--) { atualizarTarefa(tarefa, { detalhe: `O Tiny pediu uma pausa; retomando em ${s}s` }); await dormir(1000); } if (cancelar.current) break; continue; }
         antesDe = r.antesDe;

@@ -133,7 +133,7 @@ function detalhesDoErro(corpo: any): string {
   const lista: any[] = Array.isArray(corpo?.detalhes) ? corpo.detalhes : Array.isArray(corpo?.errors) ? corpo.errors : Array.isArray(corpo?.erros) ? corpo.erros : [];
   return lista.map((d) => (typeof d === "string" ? d : [d?.campo ?? d?.field ?? d?.path, d?.mensagem ?? d?.message].filter(Boolean).join(": "))).filter(Boolean).slice(0, 6).join(" | ");
 }
-export interface InitV3 { metodo?: "GET" | "POST" | "PUT" | "DELETE"; corpo?: unknown }
+export interface InitV3 { metodo?: "GET" | "POST" | "PUT" | "DELETE"; corpo?: unknown; /** tempo máximo de espera por esta chamada (padrão 25 s) */ timeoutMs?: number }
 export async function chamarV3(caminho: string, consulta: Record<string, string | number> = {}, repo: Repositorio = repositorioPadrao, init: InitV3 = {}): Promise<RespostaV3> {
   let t = await tokenDeAcesso(repo);
   const metodo = init.metodo || "GET";
@@ -142,7 +142,7 @@ export async function chamarV3(caminho: string, consulta: Record<string, string 
     const q = new URLSearchParams(Object.entries(consulta).map(([k, v]) => [k, String(v)]));
     const headers: Record<string, string> = { Authorization: `Bearer ${t.token}`, Accept: "application/json" };
     if (init.corpo !== undefined) headers["Content-Type"] = "application/json";
-    const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { method: metodo, headers, body: init.corpo !== undefined ? JSON.stringify(init.corpo) : undefined, signal: AbortSignal.timeout(25000) });
+    const r = await fetch(`${API_V3}${caminho}${q.toString() ? "?" + q.toString() : ""}`, { method: metodo, headers, body: init.corpo !== undefined ? JSON.stringify(init.corpo) : undefined, signal: AbortSignal.timeout(init.timeoutMs ?? 25000) });
     if (r.status === 401 && tentativa === 0) { t = await tokenDeAcesso(repo, true, t.token); continue; }
     // 401 depois de renovar o token = o aplicativo não tem permissão para esse módulo (não é conexão vencida)
     if (r.status === 401) {

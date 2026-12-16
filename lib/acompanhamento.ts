@@ -507,9 +507,10 @@ export function analisarEstoqueParado(e: EntradaEstoqueParado): { skus: SkuParad
 }
 
 /** Estoque do Tiny somado por SKU normalizado (mesma regra da Cobertura de Estoque). */
-export function mapaEstoque(linhas: { sku: any; estoque: any }[]): Map<string, number> {
+/** Estoque DISPONÍVEL por SKU: saldo do Tiny menos o reservado (pedidos já separados). Sem a coluna de reservado, vale o saldo. */
+export function mapaEstoque(linhas: { sku: any; estoque: any; estoque_reservado?: any }[]): Map<string, number> {
   const m = new Map<string, number>();
-  for (const x of linhas || []) { const k = normalizarSkuLinha(x.sku); if (k) m.set(k, (m.get(k) || 0) + (Number(x.estoque) || 0)); }
+  for (const x of linhas || []) { const k = normalizarSkuLinha(x.sku); if (k) m.set(k, (m.get(k) || 0) + (Number(x.estoque) || 0) - (Number(x.estoque_reservado) || 0)); }
   return m;
 }
 

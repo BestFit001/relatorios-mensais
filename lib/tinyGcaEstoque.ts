@@ -12,6 +12,8 @@ import { normalizarSkuEstoque } from "./cobertura";
 const LOTE = 10;
 const ESPACO_MS = 2100;   // limite do plano: 30 leituras por minuto
 const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/** A função do servidor morre em 60 s (erro 504). Uma chamada lenta ao Tiny não pode passar de "orçamento + 10 s": o tempo de espera dela encolhe junto. */
+const prazoDaChamada = (inicio: number, orcamentoMs: number) => Math.max(5000, Math.min(25000, inicio + orcamentoMs + 10000 - Date.now()));
 export type ResultadoEstoque = { ok: true; feitos: number; restantes: number; antesDe: string; espelhados?: number } | { ok: false; motivo: string; mensagem?: string; esperarS?: number; feitos: number };
 
 const POR_PAGINA_LOTE = 100;
@@ -40,7 +42,7 @@ async function lerEmLote(conta: ContaTiny, antesDe: string, inicio: number, orca
   if (estado.fim) return { ok: true, lidos: 0, fim: true };
   let lidos = 0;
   while (Date.now() - inicio < orcamentoMs) {
-    const r = await chamarV3("/estoque", { limit: POR_PAGINA_LOTE, offset: estado.offset }, repo);
+    const r = await chamarV3("/estoque", { limit: POR_PAGINA_LOTE, offset: estado.offset }, repo, { timeoutMs: prazoDaChamada(inicio, orcamentoMs) });
     await pausa(ESPACO_MS);
     if (!r.ok) {
       if (r.motivo === "limite" || r.motivo === "nao_conectado" || r.motivo === "venceu" || r.motivo === "sem_acesso") return { ok: false, motivo: r.motivo, mensagem: r.mensagem, esperarS: r.esperarS, lidos };
@@ -72,15 +74,18 @@ async function lerEmLote(conta: ContaTiny, antesDe: string, inicio: number, orca
   return { ok: true, lidos, fim: false };
 }
 
-/** Linhas (sku, saldo) -> uma por SKU normalizado, somando repetidos (como a planilha de estoque). */
-export function agruparParaBase(linhas: { sku: any; estoque_saldo: any }[]): { sku: string; estoque: number }[] {
-  const m = new Map<string, number>();
+/** Linhas (sku, saldo, reservado) -> uma por SKU normalizado, somando repetidos (como a planilha de estoque). */
+export function agruparParaBase(linhas: { sku: any; estoque_saldo: any; estoque_reservado?: any }[]): { sku: string; estoque: number; estoque_reservado: number }[] {
+  const m = new Map<string, { estoque: number; estoque_reservado: number }>();
   for (const l of linhas) {
     const sku = normalizarSkuEstoque(l.sku);
     if (!sku || sku === "semsku" || sku.length > 40) continue;
-    m.set(sku, (m.get(sku) || 0) + (Number(l.estoque_saldo) || 0));   // produto sem estoque cadastrado no Tiny (saldo vazio) = 0
+    const a = m.get(sku) || { estoque: 0, estoque_reservado: 0 };
+    a.estoque += Number(l.estoque_saldo) || 0;   // produto sem estoque cadastrado no Tiny (saldo vazio) = 0
+    a.estoque_reservado += Number(l.estoque_reservado) || 0;
+    m.set(sku, a);
   }
-  return Array.from(m, ([sku, estoque]) => ({ sku, estoque }));
+  return Array.from(m, ([sku, v]) => ({ sku, ...v }));
 }
 
 /**
@@ -93,7 +98,7 @@ async function espelharNaBase(conta: ContaTiny, desde: string): Promise<number> 
   try {
     const sb = supabaseServidor(); const lidos: any[] = [];
     for (let de = 0; ; de += 1000) {
-      const { data, error } = await sb.from(CONTAS[conta].tabelas.produtos).select("sku,estoque_saldo").eq("situacao", "A").or("tipo_variacao.is.null,tipo_variacao.neq.P").gte("estoque_em", desde).order("id").range(de, de + 999);
+      const { data, error } = await sb.from(CONTAS[conta].tabelas.produtos).select("sku,estoque_saldo,estoque_reservado").eq("situacao", "A").or("tipo_variacao.is.null,tipo_variacao.neq.P").gte("estoque_em", desde).order("id").range(de, de + 999);
       if (error) return 0;
       lidos.push(...(data as any[] || []));
       if ((data?.length ?? 0) < 1000) break;
@@ -130,7 +135,7 @@ async function lerEstoques(orcamentoMs: number, antesDeInformado?: string, conta
     if (!data?.length) break;
     for (const { id } of data as any[]) {
       if (Date.now() - inicio >= orcamentoMs) break;
-      const r = await chamarV3(`/estoque/${id}`, {}, repo);
+      const r = await chamarV3(`/estoque/${id}`, {}, repo, { timeoutMs: prazoDaChamada(inicio, orcamentoMs) });
       await pausa(ESPACO_MS);
       if (!r.ok && r.status === 404) { await sb.from(tabela).update({ estoque_saldo: null, estoque_reservado: null, estoque_em: new Date().toISOString() }).eq("id", id); feitos++; continue; }   // produto sem estoque cadastrado
       if (!r.ok) return { ok: false, motivo: r.motivo, mensagem: r.mensagem, esperarS: r.esperarS, feitos };

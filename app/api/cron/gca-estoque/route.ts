@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   if (a !== "ok") return NextResponse.json({ erro: "Negado." }, { status: 401 });
   try {
     const inicioDaHora = new Date(Math.floor(Date.now() / 3600e3) * 3600e3).toISOString();
-    const r = await atualizarEstoques(40000, inicioDaHora, contaDe(new URL(req.url).searchParams.get("conta")));
+    const r = await atualizarEstoques(35000, inicioDaHora, contaDe(new URL(req.url).searchParams.get("conta")));
     return NextResponse.json(r.ok ? { ok: true, feitos: r.feitos } : { ok: false, motivo: r.motivo, feitos: r.feitos }, { status: r.ok ? 200 : r.motivo === "limite" ? 429 : 502 });
   } catch {
     return NextResponse.json({ ok: false, motivo: "falha" }, { status: 500 });

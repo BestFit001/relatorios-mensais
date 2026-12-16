@@ -127,7 +127,7 @@ export async function POST(req: Request) {
     // Estoque: lê o saldo dos produtos ainda não lidos nesta rodada ("antesDe" é devolvido na 1ª chamada e reenviado nas seguintes).
     if (acao === "estoque") {
       const antesDe = /^\d{4}-\d{2}-\d{2}T/.test(String(c?.antesDe || "")) ? String(c.antesDe) : undefined;
-      const r = await atualizarEstoques(40000, antesDe, conta);
+      const r = await atualizarEstoques(35000, antesDe, conta);
       if (r.ok) return json(r);
       if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60, feitos: r.feitos });
       if (r.motivo === "nao_conectado" || r.motivo === "venceu") return json({ erro: r.motivo === "venceu" ? `A conexão com a ${info.nome} venceu. Clique em “Reconectar”.` : `O app ainda não está conectado à ${info.nome}.`, reconectar: true }, 401);
