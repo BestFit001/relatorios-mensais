@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../lib/supabase";
 import Navbar from "../../components/Navbar";
 import AfiliadosAds from "../../ads/AfiliadosAds";
+import AfiliadosPeriodo from "../../ads/AfiliadosPeriodo";
 import { slugCanal } from "../../../lib/adsImportDb";
 
 const mesAtualBR = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
@@ -17,6 +18,7 @@ export default function AfiliadosCanal() {
   const [canal, setCanal] = useState<string | null>(null);
   const [naoAchou, setNaoAchou] = useState(false);
   const [mes, setMes] = useState<string>(mesAtualBR());
+  const [aba, setAba] = useState<"mes" | "periodo">("mes");
   const meses = useMemo(() => MESES, []);
 
   useEffect(() => {
@@ -48,7 +50,16 @@ export default function AfiliadosCanal() {
             Não encontrei esse canal. Escolha um canal no menu Relatórios &gt; Afiliados (ou veja quais canais aparecem em Afiliados &gt; Configurações).
           </div>
         )}
-        {canal && <AfiliadosAds key={canal} canal={canal} mes={mes} setMes={setMes} meses={meses} />}
+        {canal && (
+          <div className="flex gap-2 mb-6" data-afil-abas>
+            {([["mes", "📆 Por mês"], ["periodo", "📅 Por período"]] as const).map(([id, rotulo]) => (
+              <button key={id} type="button" data-afil-aba={id} onClick={() => setAba(id)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ${aba === id ? "bg-purple-600 border-purple-400 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500"}`}>{rotulo}</button>
+            ))}
+          </div>
+        )}
+        {canal && aba === "mes" && <AfiliadosAds key={canal} canal={canal} mes={mes} setMes={setMes} meses={meses} />}
+        {canal && aba === "periodo" && <AfiliadosPeriodo key={canal} canal={canal} />}
       </div>
     </div>
   );

@@ -7,13 +7,13 @@ import type { LiqX, VendasAfiliadosMes } from "./afiliados";
 import { herdarConfigDosCanais } from "./canalBase";
 
 const MESES_NOMES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-const normSku = (valor: any): string => {
+export const normSku = (valor: any): string => {
   if (valor === null || valor === undefined) return "";
   let s = String(valor).trim().replace(/^['"]/, "").replace(/['"]$/, "").trim();
   if (s.endsWith(".0")) s = s.substring(0, s.length - 2);
   return s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 };
-const normPedido = (v: any): string => String(v ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "").toLowerCase();
+export const normPedido = (v: any): string => String(v ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "").toLowerCase();
 const normTexto = (v: any): string => String(v ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 const num = (v: any): number => {
   if (typeof v === "number") return isNaN(v) ? 0 : v;
@@ -36,7 +36,7 @@ async function lerTudo(supabase: any, tabela: string, colunas: string, filtros: 
   }
   return todos;
 }
-async function lerPorLista(supabase: any, tabela: string, colunas: string, coluna: string, valores: string[]): Promise<any[]> {
+export async function lerPorLista(supabase: any, tabela: string, colunas: string, coluna: string, valores: string[]): Promise<any[]> {
   const out: any[] = [];
   for (let i = 0; i < valores.length; i += 150) {
     const { data, error } = await supabase.from(tabela).select(colunas).in(coluna, valores.slice(i, i + 150));
@@ -46,14 +46,14 @@ async function lerPorLista(supabase: any, tabela: string, colunas: string, colun
   return out;
 }
 
+/** Uma linha por pedido + SKU: unidades e valor vendidos + o resultado do dashboard (repasse, custo, frete, devoluções). */
+export type LinhaPedidoSku = LiqX & { u: number; r: number };
+
 /**
- * Devolve as vendas do mês com o resultado do dashboard em cada produto (campo x), ou null se não der para calcular
- * (mês lido antes de a planilha guardar os pedidos, vendas do canal ainda não gravadas, ou erro de leitura).
+ * Resultado do dashboard de cada pedido + SKU do mês (chave "pedido|sku", pedido e SKU normalizados), ou null se não der para calcular
+ * (vendas do canal ainda não gravadas para o mês, ou erro de leitura).
  */
-export async function calcularLiquidoAfiliados(supabase: any, canal: string, mes: string, dados: VendasAfiliadosMes): Promise<VendasAfiliadosMes | null> {
-  const pedidosAfil = new Set<string>();
-  for (const g of dados.grupos) for (const p of g.pr || []) for (const o of p.o || []) pedidosAfil.add(normPedido(o));
-  if (pedidosAfil.size === 0) return null;
+export async function tabelaPedidosDoMes(supabase: any, canal: string, mes: string): Promise<Map<string, LinhaPedidoSku> | null> {
   try {
     const [vendas, custosLista, regras] = await Promise.all([
       lerTudo(supabase, "vendas_canais", "id, id_pedido, sku, preco_venda, repasse_liquido, quantidade", (q) => q.eq("canal", canal).eq("mes_referencia", mesPorExtenso(mes))),
@@ -102,30 +102,47 @@ export async function calcularLiquidoAfiliados(supabase: any, canal: string, mes
     });
 
     // soma por pedido + SKU
-    const porChave = new Map<string, LiqX>();
+    const porChave = new Map<string, LinhaPedidoSku>();
     linhas.forEach((l) => {
       const k = `${l.ped}|${l.sku}`; const custo = custos.get(l.sku) || 0;
-      const x = porChave.get(k) || { rp: 0, cmv: 0, ex: 0, dv: 0, sc: false };
-      x.rp += l.repasse; x.cmv += custo * l.qtd; x.ex += l.extra; x.dv += l.dev; x.sc = x.sc || custo <= 0;
+      const x = porChave.get(k) || { rp: 0, cmv: 0, ex: 0, dv: 0, sc: false, u: 0, r: 0 };
+      x.u += l.qtd; x.r += l.preco; x.rp += l.repasse; x.cmv += custo * l.qtd; x.ex += l.extra; x.dv += l.dev; x.sc = x.sc || custo <= 0;
       porChave.set(k, x);
     });
-    let achou = 0, procurou = 0;
-    const grupos = dados.grupos.map((g) => ({
-      ...g,
-      pr: (g.pr || []).map((p) => {
-        const sku = normSku(p.s || "sem-sku");
-        const x: LiqX = { rp: 0, cmv: 0, ex: 0, dv: 0, sc: false };
-        for (const o of p.o || []) {
-          procurou++; const l = porChave.get(`${normPedido(o)}|${sku}`);
-          if (!l) { continue; }
-          achou++; x.rp += l.rp; x.cmv += l.cmv; x.ex += l.ex; x.dv += l.dv; x.sc = x.sc || l.sc;
-        }
-        return { ...p, x };
-      }),
-    }));
-    if (procurou === 0 || achou / procurou < 0.9) return null;   // vendas do mês não conferem com a planilha lida: melhor não mostrar um líquido errado
-    return { ...dados, grupos };
+    return porChave;
   } catch {
     return null;
   }
+}
+
+/** Põe o resultado do dashboard (campo x) em cada produto; null se os pedidos lidos não conferem com as vendas gravadas (melhor não mostrar um líquido errado). */
+export function aplicarLiquido(dados: VendasAfiliadosMes, porChave: Map<string, LinhaPedidoSku>): VendasAfiliadosMes | null {
+  let achou = 0, procurou = 0;
+  const grupos = dados.grupos.map((g) => ({
+    ...g,
+    pr: (g.pr || []).map((p) => {
+      const sku = normSku(p.s || "sem-sku");
+      const x: LiqX = { rp: 0, cmv: 0, ex: 0, dv: 0, sc: false };
+      for (const o of p.o || []) {
+        procurou++; const l = porChave.get(`${normPedido(o)}|${sku}`);
+        if (!l) { continue; }
+        achou++; x.rp += l.rp; x.cmv += l.cmv; x.ex += l.ex; x.dv += l.dv; x.sc = x.sc || l.sc;
+      }
+      return { ...p, x };
+    }),
+  }));
+  if (procurou === 0 || achou / procurou < 0.9) return null;
+  return { ...dados, grupos };
+}
+
+/**
+ * Devolve as vendas do mês com o resultado do dashboard em cada produto (campo x), ou null se não der para calcular
+ * (mês lido antes de a planilha guardar os pedidos, vendas do canal ainda não gravadas, ou erro de leitura).
+ */
+export async function calcularLiquidoAfiliados(supabase: any, canal: string, mes: string, dados: VendasAfiliadosMes): Promise<VendasAfiliadosMes | null> {
+  const pedidosAfil = new Set<string>();
+  for (const g of dados.grupos) for (const p of g.pr || []) for (const o of p.o || []) pedidosAfil.add(normPedido(o));
+  if (pedidosAfil.size === 0) return null;
+  const tabela = await tabelaPedidosDoMes(supabase, canal, mes);
+  return tabela ? aplicarLiquido(dados, tabela) : null;
 }
