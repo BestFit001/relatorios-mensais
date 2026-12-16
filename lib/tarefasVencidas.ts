@@ -1,6 +1,7 @@
 // Tarefa vencida (só as de PRAZO, que têm data): passou do dia e/ou horário e o responsável não concluiu → o app trava até ele
 // escolher uma nova data, no máximo 7 dias à frente. Cada troca fica guardada em home_tarefas_adiamentos; vale a mais recente.
-// Tarefas cíclicas (diária/semanal/mensal) e tarefas sem data não travam nada.
+// Tarefas cíclicas (diária/semanal/mensal), tarefas sem data e tarefas que a pessoa colocou para si mesma não travam nada.
+import { ehAutoAtribuida } from "./tarefasPessoais";
 import { addDias, agoraSP, concluiu, ehCiclica, hhmm, type Conclusao, type TarefaBase } from "./tarefas";
 
 export const JANELA_ADIAMENTO_DIAS = 7;
@@ -17,7 +18,7 @@ export interface Adiamento {
   motivo?: string | null;
   created_at?: string | null;
 }
-type TarefaComLegado = TarefaBase & { titulo?: string; descricao?: string; legado?: boolean | null };
+type TarefaComLegado = TarefaBase & { titulo?: string; descricao?: string; legado?: boolean | null; criado_por?: string | null };
 
 const norm = (e: string) => String(e || "").trim().toLowerCase();
 
@@ -59,6 +60,7 @@ export function tarefasTravando(tarefas: TarefaComLegado[], email: string, concl
   const lista: TarefaTravando[] = [];
   for (const t of tarefas) {
     if (t.legado || ehCiclica(t) || !t.data_entrega) continue;
+    if (ehAutoAtribuida(t)) continue;   // tarefa que a própria pessoa colocou para si não trava o app (ela mesma conclui, edita ou exclui)
     if (!(t.responsaveis || []).some((r) => norm(r) === e)) continue;
     if (concluiu(t, e, conclusoes, hoje)) continue;
     const v = comPrazoDe(t, e, adiamentos);
