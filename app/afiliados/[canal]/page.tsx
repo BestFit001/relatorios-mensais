@@ -7,6 +7,7 @@ import { supabase } from "../../../lib/supabase";
 import Navbar from "../../components/Navbar";
 import AfiliadosAds from "../../ads/AfiliadosAds";
 import AfiliadosPeriodo from "../../ads/AfiliadosPeriodo";
+import AmostrasAfiliados from "../../ads/AmostrasAfiliados";
 import { slugCanal } from "../../../lib/adsImportDb";
 
 const mesAtualBR = () => { const d = new Date(); return `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
@@ -18,7 +19,7 @@ export default function AfiliadosCanal() {
   const [canal, setCanal] = useState<string | null>(null);
   const [naoAchou, setNaoAchou] = useState(false);
   const [mes, setMes] = useState<string>(mesAtualBR());
-  const [aba, setAba] = useState<"mes" | "periodo">("mes");
+  const [aba, setAba] = useState<"mes" | "periodo" | "amostras">("mes");
   const meses = useMemo(() => MESES, []);
 
   useEffect(() => {
@@ -52,7 +53,7 @@ export default function AfiliadosCanal() {
         )}
         {canal && (
           <div className="flex gap-2 mb-6" data-afil-abas>
-            {([["mes", "📆 Por mês"], ["periodo", "📅 Por período"]] as const).map(([id, rotulo]) => (
+            {([["mes", "📆 Por mês"], ["periodo", "📅 Por período"], ["amostras", "📦 Envio de amostras"]] as const).map(([id, rotulo]) => (
               <button key={id} type="button" data-afil-aba={id} onClick={() => setAba(id)}
                 className={`px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ${aba === id ? "bg-purple-600 border-purple-400 text-white" : "bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500"}`}>{rotulo}</button>
             ))}
@@ -60,6 +61,7 @@ export default function AfiliadosCanal() {
         )}
         {canal && aba === "mes" && <AfiliadosAds key={canal} canal={canal} mes={mes} setMes={setMes} meses={meses} />}
         {canal && aba === "periodo" && <AfiliadosPeriodo key={canal} canal={canal} />}
+        {canal && aba === "amostras" && <AmostrasAfiliados key={canal} canalAtual={canal} />}
       </div>
     </div>
   );

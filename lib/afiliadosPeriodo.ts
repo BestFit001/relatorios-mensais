@@ -112,7 +112,7 @@ export interface ResultadoPeriodo {
   mesesParciais: string[];
 }
 
-async function datasDosPedidos(supabase: any, pedidos: string[]): Promise<Map<string, string>> {
+export async function datasDosPedidos(supabase: any, pedidos: string[]): Promise<Map<string, string>> {
   const m = new Map<string, string>();
   const linhas = await lerPorLista(supabase, "faturados", "id_pedido, data_faturamento", "id_pedido", pedidos);
   for (const l of linhas) { const d = String(l.data_faturamento ?? "").slice(0, 10); if (d) { m.set(String(l.id_pedido), d); m.set(normPedido(l.id_pedido), d); } }
