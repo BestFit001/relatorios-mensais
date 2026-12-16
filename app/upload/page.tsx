@@ -1481,10 +1481,19 @@ export default function UpdatesPage() {
             repasseLiquido = Math.max(0, precoVenda - (precoVenda * taxaFallback));
           }
 
+          // Loja física: guarda o dia real da linha (a planilha não tem linha nos dias sem venda, então a posição da linha não serve de dia).
+          // Só vale a data que cai no mês que está sendo enviado.
+          let dataVendaClube = "";
+          if (isFisico) {
+            const dIso = paraDataIso(row[idxDataPed >= 0 ? idxDataPed : 0]);
+            if (dIso && dIso.slice(0, 7) === `${anoUpload}-${mesUpload}`) dataVendaClube = dIso;
+          }
+
           novasVendas.push({
             id_pedido: idFormatado,
             canal: canalAlvoDash,
             mes_referencia: mesAlvoDash,
+            ...(dataVendaClube ? { data_venda: dataVendaClube } : {}),
             sku: skuFinal,
             produto: nomeProduto,
             quantidade: quantidade,

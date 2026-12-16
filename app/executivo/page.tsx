@@ -446,7 +446,7 @@ export default function PainelExecutivoPage() {
   // Vendas de ontem por canal.
   // - Marketplaces/Site: pela data de faturamento (tabela faturados) = ontem; pedidos cancelados ficam de fora.
   // - Lojas físicas (clubes): a planilha tem uma linha por dia e o upload guarda o número da linha no id
-  //   (CLUBEHEBRAICA-<linha>). A primeira linha de dados é o dia 1, então dia = linha - primeira linha + 1.
+  //   (CLUBEHEBRAICA-<linha>) e, desde dez/2026, a data real em data_venda (a planilha pula os dias sem venda, então a posição da linha sozinha erra o dia).
   const vendasOntemPorCanal = useMemo(() => {
     const mapa = new Map<string, number>();
     const numeroDaLinha = (id: any) => {
@@ -468,10 +468,17 @@ export default function PainelExecutivoPage() {
       if (!canaisOficiais.includes(canal)) return;
       let doDia = false;
       if (isChannelFisico(canal)) {
-        if (!mesRefCorresponde(s.mes_referencia, ontem.mes)) return;
-        const n = numeroDaLinha(s.id_pedido);
-        const base = primeiraLinha.get(canal);
-        doDia = n !== null && base !== undefined && n - base + 1 === ontem.dia;
+        const dataVenda = String(s.data_venda || '').slice(0, 10);
+        if (dataVenda) {
+          // Data real da linha (gravada no upload): não depende de a planilha ter ou não uma linha em cada dia.
+          doDia = dataVenda === ontem.iso;
+        } else {
+          // Vendas enviadas antes de existir a data: deduz o dia pela posição da linha (falha se a planilha pulou algum dia).
+          if (!mesRefCorresponde(s.mes_referencia, ontem.mes)) return;
+          const n = numeroDaLinha(s.id_pedido);
+          const base = primeiraLinha.get(canal);
+          doDia = n !== null && base !== undefined && n - base + 1 === ontem.dia;
+        }
       } else {
         const ped = normalizarPedido(s.id_pedido);
         const fat = faturadosMap.get(ped);
