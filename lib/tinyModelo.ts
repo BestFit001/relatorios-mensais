@@ -222,13 +222,14 @@ export function dadosDaVariacao(v: VariacaoTiny, f: FormTiny) {
 
 /**
  * Compara a variação lida do Tiny (GET /produtos/{id}) com o que ela deve ter e devolve o corpo do PUT só com o que falta/difere
- * (marca e/ou dimensões), ou null quando já está certa.
+ * (marca, categoria e/ou dimensões), ou null quando já está certa.
  */
-export function ajusteDaVariacao(noTiny: any, v: VariacaoTiny, f: FormTiny, marcaId: number | null): Record<string, any> | null {
+export function ajusteDaVariacao(noTiny: any, v: VariacaoTiny, f: FormTiny, marcaId: number | null, categoriaId: number | null = null): Record<string, any> | null {
   const d = dadosDaVariacao(v, f);
   const igual = (a: any, b: number | undefined) => b === undefined || (Number.isFinite(Number(a)) && Math.abs(Number(a) - b) < 0.0005);
   const o: Record<string, any> = {};
   if (marcaId && Number(noTiny?.marca?.id) !== marcaId) o.marca = { id: marcaId };
+  if (categoriaId && Number(noTiny?.categoria?.id) !== categoriaId) o.categoria = { id: categoriaId };
   const t = noTiny?.dimensoes || {};
   const pesoOk = igual(t.pesoBruto, d.peso) && igual(t.pesoLiquido, d.peso);
   const medidasOk = igual(t.altura, d.altura) && igual(t.largura, d.largura) && igual(t.comprimento, d.comprimento);
@@ -242,4 +243,38 @@ export function ajusteDaVariacao(noTiny: any, v: VariacaoTiny, f: FormTiny, marc
     o.dimensoes = dim;
   }
   return Object.keys(o).length ? o : null;
+}
+
+
+/** "ACESSÓRIOS -> CASUAIS -> BOLSA", "A >> B", "A > B", "A › B" → ["ACESSÓRIOS","CASUAIS","BOLSA"] */
+export const partesDoCaminho = (caminho: string): string[] => String(caminho ?? "").split(/\s*(?:-+>+|=+>+|>{1,}|›|»|\u2192|\/)\s*/).map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Id da categoria na árvore do Tiny (GET /categorias/todas) para um caminho escrito de qualquer jeito (setas "->", ">>", ">"; com ou sem acento e maiúsculas).
+ * Ordem: caminho inteiro; depois o fim do caminho (quando o Tiny não traz a raiz); depois só a última parte, desde que seja única na árvore.
+ */
+export function categoriaNaArvore(arvore: any, caminho: string): { id: number | null; motivo?: string } {
+  const partes = partesDoCaminho(caminho).map(semAcento);
+  if (!partes.length) return { id: null, motivo: "sem categoria informada" };
+  const todas: { id: number; caminho: string[] }[] = [];
+  const nivelDe = (n: any): any[] => (Array.isArray(n?.filhas) ? n.filhas : Array.isArray(n?.filhos) ? n.filhos : Array.isArray(n?.children) ? n.children : Array.isArray(n?.subcategorias) ? n.subcategorias : []);
+  const andar = (nivel: any[], acima: string[]) => {
+    for (const n of nivel) {
+      const nome = semAcento(txt(n?.descricao ?? n?.nome));
+      const cam = [...acima, nome];
+      if (nome && Number.isFinite(Number(n?.id))) todas.push({ id: Number(n.id), caminho: cam });
+      andar(nivelDe(n), cam);
+    }
+  };
+  andar(Array.isArray(arvore) ? arvore : Array.isArray(arvore?.itens) ? arvore.itens : [], []);
+  if (!todas.length) return { id: null, motivo: "o Tiny não devolveu a árvore de categorias" };
+  const igual = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const inteiro = todas.filter((c) => igual(c.caminho, partes));
+  if (inteiro.length === 1) return { id: inteiro[0].id };
+  const fim = todas.filter((c) => c.caminho.length >= partes.length && igual(c.caminho.slice(-partes.length), partes));
+  if (fim.length === 1) return { id: fim[0].id };
+  const folha = todas.filter((c) => c.caminho[c.caminho.length - 1] === partes[partes.length - 1]);
+  if (folha.length === 1) return { id: folha[0].id };
+  if (inteiro.length + fim.length + folha.length > 1) return { id: null, motivo: "há mais de uma categoria com esse nome no Tiny" };
+  return { id: null, motivo: "não existe categoria com esse nome no Tiny" };
 }

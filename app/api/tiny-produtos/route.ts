@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { ajusteDaVariacao, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
+import { ajusteDaVariacao, categoriaNaArvore, partesDoCaminho, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -65,19 +65,11 @@ async function idsConhecidos(skus: string[]): Promise<Map<string, number>> {
 }
 
 /** Id da categoria pelo caminho ("Pai >> Filha"), olhando a árvore de categorias do Tiny. Sem achar, devolve null (o produto é criado sem categoria e a tela avisa). */
-async function categoriaPorCaminho(caminho: string): Promise<number | null> {
-  const partes = caminho.split(/\s*>>\s*|\s*>\s*/).map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (!partes.length) return null;
+async function categoriaPorCaminho(caminho: string): Promise<{ id: number | null; motivo?: string }> {
+  if (!partesDoCaminho(caminho).length) return { id: null, motivo: "sem categoria informada" };
   const r = await chamarV3("/categorias/todas", {}, repo);
-  if (!r.ok) return null;
-  let nivel: any[] = Array.isArray(r.json) ? r.json : Array.isArray(r.json?.itens) ? r.json.itens : [];
-  let achado: any = null;
-  for (const parte of partes) {
-    achado = nivel.find((n) => String(n?.descricao ?? n?.nome ?? "").trim().toLowerCase() === parte);
-    if (!achado) return null;
-    nivel = Array.isArray(achado.filhas) ? achado.filhas : Array.isArray(achado.filhos) ? achado.filhos : Array.isArray(achado.children) ? achado.children : [];
-  }
-  return Number.isFinite(Number(achado?.id)) ? Number(achado.id) : null;
+  if (!r.ok) return { id: null, motivo: `não consegui ler as categorias do Tiny (${r.mensagem || r.motivo})` };
+  return categoriaNaArvore(r.json, caminho);
 }
 async function marcaPorNome(nome: string): Promise<number | null> {
   if (!nome.trim()) return null;
@@ -190,7 +182,7 @@ export async function POST(req: Request) {
       if (jaTem.length) return json({ existe: true, existentes: jaTem, erro: `${jaTem.length === 1 ? "O SKU" : "Os SKUs"} ${jaTem.slice(0, 8).join(", ")}${jaTem.length > 8 ? "…" : ""} já ${jaTem.length === 1 ? "existe" : "existem"} no Tiny. Nada foi criado.` }, 409);
       const avisos: string[] = [];
       let categoriaId: number | null = Number(c?.categoriaId) || null, marcaId: number | null = Number(c?.marcaId) || null;
-      if (!categoriaId && f.categoria) { categoriaId = await categoriaPorCaminho(f.categoria); if (!categoriaId) avisos.push(`Não achei a categoria “${f.categoria}” no Tiny: o produto foi criado sem categoria.`); }
+      if (!categoriaId && f.categoria) { const cat = await categoriaPorCaminho(f.categoria); categoriaId = cat.id; if (!categoriaId) avisos.push(`Não achei a categoria “${f.categoria}” no Tiny (${cat.motivo}): o produto foi criado sem categoria.`); }
       if (!marcaId && f.marca) { marcaId = await marcaPorNome(f.marca); if (!marcaId) avisos.push(`Não achei a marca “${f.marca}” no Tiny: o produto foi criado sem marca.`); }
       const corpo = corpoCriarProdutoV3(f, { categoriaId, marcaId });
       if (c?.simular === true) return json({ simulacao: true, corpo, avisos });
@@ -291,6 +283,19 @@ export async function POST(req: Request) {
       const idsMarca = new Map<string, number | null>();
       if (!marcaId) for (const m of marcas) idsMarca.set(m, await marcaPorNome(m));
       const avisos: string[] = [];
+      // categoria: a do exemplo (texto do cadastro) → id no Tiny; vale para o pai (se estiver sem) e para as variações
+      let categoriaId: number | null = Number(c?.categoriaId) || null;
+      if (!categoriaId && txtV(f.categoria)) { const cat = await categoriaPorCaminho(f.categoria); categoriaId = cat.id; if (!categoriaId) avisos.push(`Não achei a categoria “${f.categoria}” no Tiny (${cat.motivo}): as variações ficaram sem categoria.`); }
+      const confirmar0 = c?.confirmar === true;
+      let paiCategoria = "";
+      if (categoriaId && !rp.json?.categoria?.id) {
+        if (!confirmar0) paiCategoria = "o pai está sem categoria e receberia a do exemplo";
+        else {
+          const rc = await chamarV3(`/produtos/${idPai}`, {}, repo, { metodo: "PUT", corpo: { categoria: { id: categoriaId } } });
+          if (rc.ok) paiCategoria = "o pai estava sem categoria e recebeu a do exemplo"; else avisos.push(`Não consegui colocar a categoria no pai ${f.sku}: ${rc.mensagem || rc.motivo}`);
+          await pausa(2100);
+        }
+      }
       for (const [m, id] of idsMarca) if (!id) avisos.push(`Não achei a marca “${m}” no Tiny: as variações dela ficaram sem marca.`);
       const confirmar = c?.confirmar === true;
       const inicio = Date.now();
@@ -305,7 +310,7 @@ export async function POST(req: Request) {
         const lido = await chamarV3(`/produtos/${id}`, {}, repo);
         if (!lido.ok) { if (lido.motivo === "limite") { restantes = pendentes.length - i; break; } erros.push(`${v.sku}: não consegui ler (${lido.mensagem || lido.motivo})`); continue; }
         const mid = marcaId || idsMarca.get(txtV(v.marca) || txtV(f.marca)) || null;
-        const ajuste = ajusteDaVariacao(lido.json, v, f, mid);
+        const ajuste = ajusteDaVariacao(lido.json, v, f, mid, categoriaId);
         if (!ajuste) { certas.push(v.sku); continue; }
         if (!confirmar) { atualizadas.push(v.sku); continue; }   // simulação: só diz o que mudaria
         const r = await chamarV3(`/produtos/${id}`, {}, repo, { metodo: "PUT", corpo: ajuste });
@@ -319,11 +324,11 @@ export async function POST(req: Request) {
         if (!verificou) {
           verificou = true; await pausa(800);
           const depois = await chamarV3(`/produtos/${id}`, {}, repo);
-          if (depois.ok && ajusteDaVariacao(depois.json, v, f, mid)) { erros.push(`${v.sku}: o Tiny aceitou o envio, mas a marca/medidas da variação continuam diferentes. Confira no Tiny; as outras variações não foram alteradas.`); break; }
+          if (depois.ok && ajusteDaVariacao(depois.json, v, f, mid, categoriaId)) { erros.push(`${v.sku}: o Tiny aceitou o envio, mas a marca/medidas da variação continuam diferentes. Confira no Tiny; as outras variações não foram alteradas.`); break; }
         }
         if (i < pendentes.length - 1) await pausa(2100);
       }
-      return json({ ok: true, simulacao: !confirmar, id: idPai, variacoes: f.variacoes.length, atualizadas, jaCertas: certas, restantes, parcial: restantes > 0, avisos: [...avisos, ...erros] });
+      return json({ ok: true, simulacao: !confirmar, id: idPai, variacoes: f.variacoes.length, atualizadas, jaCertas: certas, restantes, parcial: restantes > 0, paiCategoria, avisos: [...avisos, ...erros] });
     }
 
     // ── quais SKUs já existem no Tiny (para a tela mostrar se dá para enviar fotos) ──

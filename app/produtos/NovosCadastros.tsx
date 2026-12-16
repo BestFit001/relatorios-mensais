@@ -334,18 +334,19 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
     const itens = linhasUnicas(modelosDaPlanilha(linhas).modelos).map((u) => ({ u, form: formDasLinhasTiny(u.cadastro_tiny?.pai || {}, u.cadastro_tiny?.variacoes || []) }));
     const tarefa = iniciarTarefa("Criando os produtos no Tiny", `Produto 1 de ${itens.length}`, itens.length);
     const criados: string[] = [], atualizados: string[] = [], falhas: string[] = [], avisos: string[] = [];
-    let parou = "", filhosAjustados = 0, filhosCertos = 0;
+    let parou = "", filhosAjustados = 0, filhosCertos = 0; const avisosPai = new Set<string>(); const notas: string[] = [];
     /** O Tiny não herda marca, peso e medidas do pai: depois de criar/completar o pai, confere cada variação e grava o que falta nela (chama de novo até acabar o tempo do servidor). */
     const completarFilhos = async (form: any, rot: string) => {
       if (!form.variacoes?.length) return;
       const feitas: string[] = [];
       for (let volta = 0; volta < 10; volta++) {
-        atualizarTarefa(tarefa, { detalhe: `${rot} · marca, peso e medidas das variações (${feitas.length} de ${form.variacoes.length})` });
+        atualizarTarefa(tarefa, { detalhe: `${rot} · marca, categoria, peso e medidas das variações (${feitas.length} de ${form.variacoes.length})` });
         const { j: r } = await chamarTinyProdutos({ acao: "completarFilhos", confirmar: true, form, feitas });
         if (!r?.ok) { avisos.push(`${form.sku}: não consegui completar marca/peso/medidas das variações (${r?.erro || "erro"}). Rode “Corrigir” ou ajuste no Tiny.`); if (r?.reconectar) reconectarTinyRef.current = true; return; }
         (r.atualizadas || []).forEach((x: string) => feitas.push(x)); (r.jaCertas || []).forEach((x: string) => feitas.push(x));
         filhosAjustados += (r.atualizadas || []).length; filhosCertos += (r.jaCertas || []).length;
         (r.avisos || []).forEach((a: string) => avisos.push(`${form.sku}: ${a}`));
+        if (r.paiCategoria && !avisosPai.has(form.sku)) { avisosPai.add(form.sku); notas.push(`${form.sku}: ${r.paiCategoria}.`); }
         if (!r.parcial) return;
       }
       avisos.push(`${form.sku}: faltaram variações para completar (marca/peso/medidas); envie de novo.`);
@@ -389,7 +390,8 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       `${enviados ? "☁️" : "⚠️"} Tiny (API): ${enviados} de ${itens.length} produto(s) enviado(s)${atualizados.length ? ` (${criados.length} novo(s), ${atualizados.length} pai(s) que já existia(m) e recebeu(ram) as variações que faltavam)` : " com as variações"}.`,
       ...(atualizados.length ? ["Pai atualizado:", ...atualizados.slice(0, 15).map((x) => `• ${x}`)] : []),
       ...(criados.length ? ["Criados:", ...criados.slice(0, 15).map((x) => `• ${x}`), ...(criados.length > 15 ? [`• …e mais ${criados.length - 15}`] : [])] : []),
-      ...(filhosAjustados || filhosCertos ? [`Variações: marca, peso e medidas gravados em ${filhosAjustados} variação(ões)${filhosCertos ? ` (${filhosCertos} já estavam certas)` : ""}.`] : []),
+      ...notas,
+      ...(filhosAjustados || filhosCertos ? [`Variações: marca, categoria, peso e medidas gravados em ${filhosAjustados} variação(ões)${filhosCertos ? ` (${filhosCertos} já estavam certas)` : ""}.`] : []),
       ...(enviados ? ["Os produtos criados já estão na sub-aba Imagens, aguardando as fotos (elas vão para o produto e para cada variação)."] : []),
       ...(falhas.length ? ["", "Não enviados (nada foi criado para eles):", ...falhas.slice(0, 12).map((x) => `• ${x}`), ...(falhas.length > 12 ? [`• …e mais ${falhas.length - 12}`] : []), "Corrija o que o aviso pede (ou use “Baixar Planilha Tiny”) e envie de novo."] : []),
       ...(avisos.length ? ["", ...avisos.slice(0, 8).map((x) => `⚠️ ${x}`)] : []),
