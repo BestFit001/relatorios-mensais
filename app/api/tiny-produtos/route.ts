@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
-import { ajusteDaVariacao, categoriaNaArvore, partesDoCaminho, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
+import { ajusteDaVariacao, completarFormComBase, categoriaNaArvore, partesDoCaminho, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
 
 export const runtime = "nodejs";
@@ -78,6 +78,20 @@ async function marcaPorNome(nome: string): Promise<number | null> {
   const itens: any[] = Array.isArray(r.json?.itens) ? r.json.itens : Array.isArray(r.json) ? r.json : [];
   const m = itens.find((x) => String(x?.nome ?? x?.descricao ?? "").trim().toLowerCase() === nome.trim().toLowerCase());
   return m && Number.isFinite(Number(m.id)) ? Number(m.id) : null;
+}
+
+/** Produto base (o exemplo do Tiny) pelo SKU, lido ao vivo no Tiny; se o SKU for de uma variação, vale o pai dela. A categoria e o que o cadastro não preencheu vêm dele. */
+async function produtoBaseDoTiny(sku: any): Promise<{ base: any | null; motivo?: string }> {
+  const s = txtV(sku);
+  if (!s) return { base: null, motivo: "nenhum produto base foi escolhido" };
+  const a = await acharPorSku(s);
+  if (ehFalha(a)) return { base: null, motivo: a.erro };
+  if (!a) return { base: null, motivo: `o produto base ${s} não existe no Tiny` };
+  let r = await chamarV3(`/produtos/${a.id}`, {}, repo);
+  if (!r.ok) return { base: null, motivo: `não consegui ler o produto base ${s} (${r.mensagem || r.motivo})` };
+  const pai = r.json?.produtoPai?.id;
+  if (txtV(r.json?.tipoVariacao) === "V" && pai) { r = await chamarV3(`/produtos/${pai}`, {}, repo); if (!r.ok) return { base: null, motivo: `não consegui ler o pai do produto base ${s}` }; }
+  return { base: r.json };
 }
 
 /**
@@ -182,9 +196,16 @@ export async function POST(req: Request) {
       if (jaTem.length) return json({ existe: true, existentes: jaTem, erro: `${jaTem.length === 1 ? "O SKU" : "Os SKUs"} ${jaTem.slice(0, 8).join(", ")}${jaTem.length > 8 ? "…" : ""} já ${jaTem.length === 1 ? "existe" : "existem"} no Tiny. Nada foi criado.` }, 409);
       const avisos: string[] = [];
       let categoriaId: number | null = Number(c?.categoriaId) || null, marcaId: number | null = Number(c?.marcaId) || null;
+      // produto base do Tiny (lido agora): a categoria é a dele e o que o cadastro deixou em branco vem dele
+      let form = f;
+      if (c?.baseSku) {
+        const b = await produtoBaseDoTiny(c.baseSku);
+        if (b.base) { form = completarFormComBase(f, b.base); if (!categoriaId && Number(b.base?.categoria?.id)) categoriaId = Number(b.base.categoria.id); if (!Number(b.base?.categoria?.id)) avisos.push(`O produto base ${txtV(c.baseSku)} está sem categoria no Tiny.`); }
+        else avisos.push(`Não consegui usar o produto base: ${b.motivo}.`);
+      }
       if (!categoriaId && f.categoria) { const cat = await categoriaPorCaminho(f.categoria); categoriaId = cat.id; if (!categoriaId) avisos.push(`Não achei a categoria “${f.categoria}” no Tiny (${cat.motivo}): o produto foi criado sem categoria.`); }
-      if (!marcaId && f.marca) { marcaId = await marcaPorNome(f.marca); if (!marcaId) avisos.push(`Não achei a marca “${f.marca}” no Tiny: o produto foi criado sem marca.`); }
-      const corpo = corpoCriarProdutoV3(f, { categoriaId, marcaId });
+      if (!marcaId && form.marca) { marcaId = await marcaPorNome(form.marca); if (!marcaId) avisos.push(`Não achei a marca “${form.marca}” no Tiny: o produto foi criado sem marca.`); }
+      const corpo = corpoCriarProdutoV3(form, { categoriaId, marcaId });
       if (c?.simular === true) return json({ simulacao: true, corpo, avisos });
       if (c?.confirmar !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
       let r = await chamarV3("/produtos", {}, repo, { metodo: "POST", corpo });
@@ -285,6 +306,11 @@ export async function POST(req: Request) {
       const avisos: string[] = [];
       // categoria: a do exemplo (texto do cadastro) → id no Tiny; vale para o pai (se estiver sem) e para as variações
       let categoriaId: number | null = Number(c?.categoriaId) || null;
+      if (c?.baseSku) {
+        const b = await produtoBaseDoTiny(c.baseSku);
+        if (b.base) { Object.assign(f, completarFormComBase(f, b.base)); if (!categoriaId && Number(b.base?.categoria?.id)) categoriaId = Number(b.base.categoria.id); }
+        else avisos.push(`Não consegui usar o produto base: ${b.motivo}.`);
+      }
       if (!categoriaId && txtV(f.categoria)) { const cat = await categoriaPorCaminho(f.categoria); categoriaId = cat.id; if (!categoriaId) avisos.push(`Não achei a categoria “${f.categoria}” no Tiny (${cat.motivo}): as variações ficaram sem categoria.`); }
       const confirmar0 = c?.confirmar === true;
       let paiCategoria = "";

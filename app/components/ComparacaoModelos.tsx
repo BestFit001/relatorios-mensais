@@ -1,6 +1,6 @@
 "use client";
 // Tela comparativa dos Novos Cadastros: aparece ANTES de gerar a planilha do Tiny. Para cada produto pai mostra o produto novo
-// ao lado do produto base (modelo da aba Padronização) e pergunta "é esse modelo?". Só depois disso o app monta título, medidas
+// ao lado do produto base (o produto parecido do Tiny) e pergunta "é esse modelo?". Só depois disso o app monta título, medidas
 // e descrição — quase tudo sem IA; a IA (Claude) só entra, se marcada, para escrever/ajustar a descrição.
 
 import React, { useMemo, useState } from "react";
@@ -16,6 +16,8 @@ export interface ModeloResumo {
 export interface PaiParaComparar { chave: string; nome: string; marca: string; variacoes: number }
 export interface EscolhaTela {
   modeloId: string | null; titulo: string; usarIA: boolean;
+  /** SKU do produto base no Tiny: na criação, a categoria e o que o cadastro não preencheu são lidos dele ao vivo */
+  modeloSku?: string;
   /** anúncio do Mercado Livre (já lido) que serve de fonte para a IA escrever a descrição; ausente = sem anúncio de referência */
   linkAnuncio?: string;
   /** fotos desse anúncio escolhidas como base das imagens (só no navegador; o servidor não as recebe) */
@@ -30,6 +32,8 @@ const medidas = (m: ModeloResumo) => {
 };
 
 export interface RespostaBuscaTiny { modelo?: ModeloResumo; candidatos?: { id: number; sku: string; nome: string }[]; erro?: string }
+
+const txtSku = (v: any) => String(v ?? "").trim();
 
 export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaConfigurada, linhas = [], modo = "cadastro", rotuloConfirmar, buscarNoTiny, onCancelar, onConfirmar }: {
   pais: PaiParaComparar[];
@@ -104,7 +108,7 @@ export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaCo
     const e = estado[p.chave];
     const achou = acharModeloPorSku(e.skuBusca, modelos);
     if (!achou) {
-      mudar(p.chave, (x) => ({ ...x, msgBusca: e.skuBusca.trim() ? `Nenhum modelo da Padronização tem o SKU ${e.skuBusca.trim()}. Confira o SKU ou cadastre o modelo na aba Padronização.` : "Digite o SKU do modelo." }));
+      mudar(p.chave, (x) => ({ ...x, msgBusca: e.skuBusca.trim() ? `Nenhum produto base salvo tem o SKU ${e.skuBusca.trim()}. Use “Buscar no Tiny” para puxá-lo.` : "Digite o SKU do modelo." }));
       return;
     }
     mudar(p.chave, (x) => ({
@@ -140,7 +144,7 @@ export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaCo
       const e = estado[p.chave];
       const sim = e.decisao === "sim" && !!modeloDe(e.modeloId);
       out[p.chave] = {
-        modeloId: sim ? e.modeloId : null, titulo: sim ? e.titulo.trim() : "", usarIA: iaConfigurada && e.usarIA && (modo === "cadastro" || sim),
+        modeloId: sim ? e.modeloId : null, ...(sim && txtSku(modeloDe(e.modeloId)?.sku) ? { modeloSku: txtSku(modeloDe(e.modeloId)?.sku) } : {}), titulo: sim ? e.titulo.trim() : "", usarIA: iaConfigurada && e.usarIA && (modo === "cadastro" || sim),
         ...(modo === "cadastro" && e.linkAnuncio ? { linkAnuncio: e.linkAnuncio, fotosAnuncio: e.fotosAnuncio } : {}),
       };
     }
@@ -156,10 +160,10 @@ export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaCo
           <h2 className="text-xl font-bold text-white">{modo === "correcao" ? "Escolher o modelo de cada anúncio" : "Confirmar o modelo de cada produto"}</h2>
           <p className="text-xs text-gray-400 mt-1">
             {modo === "correcao"
-              ? "Para cada anúncio da planilha, escolha com qual produto da aba Padronização ele deve ser parecido: o app corrige o título (troca só a estampa), a descrição, o SEO, a categoria, as medidas e o peso com base nele. Em “Não é esse modelo” o anúncio não é alterado. "
+              ? "Para cada anúncio da planilha, escolha com qual produto base do Tiny ele deve ser parecido: o app corrige o título (troca só a estampa), a descrição, o SEO, a categoria, as medidas e o peso com base nele. Em “Não é esse modelo” o anúncio não é alterado. "
               : null}
-            {modo === "correcao" ? null : "Compare o produto novo com o produto base da aba Padronização."} Se for o mesmo modelo, o app só troca a estampa (e a capacidade, se mudar) no título,
-            na descrição, no SEO e nas palavras-chave, e copia categoria, medidas e peso do modelo exatamente como estão cadastrados. Se não for, a descrição sai genérica.
+            {modo === "correcao" ? null : "Compare o produto novo com o produto base do Tiny."} Se for o mesmo modelo, o app só troca a estampa (e a capacidade, se mudar) no título,
+            na descrição, no SEO e nas palavras-chave, e a categoria é lida do produto base direto no Tiny na hora do envio (o que você preencheu em Novos Cadastros vale sempre; medidas e peso em branco vêm dele). Se não for, a descrição sai genérica.
             {iaConfigurada
               ? " A IA (Claude, modelo mais barato) só é usada nas descrições marcadas abaixo."
               : " A IA não está configurada (falta a chave ANTHROPIC_API_KEY no Vercel): as descrições saem pelas regras automáticas."}

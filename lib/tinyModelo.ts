@@ -278,3 +278,21 @@ export function categoriaNaArvore(arvore: any, caminho: string): { id: number | 
   if (inteiro.length + fim.length + folha.length > 1) return { id: null, motivo: "há mais de uma categoria com esse nome no Tiny" };
   return { id: null, motivo: "não existe categoria com esse nome no Tiny" };
 }
+
+
+/**
+ * Produto base (o do Tiny que serve de exemplo): o que o cadastro NÃO preencheu (NCM, origem, unidade, garantia, CEST, marca, peso e medidas) vem dele.
+ * O que foi preenchido em Novos Cadastros sempre vale. A categoria não passa por aqui: vai pelo id do produto base (`categoria.id`).
+ */
+export function completarFormComBase(f: FormTiny, base: any): FormTiny {
+  if (!base || typeof base !== "object") return f;
+  const vazio = (v: any) => { const t = txt(v); return t === "" || Number(t.replace(",", ".")) === 0 && /^[\d.,\s]+$/.test(t); };
+  const d = base.dimensoes || {};
+  const peso = d.pesoBruto || d.pesoLiquido;
+  const o: FormTiny = { ...f };
+  const poe = (k: keyof FormTiny, v: any) => { if (typeof o[k] === "string" && txt(v) !== "" && !(typeof v === "number" && v === 0) && (o[k] as string).trim() === "") (o as any)[k] = txt(v); };
+  poe("ncm", base.ncm); poe("origem", base.origem); poe("unidade", base.unidade); poe("garantia", base.garantia); poe("cest", base.cest); poe("marca", base.marca?.nome);
+  if (vazio(o.peso)) o.peso = ""; if (vazio(o.altura)) o.altura = ""; if (vazio(o.largura)) o.largura = ""; if (vazio(o.comprimento)) o.comprimento = "";
+  poe("peso", peso); poe("altura", d.altura); poe("largura", d.largura); poe("comprimento", d.comprimento);
+  return o;
+}

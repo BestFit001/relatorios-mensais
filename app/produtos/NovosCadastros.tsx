@@ -330,7 +330,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
   };
 
   /** Cria no Tiny (API) cada produto das linhas geradas, com as variações; devolve o relatório para a mensagem final. Quem falha na conferência ou no Tiny fica de fora e é listado. */
-  const enviarCadastrosPelaApi = async (linhas: any[]): Promise<string> => {
+  const enviarCadastrosPelaApi = async (linhas: any[], escolhas: Record<string, EscolhaTela> = {}): Promise<string> => {
     const itens = linhasUnicas(modelosDaPlanilha(linhas).modelos).map((u) => ({ u, form: formDasLinhasTiny(u.cadastro_tiny?.pai || {}, u.cadastro_tiny?.variacoes || []) }));
     const tarefa = iniciarTarefa("Criando os produtos no Tiny", `Produto 1 de ${itens.length}`, itens.length);
     const criados: string[] = [], atualizados: string[] = [], falhas: string[] = [], avisos: string[] = [];
@@ -341,7 +341,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       const feitas: string[] = [];
       for (let volta = 0; volta < 10; volta++) {
         atualizarTarefa(tarefa, { detalhe: `${rot} · marca, categoria, peso e medidas das variações (${feitas.length} de ${form.variacoes.length})` });
-        const { j: r } = await chamarTinyProdutos({ acao: "completarFilhos", confirmar: true, form, feitas });
+        const { j: r } = await chamarTinyProdutos({ acao: "completarFilhos", confirmar: true, form, feitas, baseSku: escolhas[form.sku]?.modeloSku });
         if (!r?.ok) { avisos.push(`${form.sku}: não consegui completar marca/peso/medidas das variações (${r?.erro || "erro"}). Rode “Corrigir” ou ajuste no Tiny.`); if (r?.reconectar) reconectarTinyRef.current = true; return; }
         (r.atualizadas || []).forEach((x: string) => feitas.push(x)); (r.jaCertas || []).forEach((x: string) => feitas.push(x));
         filhosAjustados += (r.atualizadas || []).length; filhosCertos += (r.jaCertas || []).length;
@@ -357,12 +357,13 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       atualizarTarefa(tarefa, { detalhe: `${rot} · ${i + 1} de ${itens.length}`, feito: i });
       const problemas = validarFormTiny(form, []);
       if (problemas.length) { falhas.push(`${rot}: ${problemas.join(" ")}`); continue; }
-      let { j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form });
+      const baseSku = escolhas[form.sku]?.modeloSku;
+      let { j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form, baseSku });
       // pai que já existia: o servidor inclui só as variações que faltam e, se o tempo acabar no meio, é só chamar de novo (ele recalcula o que falta)
       let somadas = j?.adicionadas || 0;
       for (let volta = 0; j?.ok && j?.parcial && volta < 8; volta++) {
         atualizarTarefa(tarefa, { detalhe: `${rot} · incluindo variações no pai (${somadas} já incluídas, faltam ${j.restantes})` });
-        ({ j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form }));
+        ({ j } = await chamarTinyProdutos({ acao: "criar", confirmar: true, form, baseSku }));
         somadas += j?.adicionadas || 0;
       }
       if (j?.ok && j?.atualizado) {
@@ -517,7 +518,7 @@ export default function NovosCadastros({ embutido = false, onCatalogoAtualizado 
       const notaFotosAnuncio = await guardarFotosDosAnuncios(escolhas, linhas);
       concluirTarefa(tarefa, destino === "api" ? "Cadastros prontos e salvos no catálogo" : "Planilha baixada e produtos salvos no catálogo");
       reconectarTinyRef.current = false;
-      const relatorioApi = destino === "api" ? await enviarCadastrosPelaApi(linhas) : "";
+      const relatorioApi = destino === "api" ? await enviarCadastrosPelaApi(linhas, escolhas) : "";
 
       const d = resumo.descricoes;
       const linhasDescricao = [
