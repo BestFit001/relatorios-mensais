@@ -8,6 +8,7 @@ import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import AnaliseAnual from './AnaliseAnual';
 import { somarLancamentosAds } from '@/lib/resumoCanais';
 import { herdarConfigDosCanais } from "../../lib/canalBase";
+import { registrarAbasDaTela } from '@/lib/planilhaDaTela';
 
 const TABELAS_SUPABASE = [
   'vendas_canais',
@@ -429,6 +430,10 @@ export default function DashboardPage() {
   }, []);
 
   // Consolidação analítica e apuração de cada canal
+  // Baixar planilha: os cards por canal não são tabela, então entregam as linhas ao botão "Baixar planilha"
+  const abasParaPlanilha = React.useRef<() => any[]>(() => []);
+  useEffect(() => registrarAbasDaTela(() => abasParaPlanilha.current()), []);
+
   const channelAnalytics = useMemo(() => {
     let channelsToAnalyze = appliedChannelFilter === 'TODOS' 
       ? canaisOficiais 
@@ -631,6 +636,20 @@ export default function DashboardPage() {
       };
     });
   }, [enrichedSales, goals, adsMap, appliedChannelFilter, appliedModalidadeFilter, channelRules, channelLogos, currentRefMonth, mesRefFormatos, canaisOficiais, activeCancelados, activeDevolucoes, targetDateStr, produtosCustoMap, aliquotaImpostoGlobal, flexRows]);
+
+  abasParaPlanilha.current = () => viewMode !== 'cards' ? [] : [{
+    nome: 'Resumo por canal',
+    linhas: channelAnalytics.map((c: any) => ({
+      'Canal': c.canal, 'Responsável': c.responsavel || 'Equipe', 'Mês': currentRefMonth,
+      'Meta (R$)': c.metaValor, '% da meta': c.progressoMetaPct / 100,
+      'Faturamento bruto (R$)': c.faturadoBruto, 'Faturamento c/ redutor (R$)': c.faturadoComRedutor, 'Repasse líquido (R$)': c.repasseLiquidoTotal,
+      'CMV (R$)': c.cmvCanal, 'Imposto (R$)': c.impostoCanal, 'Abatimento devoluções (R$)': c.devolucoesPdv, 'Frete reverso devoluções (R$)': c.devolucoesFrete,
+      'Adsense/Ads (R$)': c.adsCanal, 'Frete Flex (R$)': c.flexCanal, 'Cancelamentos do mês (R$)': c.cancelamentosMes,
+      'Lucro líquido real (R$)': c.lucroLiquidoReal, 'Projeção / faturamento final (R$)': c.projecaoFaturamento,
+      'Falta para a meta (R$)': c.valorFaltante, 'Meta diária restante (R$/dia)': c.mediaDiariaNecessaria,
+      'Margem bruta': c.margemBrutaPct / 100, 'Margem líquida': c.margemLiquidaPct / 100,
+    })),
+  }];
 
   // Totalizadores Globais (KPIs do Topo) com sincronia completa dos canais
   const kpis = useMemo(() => {

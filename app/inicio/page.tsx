@@ -14,6 +14,7 @@ import { corpoEvento, diasDoPeriodo, eventosDoDia, podeEditarEvento, type Evento
 import { classificarTarefa, contarPorSituacao, ROTULO_SITUACAO, type AbaTarefa } from "../../lib/tarefasSituacao";
 import AcompanhamentoAnalitico, { type SubAnalitica } from "../components/AcompanhamentoAnalitico";
 import { calcularResumoCanais, TABELAS_RESUMO, type ResumoCanal } from "../../lib/resumoCanais";
+import { registrarAbasDaTela } from "../../lib/planilhaDaTela";
 import {
   agoraSP, concluiu, statusPorResponsavel, vencimento, estaAtrasada, ehCiclica, textoCiclo, emFolga,
   textoAntecedencia, hhmm, diferencaDias, DIAS_SEMANA, inicioCiclo, ocorreNoDia, addDias, diaDaSemana, type Conclusao,
@@ -352,6 +353,25 @@ export default function InicioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumo, mapeamentos, usuario, isAdmin, analistaFiltro, emailAlvo]);
   const nomesVisiveis = useMemo(() => new Set(canaisVisiveis.map((c) => norm(c.canal))), [canaisVisiveis]);
+
+  // Baixar planilha: o resumo dos canais (só os que esta pessoa pode ver) vai para o botão "Baixar planilha"
+  const abasParaPlanilha = useRef<() => any[]>(() => []);
+  useEffect(() => registrarAbasDaTela(() => abasParaPlanilha.current()), []);
+  abasParaPlanilha.current = () => (!podeVerCanais ? [] : [{
+    nome: "Resumo por canal",
+    linhas: canaisVisiveis.map((c) => ({
+      "Canal": c.canal, "Responsável": c.responsavel, "Mês": mesBarra,
+      "Meta (R$)": c.metaValor, "% da meta": c.progressoMetaPct / 100,
+      "Faturamento bruto (R$)": c.faturadoBruto, "Faturamento c/ redutor (R$)": c.faturadoComRedutor, "Repasse líquido (R$)": c.repasseLiquidoTotal,
+      "Lucro líquido real (R$)": c.lucroLiquidoReal, "Projeção (R$)": c.projecaoFaturamento,
+      "Margem bruta": c.margemBrutaPct / 100, "Margem líquida": c.margemLiquidaPct / 100,
+      "Pedidos": c.pedidos, "Unidades": c.unidades, "Ticket médio (R$)": c.ticketMedio, "Ads gasto (R$)": c.adsGasto,
+      "Devoluções (R$)": c.devolucoesValor, "Cancelados (R$)": c.canceladosValor,
+    })),
+  }, {
+    nome: "Top produtos por canal",
+    linhas: canaisVisiveis.flatMap((c) => c.topProdutos.map((t) => ({ "Canal": c.canal, "SKU": t.sku, "Produto": t.produto, "Quantidade": t.qtd, "Faturamento (R$)": t.faturamento }))),
+  }]);
 
   // Evolução dos canais do analista contra a meta (cartões do topo da aba Tarefas)
   const totais = useMemo(() => {
