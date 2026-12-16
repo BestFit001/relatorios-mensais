@@ -35,7 +35,7 @@ type Modo = "criar" | "juntar";
 interface Props {
   fechar: () => void;
   /** cria a apresentação vazia e devolve o id (null se não conseguiu) */
-  criarVazia: (nome: string) => Promise<number | null>;
+  criarVazia: (nome: string, mes: string) => Promise<number | null>;
   enviar: (idApresentacao: number, arquivo: Blob, nome: string, tipo?: string) => Promise<string>;
   descartar: (idApresentacao: number) => Promise<void>;
   /** grava os slides, abre a apresentação e mostra o aviso */
@@ -311,7 +311,7 @@ export default function JuntarComIA({ fechar, criarVazia, enviar, descartar, con
     let id: number | null = null;
     try {
       setTrabalho("Criando a apresentação…");
-      id = await criarVazia(nomeFinal.trim() || "Apresentação unificada");
+      id = await criarVazia(nomeFinal.trim() || "Apresentação unificada", mes);
       if (id === null) throw new Error("não consegui criar a apresentação");
       const origens = new Map<string, Slide>();
       const mantidos = achados ? achados.manter.map((m) => m.origem) : Array.from(new Set((plano?.slides || []).filter((s) => s.origem).map((s) => s.origem as string)));

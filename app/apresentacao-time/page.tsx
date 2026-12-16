@@ -14,6 +14,10 @@ import {
 import { montarReuniaoMensal, rotuloDoMes } from "../../lib/apresentacaoMes";
 import { TABELAS_RESUMO } from "../../lib/resumoCanais";
 import { lerPptx, mimeDaExtensao, montarSlidesDoPptx, pdfParaUrls, slidesDeImagens } from "../../lib/apresentacaoImport";
+import { FINALIDADES_PADRAO, filtrarBiblioteca, finalidadeDe, mesValido, tituloUnico, type ItemBiblioteca } from "../../lib/apresentacaoBiblioteca";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
 import JuntarComIA from "./JuntarComIA";
 import AcrescentarComIA from "./AcrescentarComIA";
 import { baixarPdf, baixarPptx } from "./exportar";
@@ -23,7 +27,8 @@ import type { ResultadoAcrescimo } from "../../lib/acrescentarApresentacao";
 const CHAVE_ATUAL = "bestfit_apresentacao_atual";
 const BUCKET = "anexos";
 
-interface Resumo { id: number; titulo: string }
+type Resumo = ItemBiblioteca;
+type Meta = { mes: string; finalidade: string };
 
 async function buscarTudo(tabela: string, colunas = "*"): Promise<any[]> {
   const todas: any[] = [];
@@ -44,6 +49,17 @@ export default function ApresentacaoTimePage() {
   const router = useRouter();
   const [subAba, setSubAba] = useState<"apresentar" | "editar">("apresentar");
   const [lista, setLista] = useState<Resumo[]>([]);
+  const listaRef = useRef<Resumo[]>([]);
+  const [mesAtual, setMesAtual] = useState("");
+  const [finalidadeAtual, setFinalidadeAtual] = useState("");
+  const [painelBiblioteca, setPainelBiblioteca] = useState(false);
+  const [fMes, setFMes] = useState("");
+  const [fFinalidade, setFFinalidade] = useState("");
+  const [fBusca, setFBusca] = useState("");
+  const pgBib = usePaginacao("apresentacoes_biblioteca", 10);
+  const [finalidadeGerar, setFinalidadeGerar] = useState("Reunião mensal");
+  const [mesNova, setMesNova] = useState("");
+  const [finalidadeNova, setFinalidadeNova] = useState("Reunião mensal");
   const [carregando, setCarregando] = useState(true);
   const [atualId, setAtualId] = useState<number | null>(null);
   const [titulo, setTitulo] = useState("");
@@ -70,17 +86,19 @@ export default function ApresentacaoTimePage() {
 
   // ------------------------------------------------------------ dados
   const carregarLista = useCallback(async (): Promise<Resumo[]> => {
-    const { data, error } = await supabase.from("apresentacoes").select("id, titulo, updated_at").order("updated_at", { ascending: false });
+    const { data, error } = await supabase.from("apresentacoes").select("id, titulo, mes, finalidade, updated_at").order("updated_at", { ascending: false });
     if (error) throw new Error(error.message);
-    const l = (data || []).map((r: any) => ({ id: r.id, titulo: r.titulo }));
+    const l: Resumo[] = (data || []).map((r: any) => ({ id: r.id, titulo: r.titulo, mes: r.mes ?? null, finalidade: r.finalidade ?? null, updated_at: r.updated_at ?? null }));
+    listaRef.current = l;
     setLista(l);
     return l;
   }, []);
 
   const abrir = useCallback(async (id: number) => {
-    const { data, error } = await supabase.from("apresentacoes").select("id, titulo, slides").eq("id", id).maybeSingle();
+    const { data, error } = await supabase.from("apresentacoes").select("id, titulo, slides, mes, finalidade").eq("id", id).maybeSingle();
     if (error || !data) { setAviso({ tipo: "erro", linhas: ["Não consegui abrir a apresentação" + (error ? ": " + error.message : ".")] }); return; }
     setAtualId(data.id); setTitulo(data.titulo); setSlides(normalizarSlides(data.slides));
+    setMesAtual(data.mes || ""); setFinalidadeAtual(data.finalidade || "");
     setIdxEdit(0); setIdxPres(0); setAlterado(false); setDesfazerAcr(null);
     try { localStorage.setItem(CHAVE_ATUAL, String(id)); } catch { /* sem localStorage: só não lembra */ }
   }, []);
@@ -117,7 +135,7 @@ export default function ApresentacaoTimePage() {
   const salvar = async () => {
     if (atualId === null) return;
     setOcupado("Salvando…");
-    const { error } = await supabase.from("apresentacoes").update({ titulo: titulo.trim() || "Sem título", slides, updated_at: new Date().toISOString() }).eq("id", atualId);
+    const { error } = await supabase.from("apresentacoes").update({ titulo: titulo.trim() || "Sem título", slides, mes: mesValido(mesAtual) ? mesAtual : null, finalidade: finalidadeAtual.trim() || null, updated_at: new Date().toISOString() }).eq("id", atualId);
     setOcupado(null);
     if (error) return setAviso({ tipo: "erro", linhas: ["Não consegui salvar: " + error.message] });
     setAlterado(false);
@@ -144,8 +162,12 @@ export default function ApresentacaoTimePage() {
     setDesfazerAcr(null);
   };
 
-  const criar = async (nome: string, conteudo: Slide[]): Promise<number | null> => {
-    const { data, error } = await supabase.from("apresentacoes").insert({ titulo: nome.trim() || "Nova apresentação", slides: conteudo }).select("id").single();
+  /** Cria SEMPRE um registro novo (nunca substitui outro), marcado com mês e finalidade; nome repetido ganha "(2)", "(3)"… */
+  const criar = async (nome: string, conteudo: Slide[], meta?: Partial<Meta>): Promise<number | null> => {
+    const mes = mesValido(meta?.mes) ? meta!.mes! : (mesValido(mesGerar) ? mesGerar : null);
+    const finalidade = (meta?.finalidade ?? "").trim() || "Outra";
+    const titulo = tituloUnico(nome, listaRef.current.map((x) => x.titulo));
+    const { data, error } = await supabase.from("apresentacoes").insert({ titulo, slides: conteudo, mes, finalidade }).select("id").single();
     if (error || !data) { setAviso({ tipo: "erro", linhas: ["Não consegui criar a apresentação" + (error ? ": " + error.message : ".")] }); return null; }
     await carregarLista();
     return data.id as number;
@@ -154,7 +176,7 @@ export default function ApresentacaoTimePage() {
   const criarNova = async (comModelo: boolean) => {
     if (!confirmarDescarte()) return;
     setOcupado("Criando…");
-    const id = await criar(nomeNova, comModelo ? modeloReuniaoMensal() : [novoSlide("capa")]);
+    const id = await criar(nomeNova, comModelo ? modeloReuniaoMensal() : [novoSlide("capa")], { mes: mesNova || mesGerar, finalidade: finalidadeNova });
     setOcupado(null);
     if (id === null) return;
     setPainelNova(false); setNomeNova("");
@@ -201,7 +223,7 @@ export default function ApresentacaoTimePage() {
         }
         try { localStorage.setItem("apresentacao-descritivo-" + mesGerar, descritivo); } catch { /* ignora */ }
       }
-      const id = await criar(`Reunião mensal – ${r.mesRotulo}`, r.slides);
+      const id = await criar(`${finalidadeGerar.trim() || "Reunião mensal"} – ${r.mesRotulo}`, r.slides, { mes: mesGerar, finalidade: finalidadeGerar });
       if (id === null) { setOcupado(null); return; }
       await abrir(id);
       setPainelMes(false);
@@ -213,16 +235,27 @@ export default function ApresentacaoTimePage() {
     setOcupado(null);
   };
 
-  const excluirApresentacao = async () => {
-    if (atualId === null || !confirm(`Excluir a apresentação “${titulo}” com todos os slides? Não dá para desfazer.`)) return;
-    const { error } = await supabase.from("apresentacoes").delete().eq("id", atualId);
+  const excluirPorId = async (id: number, nome: string) => {
+    if (!confirm(`Excluir a apresentação “${nome}” com todos os slides? Não dá para desfazer.`)) return;
+    const { error } = await supabase.from("apresentacoes").delete().eq("id", id);
     if (error) return setAviso({ tipo: "erro", linhas: ["Não consegui excluir: " + error.message] });
     const l = await carregarLista();
-    setAtualId(null); setSlides([]); setTitulo(""); setAlterado(false);
-    try { localStorage.removeItem(CHAVE_ATUAL); } catch { /* ignora */ }
-    if (l.length) await abrir(l[0].id);
+    if (id === atualId) {
+      setAtualId(null); setSlides([]); setTitulo(""); setMesAtual(""); setFinalidadeAtual(""); setAlterado(false);
+      try { localStorage.removeItem(CHAVE_ATUAL); } catch { /* ignora */ }
+      if (l.length) await abrir(l[0].id);
+    }
     setAviso({ tipo: "ok", linhas: ["Apresentação excluída."] });
   };
+  const excluirApresentacao = () => { if (atualId !== null) excluirPorId(atualId, titulo); };
+
+  // biblioteca (por mês e finalidade)
+  const mesesBib = Array.from(new Set(lista.map((i) => (mesValido(i.mes) ? i.mes : "sem")))).sort().reverse();
+  const finalidadesBib = Array.from(new Set(lista.map((i) => finalidadeDe(i.finalidade)))).sort();
+  const finalidadesSugeridas = Array.from(new Set([...FINALIDADES_PADRAO, ...lista.map((i) => i.finalidade || "").filter(Boolean)]));
+  const filtradas = filtrarBiblioteca(lista, { mes: fMes, finalidade: fFinalidade, busca: fBusca });
+  const pBib = paginar(filtradas.length, pgBib.pagina, pgBib.tamanho);
+  const abrirDaBiblioteca = async (id: number) => { await trocarApresentacao(id); setPainelBiblioteca(false); };
 
   // ------------------------------------------------------------ imagens (Storage)
   const enviarArquivo = async (idApres: number, arquivo: Blob, nome: string, tipo?: string): Promise<string> => {
@@ -260,7 +293,7 @@ export default function ApresentacaoTimePage() {
     let id: number | null = null;
     try {
       setOcupado("Criando a apresentação…");
-      id = await criar(nome, []);
+      id = await criar(nome, [], { mes: mesGerar, finalidade: "Importada" });
       if (id === null) { setOcupado(null); return; }
       let novos: Slide[] = [];
       const linhas: string[] = [];
@@ -449,7 +482,11 @@ export default function ApresentacaoTimePage() {
     <select value={atualId ?? ""} onChange={(e) => trocarApresentacao(Number(e.target.value))} data-select-apresentacao
       className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold outline-none cursor-pointer max-w-xs">
       {lista.length === 0 && <option value="">Nenhuma apresentação</option>}
-      {lista.map((a) => <option key={a.id} value={a.id}>{a.titulo}</option>)}
+      {mesesBib.map((m) => (
+        <optgroup key={m} label={m === "sem" ? "Sem mês" : rotuloDoMes(m)}>
+          {lista.filter((a) => (mesValido(a.mes) ? a.mes : "sem") === m).map((a) => <option key={a.id} value={a.id}>{a.titulo} · {finalidadeDe(a.finalidade)}</option>)}
+        </optgroup>
+      ))}
     </select>
   );
 
@@ -461,6 +498,7 @@ export default function ApresentacaoTimePage() {
     <div className="min-h-screen bg-slate-950 p-6 md:p-8 text-slate-100 font-sans">
       {/* eslint-disable-next-line @next/next/no-page-custom-font */}
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&family=Montserrat:wght@300;400;700&family=Roboto:wght@300;400;700&family=Oswald:wght@300;400;700&family=Playfair+Display:wght@400;700&display=swap" />
+      <datalist id="finalidades-apres">{finalidadesSugeridas.map((f) => <option key={f} value={f} />)}</datalist>
       <div className="max-w-[98%] mx-auto space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
@@ -480,10 +518,56 @@ export default function ApresentacaoTimePage() {
             <button type="button" onClick={() => setPainelJuntar(!painelJuntar)} data-juntar-ia className="bg-violet-600 hover:bg-violet-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">🤖 Criar com IA a partir de várias</button>
             <button type="button" onClick={() => setPainelAcrescentar(!painelAcrescentar)} disabled={atualId === null} data-acrescentar-ia className="bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">✨ Acrescentar com IA</button>
             {seletor}
+            <button type="button" onClick={() => setPainelBiblioteca(!painelBiblioteca)} data-biblioteca className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer">📚 Biblioteca ({lista.length})</button>
             <button type="button" onClick={() => baixar("pdf")} disabled={total === 0 || !!ocupado} data-baixar-pdf title="Baixar a apresentação em PDF" className="bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer">⬇ Baixar PDF</button>
             <button type="button" onClick={() => baixar("pptx")} disabled={total === 0 || !!ocupado} data-baixar-pptx title="Baixar a apresentação em PowerPoint (cada slide como imagem)" className="bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold px-4 py-2.5 rounded-xl text-xs uppercase cursor-pointer">⬇ Baixar PPTX</button>
           </div>
         </div>
+
+        {painelBiblioteca && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3" data-painel-biblioteca>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className={rotuloCls}>Mês</label>
+                <select value={fMes} onChange={(e) => { setFMes(e.target.value); pgBib.voltarAoInicio(); }} data-filtro-mes className={campo + " !w-auto font-bold"}>
+                  <option value="">Todos os meses</option>
+                  {mesesBib.map((m) => <option key={m} value={m}>{m === "sem" ? "Sem mês" : rotuloDoMes(m)}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={rotuloCls}>Finalidade</label>
+                <select value={fFinalidade} onChange={(e) => { setFFinalidade(e.target.value); pgBib.voltarAoInicio(); }} data-filtro-finalidade className={campo + " !w-auto font-bold"}>
+                  <option value="">Todas as finalidades</option>
+                  {finalidadesBib.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+              </div>
+              <div className="flex-1 min-w-[200px] max-w-sm">
+                <label className={rotuloCls}>Buscar pelo nome</label>
+                <input type="text" value={fBusca} onChange={(e) => { setFBusca(e.target.value); pgBib.voltarAoInicio(); }} data-filtro-busca placeholder="ex.: lives" className={campo} />
+              </div>
+              {(fMes || fFinalidade || fBusca) && <button type="button" onClick={() => { setFMes(""); setFFinalidade(""); setFBusca(""); pgBib.voltarAoInicio(); }} className={btnPeq}>Limpar filtros</button>}
+            </div>
+            {filtradas.length === 0 ? (
+              <p className="text-xs text-slate-400 py-4 text-center" data-biblioteca-vazia>{lista.length === 0 ? "Nenhuma apresentação salva ainda." : "Nenhuma apresentação com esses filtros."}</p>
+            ) : (
+              <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl" data-biblioteca-lista>
+                {filtradas.slice(pBib.inicio, pBib.fim).map((a) => (
+                  <div key={a.id} data-biblioteca-item={a.id} className={`flex flex-wrap items-center gap-3 px-3 py-2.5 ${a.id === atualId ? "bg-indigo-950/40" : ""}`}>
+                    <div className="flex-1 min-w-[200px]">
+                      <p className="text-sm font-bold text-white">{a.titulo}{a.id === atualId && <span className="ml-2 text-[10px] text-indigo-300 font-black uppercase">aberta</span>}</p>
+                      <p className="text-[11px] text-slate-500">{a.updated_at ? "Atualizada em " + new Date(a.updated_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}</p>
+                    </div>
+                    <span className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-800 text-slate-200">{mesValido(a.mes) ? rotuloDoMes(a.mes) : "Sem mês"}</span>
+                    <span className="text-[11px] font-bold px-2 py-1 rounded-lg bg-indigo-950 text-indigo-300 border border-indigo-900/60">{finalidadeDe(a.finalidade)}</span>
+                    <button type="button" onClick={() => abrirDaBiblioteca(a.id)} disabled={!!ocupado} data-biblioteca-abrir className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer">Abrir</button>
+                    <button type="button" onClick={() => excluirPorId(a.id, a.titulo)} disabled={!!ocupado} data-biblioteca-excluir title="Excluir" className="bg-rose-950/60 text-rose-400 border border-rose-900/50 font-bold px-2.5 py-1.5 rounded-lg text-xs cursor-pointer disabled:opacity-40">🗑</button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Paginacao total={filtradas.length} pagina={pgBib.pagina} tamanho={pgBib.tamanho} onPagina={pgBib.setPagina} onTamanho={pgBib.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="apresentações" />
+          </div>
+        )}
 
         {painelAcrescentar && atualId !== null && (
           <AcrescentarComIA
@@ -503,7 +587,7 @@ export default function ApresentacaoTimePage() {
             mesInicial={mesGerar}
             carregarBanco={carregarBanco}
             confirmarDescarte={confirmarDescarte}
-            criarVazia={(nome) => criar(nome, [])}
+            criarVazia={(nome, mes) => criar(nome, [], { mes, finalidade: "Reunião mensal" })}
             enviar={(id, blob, nome, tipo) => enviarArquivo(id, blob, nome, tipo)}
             descartar={async (id) => { await supabase.from("apresentacoes").delete().eq("id", id); await carregarLista().catch(() => []); }}
             concluir={async (id, novos, linhas) => {
@@ -523,6 +607,10 @@ export default function ApresentacaoTimePage() {
               <div>
                 <label className={rotuloCls}>Mês da reunião</label>
                 <input type="month" value={mesGerar} onChange={(e) => { setMesGerar(e.target.value); try { setDescritivo(localStorage.getItem("apresentacao-descritivo-" + e.target.value) || ""); } catch { /* ignora */ } }} data-mes-gerar className={campo + " !w-auto font-bold"} />
+              </div>
+              <div>
+                <label className={rotuloCls}>Finalidade</label>
+                <input type="text" list="finalidades-apres" value={finalidadeGerar} onChange={(e) => setFinalidadeGerar(e.target.value.slice(0, 60))} data-finalidade-gerar className={campo + " !w-56 font-bold"} />
               </div>
               <p className="text-[11px] text-slate-400 flex-1 min-w-[260px]">Cria uma apresentação nova no padrão da reunião mensal, em visual moderno: budget anual, resultado do mês e acumulado, quadro de todos os canais e 3 slides por canal (resultado, estratégias, Ads e oportunidades), com os números do próprio aplicativo. Depois é só editar: texto, números, fonte, cor e posição de tudo.</p>
             </div>
@@ -595,6 +683,14 @@ export default function ApresentacaoTimePage() {
                   <label className={rotuloCls}>Nome da apresentação</label>
                   <input type="text" value={titulo} disabled={atualId === null} onChange={(e) => { setTitulo(e.target.value); setAlterado(true); }} data-nome-apresentacao className={campo + " font-bold"} />
                 </div>
+                <div>
+                  <label className={rotuloCls}>Mês</label>
+                  <input type="month" value={mesAtual} disabled={atualId === null} onChange={(e) => { setMesAtual(e.target.value); setAlterado(true); }} data-mes-apresentacao className={campo + " !w-auto font-bold"} />
+                </div>
+                <div>
+                  <label className={rotuloCls}>Finalidade</label>
+                  <input type="text" list="finalidades-apres" value={finalidadeAtual} disabled={atualId === null} onChange={(e) => { setFinalidadeAtual(e.target.value.slice(0, 60)); setAlterado(true); }} data-finalidade-apresentacao className={campo + " !w-52 font-bold"} />
+                </div>
                 <button type="button" onClick={salvar} disabled={atualId === null || !alterado || !!ocupado} data-salvar
                   className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer shadow">💾 Salvar</button>
                 {alterado && <span className="text-[11px] font-bold text-amber-400" data-nao-salvo>● alterações não salvas</span>}
@@ -612,6 +708,14 @@ export default function ApresentacaoTimePage() {
                   <div className="flex-1 min-w-[220px] max-w-md">
                     <label className={rotuloCls}>Nome da nova apresentação</label>
                     <input type="text" value={nomeNova} onChange={(e) => setNomeNova(e.target.value)} placeholder="ex.: Reunião mensal – Novembro/2026" data-nome-nova className={campo} />
+                  </div>
+                  <div>
+                    <label className={rotuloCls}>Mês</label>
+                    <input type="month" value={mesNova || mesGerar} onChange={(e) => setMesNova(e.target.value)} data-mes-nova className={campo + " !w-auto font-bold"} />
+                  </div>
+                  <div>
+                    <label className={rotuloCls}>Finalidade</label>
+                    <input type="text" list="finalidades-apres" value={finalidadeNova} onChange={(e) => setFinalidadeNova(e.target.value.slice(0, 60))} data-finalidade-nova className={campo + " !w-52 font-bold"} />
                   </div>
                   <button type="button" onClick={() => criarNova(true)} disabled={!!ocupado} data-criar-modelo className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2.5 rounded-xl text-xs cursor-pointer">Com o modelo “Reunião mensal”</button>
                   <button type="button" onClick={() => criarNova(false)} disabled={!!ocupado} data-criar-branco className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs cursor-pointer">Em branco</button>
