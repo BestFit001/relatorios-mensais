@@ -275,6 +275,7 @@ export default function ConfigMapaCadastros({
             <button type="button" onClick={limparBaseTiny} disabled={!!ocupado} className="bg-rose-950/60 text-rose-400 border border-rose-900/50 text-[10px] font-bold py-1 px-2.5 rounded-lg cursor-pointer disabled:opacity-50">🗑️ Limpar Base Tiny</button>
           </div>
           <p className="text-xs text-slate-400">Substitui o estoque da base: SKU que não vier na planilha sai da base e SKU repetido tem as quantidades somadas (mesma regra da Curva ABC).</p>
+          <p data-aviso-base-tiny-api className="text-[11px] text-amber-300">O Mapa de Cadastros (SKUs por canal e SKUs para exclusão) agora lê os SKUs direto da API do Tiny: use “Atualizar da Best Fit” no Mapa Best. Esta planilha segue alimentando as outras telas (Curva ABC, Ranking, Full…).</p>
           <div className="flex flex-wrap gap-4">
             <CampoLetra rotulo="Coluna do SKU" dado="sku" valor={letras.sku} onMudar={(v) => setLetras((l) => ({ ...l, sku: v }))} onSalvar={() => salvarLetra("sku")} />
             <CampoLetra rotulo="Coluna do estoque" dado="estoque" valor={letras.estoque} onMudar={(v) => setLetras((l) => ({ ...l, estoque: v }))} onSalvar={() => salvarLetra("estoque")} />

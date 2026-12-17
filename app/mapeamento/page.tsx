@@ -12,6 +12,7 @@ import { carregarPaiManual, salvarPaiManual } from "../../lib/skuPaiDb";
 import { registrarCadastrosFeitos } from "../../lib/cadastrosFeitos";
 import { normalizarSkuPai, paiPadrao } from "../../lib/skuPai";
 import { carregarParaExclusao } from "../../lib/skusExclusao";
+import { montarBaseTiny, skusParaExcluir } from "../../lib/mapaExclusaoTiny";
 import { canaisSemRepeticao, canalTemCadastro, normalizarNomeCanal, normalizarSkuVenda, pendentesDeRegistro } from "../../lib/vendasCanaisLogica";
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -111,7 +112,9 @@ export default function MapeamentoPage() {
   const [canais, setCanais] = useState<string[]>([]);
   const [ocultos, setOcultos] = useState<Set<string>>(new Set());   // canais ocultos no painel (nome normalizado)
   const [itens, setItens] = useState<ItemCadastro[]>([]);
-  const [novos, setNovos] = useState<ItemCadastro[]>([]);   // Novos Cadastros que ainda não estão na base do Tiny: só entram na sub-aba "SKUs por canal" (não mexem nos gráficos nem no progresso)
+  const [excluirTiny, setExcluirTiny] = useState<ItemCadastro[]>([]);   // cadastrados em canal que NÃO estão no Tiny: lista da sub-aba "SKUs para exclusão"
+  const [baseTiny, setBaseTiny] = useState<{ leituraEm: string | null; total: number }>({ leituraEm: null, total: 0 });   // base lida da API do Tiny (best_produtos)
+  const [pendExclusao, setPendExclusao] = useState<number | null>(null);        // exclusões ainda pendentes (a sub-aba avisa)
   const [paiManual, setPaiManual] = useState<Map<string, string>>(new Map());   // ajustes do SKU pai (sku normalizado -> pai)
   const [paraExclusao, setParaExclusao] = useState<Set<string>>(new Set());     // SKUs marcados "Para exclusão" (normalizados)
 
@@ -128,16 +131,15 @@ export default function MapeamentoPage() {
     setErro("");
     try {
       // tudo em paralelo; só as colunas necessárias; só o que está presente (presente = true)
-      const [regras, tiny, status, mapas, cfgOcultos, prodCompras, prodCustos, novosCad] = await Promise.all([
+      const [regras, tiny, status, mapas, cfgOcultos, prodCompras, prodCustos] = await Promise.all([
         supabase.from("config_regras_canais").select("canal").order("id"),
-        buscarTudo("cadastros_base_tiny", "sku, estoque"),
+        buscarTudo("best_produtos", "sku, situacao, tipo_variacao, estoque_saldo, atualizado_em"),   // SKUs vêm da API do Tiny (Mapa Best > Atualizar da Best Fit)
         buscarTudo("status_skus_catalogo", "sku, status"),
         buscarTudo("mapeamento_canais_skus", "canal, sku", (q) => q.eq("presente", true)),
         supabase.from("config_regras_tiny").select("coluna").eq("campo", CAMPO_OCULTOS).maybeSingle(),
         // nome e marca são complemento: se alguma tabela não responder, o mapa continua funcionando sem eles
         buscarTudo("compras_produtos", "grade, produto, marca").catch(() => [] as any[]),
         buscarTudo("tabela_custos_skus", "sku, produto").catch(() => [] as any[]),
-        buscarTudo("produtos_novos_cadastrados", "sku, produto, marca, canais_enviados").catch(() => [] as any[]),
       ]);
       if (regras.error) throw new Error(regras.error.message);
       setOcultos(new Set(String(cfgOcultos.data?.coluna ?? "").split(",").map((x) => x.trim()).filter(Boolean)));
@@ -152,10 +154,12 @@ export default function MapeamentoPage() {
 
       // sku -> presença por canal, montado uma única vez
       const presencaPorSku = new Map<string, boolean[]>();
+      const skuDoCanal = new Map<string, string>();   // sku normalizado -> como veio da planilha do canal
       for (const m of mapas) {
         const i = idxCanal.get(normalizarNomeCanal(m.canal));
         if (i === undefined) continue;
         const k = normalizarSku(m.sku);
+        if (!skuDoCanal.has(k)) skuDoCanal.set(k, String(m.sku));
         let arr = presencaPorSku.get(k);
         if (!arr) {
           arr = new Array(listaCanais.length).fill(false);
@@ -174,31 +178,26 @@ export default function MapeamentoPage() {
       }
 
       const vazio = new Array(listaCanais.length).fill(false);
-      const resultado: ItemCadastro[] = tiny.map((t: any) => {
-        const skuNorm = normalizarSku(t.sku);
-        const estoque = Number(t.estoque || 0);
-        const st = mapaStatus.get(skuNorm) || "Normal";
-        const grupo: Grupo = st === "Obsoleto" ? G_OBSOLETO : estoque > 0 ? G_COM_ESTOQUE : G_SEM_ESTOQUE;
-        return { sku: t.sku, skuNorm, estoque, status: st, grupo, pres: presencaPorSku.get(skuNorm) || vazio, nome: nomePorSku.get(skuNorm) || "", marca: marcaPorSku.get(skuNorm) || "" };
+      const base = montarBaseTiny(tiny);
+      const resultado: ItemCadastro[] = base.catalogo.map((t) => {
+        const st = mapaStatus.get(t.skuNorm) || "Normal";
+        const grupo: Grupo = st === "Obsoleto" ? G_OBSOLETO : t.estoque > 0 ? G_COM_ESTOQUE : G_SEM_ESTOQUE;
+        return { sku: t.sku, skuNorm: t.skuNorm, estoque: t.estoque, status: st, grupo, pres: presencaPorSku.get(t.skuNorm) || vazio, nome: nomePorSku.get(t.skuNorm) || "", marca: marcaPorSku.get(t.skuNorm) || "" };
       });
 
-      // Produtos de Novos Cadastros: o cadastro nos canais é marcado AQUI (✅/❌ em "SKUs por canal"). Os que ainda não estão na base do Tiny entram na lista.
-      // Marcas feitas à mão na sub-aba Canais de Novos Cadastros (antigas) continuam valendo.
-      const naBase = new Set(resultado.map((r) => r.skuNorm));
-      const novosLista: ItemCadastro[] = [];
-      for (const n of novosCad) {
-        const skuNorm = normalizarSku(n.sku);
-        if (!skuNorm || naBase.has(skuNorm)) continue;
-        naBase.add(skuNorm);
-        const pres = (presencaPorSku.get(skuNorm) || vazio).slice();
-        const ce = (n.canais_enviados || {}) as Record<string, boolean>;
-        for (const c of Object.keys(ce)) { if (ce[c] === true) { const i = idxCanal.get(normalizarNomeCanal(c)); if (i !== undefined) pres[i] = true; } }
-        novosLista.push({ sku: String(n.sku), skuNorm, estoque: 0, status: "Normal", grupo: G_SEM_ESTOQUE, pres, nome: String(n.produto || "").trim() || nomePorSku.get(skuNorm) || "", marca: String(n.marca || "").trim() || marcaPorSku.get(skuNorm) || "", novo: true });
-      }
+      // Sub-aba "SKUs para exclusão": o que está CADASTRADO em algum canal mas não existe mais na lista de produtos do Tiny
+      const skuNosCanais = new Map<string, string>();
+      presencaPorSku.forEach((pres, k) => { if (pres.some(Boolean)) skuNosCanais.set(k, skuDoCanal.get(k) || k); });
+      const exc = skusParaExcluir(skuNosCanais, base.existentes);
+      const paraExcluir: ItemCadastro[] = exc.lista.map((x) => {
+        const st = mapaStatus.get(x.skuNorm) || "Normal";
+        return { sku: x.sku, skuNorm: x.skuNorm, estoque: 0, status: st, grupo: st === "Obsoleto" ? G_OBSOLETO : G_SEM_ESTOQUE, pres: presencaPorSku.get(x.skuNorm) || vazio, nome: nomePorSku.get(x.skuNorm) || "", marca: marcaPorSku.get(x.skuNorm) || "" };
+      });
+      setBaseTiny({ leituraEm: base.leituraEm, total: base.existentes.size });
+      setExcluirTiny(paraExcluir);
 
       setCanais(listaCanais);
       setItens(resultado);
-      setNovos(novosLista);
       setPaiManual(await carregarPaiManual());
       setParaExclusao(await carregarParaExclusao());
     } catch (e: any) {
@@ -214,7 +213,7 @@ export default function MapeamentoPage() {
     try {
       const [regras, tiny, mapas, vendas] = await Promise.all([
         supabase.from("config_regras_canais").select("canal").order("id"),
-        buscarTudo("cadastros_base_tiny", "sku"),
+        buscarTudo("best_produtos", "sku"),
         buscarTudo("mapeamento_canais_skus", "canal, sku", (q) => q.eq("presente", true)),
         buscarTudo("vendas_canais", "canal, sku"),
       ]);
@@ -304,7 +303,7 @@ export default function MapeamentoPage() {
         const pres = it.pres.slice(); pres[idx] = true;   // cópia: o vetor "vazio" é compartilhado entre SKUs sem cadastro
         return { ...it, pres };
       });
-      setItens(marcar); setNovos(marcar);
+      setItens(marcar);
     }
     return null;
   }, [canais]);
@@ -323,7 +322,8 @@ export default function MapeamentoPage() {
     return null;
   }, []);
 
-  const itensDaListaDeSkus = useMemo(() => (novos.length ? [...itens, ...novos] : itens), [itens, novos]);
+  const skusParaExcluirSet = useMemo(() => new Set(excluirTiny.map((x) => x.skuNorm)), [excluirTiny]);
+  const itensDaListaDeSkus = itens;   // a lista de SKUs por canal vem só do Tiny (API)
 
   const { filtrados, progresso } = useMemo(() => {
     const lista: ItemCadastro[] = [];
@@ -403,7 +403,7 @@ export default function MapeamentoPage() {
             SKUs por canal
           </button>
           <button data-subaba="exclusao" onClick={() => setSubAba("exclusao")} className={classeAba(subAba === "exclusao")}>
-            SKUs para exclusão{paraExclusao.size > 0 && <span className="ml-1.5 opacity-80">({fmtInt(paraExclusao.size)})</span>}
+            SKUs para exclusão{excluirTiny.length > 0 && <span data-contagem-exclusao className="ml-1.5 opacity-80">({fmtInt(pendExclusao ?? excluirTiny.length)})</span>}
           </button>
           <button data-subaba="graficos" onClick={() => setSubAba("graficos")} className={classeAba(subAba === "graficos")}>
             Gráficos
@@ -458,7 +458,7 @@ export default function MapeamentoPage() {
         {subAba === "skus" && <SkusPorCanal itens={itensDaListaDeSkus} visiveis={visiveis} loading={loading} onCadastrar={registrarCadastro} onCadastrarVarios={registrarCadastros} paraExclusao={paraExclusao} paiManual={paiManual} onEditarPai={editarPai} />}
 
         {/* ═════════════ SUB-ABA: SKUs PARA EXCLUSÃO ═════════════ */}
-        {subAba === "exclusao" && <SkusParaExclusao itens={itens} visiveis={visiveis} paraExclusao={paraExclusao} loading={loading} paiManual={paiManual} />}
+        {subAba === "exclusao" && <SkusParaExclusao itens={excluirTiny} visiveis={visiveis} paraExclusao={skusParaExcluirSet} loading={loading} paiManual={paiManual} leituraTiny={baseTiny.leituraEm} totalTiny={baseTiny.total} onPendentes={setPendExclusao} />}
 
         {/* ═════════════ SUB-ABA: GRÁFICOS ═════════════ */}
         {subAba === "graficos" && (

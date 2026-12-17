@@ -1,27 +1,37 @@
 "use client";
-// Mapa de Cadastros > SKUs para exclusão: a lista de SKUs marcados "Para exclusão" e, por canal, a caixinha que marca quando o SKU
-// já foi excluído dali. Onde o SKU não está cadastrado no canal aparece ❌ (nada a excluir), como no resto do Mapa.
+// Mapa de Cadastros > SKUs para exclusão: tudo o que consta como CADASTRADO em algum canal e NÃO está na lista de produtos do Tiny (API),
+// e, por canal, a caixinha que marca quando o SKU já foi excluído dali. Onde o SKU não está cadastrado no canal aparece ❌ (nada a excluir).
 import React, { useEffect, useMemo, useState } from "react";
 import { carregarExclusoesCanal, chaveExclusaoCanal, marcarExclusaoCanal } from "../../lib/skusExclusao";
 import { normalizarSkuPai, paiDoSku } from "../../lib/skuPai";
+import Paginacao from "./Paginacao";
+import { usePaginacao } from "./usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 
 type ItemMapa = { sku: string; estoque: number; status: string; pres: boolean[]; nome: string; marca: string };
-type Props = { itens: ItemMapa[]; visiveis: { canal: string; i: number }[]; paraExclusao: Set<string>; loading: boolean; paiManual?: Map<string, string> };
+type Props = {
+  itens: ItemMapa[]; visiveis: { canal: string; i: number }[]; paraExclusao: Set<string>; loading: boolean; paiManual?: Map<string, string>;
+  /** quando a base de produtos do Tiny foi lida pela última vez, e quantos SKUs ela tem (0 = ainda não foi lida) */
+  leituraTiny?: string | null; totalTiny?: number;
+  /** avisa a página quantos SKUs ainda têm exclusão pendente */
+  onPendentes?: (n: number) => void;
+};
 type Visao = "filhos" | "pais" | "pais_filhos";
 type Linha = { norm: string; item: ItemMapa | null };
 type Grupo = { pai: string; filhos: Linha[]; pend: boolean };
 
 const fmtInt = (n: number) => n.toLocaleString("pt-BR");
+const quandoLido = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }); };
 
-export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loading, paiManual }: Props) {
+export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loading, paiManual, leituraTiny, totalTiny, onPendentes }: Props) {
   const [visao, setVisao] = useState<Visao>("filhos");
   const [feitos, setFeitos] = useState<Set<string>>(new Set());
   const [carregado, setCarregado] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
   const [situacao, setSituacao] = useState<"TODOS" | "PENDENTES" | "CONCLUIDOS">("PENDENTES");
-  const [porPagina, setPorPagina] = useState(50);
-  const [pag, setPag] = useState(1);
+  const pg = usePaginacao("mapa_exclusao_tiny", 50);
+  const voltarInicio = () => pg.voltarAoInicio();
 
   useEffect(() => { carregarExclusoesCanal().then((s) => { setFeitos(s); setCarregado(true); }); }, []);
 
@@ -44,6 +54,7 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
     return { pend, porCanal };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linhas, visiveis, feitos]);
+  useEffect(() => { if (carregado) onPendentes?.(resumo.pend); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [resumo.pend, carregado]);
 
   const termos = useMemo(() => busca.split(",").map((t) => t.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()).filter(Boolean), [busca]);
   const filtradas = useMemo(() => linhas.filter((l) => {
@@ -69,10 +80,9 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
 
   const porPai = visao !== "filhos";
   const totalUnidades = porPai ? gruposFiltrados.length : filtradas.length;
-  const paginas = Math.max(1, Math.ceil(totalUnidades / porPagina));
-  const atual = Math.min(pag, paginas);
-  const pagina = filtradas.slice((atual - 1) * porPagina, atual * porPagina);
-  const paginaGrupos = gruposFiltrados.slice((atual - 1) * porPagina, atual * porPagina);
+  const pp = paginar(totalUnidades, pg.pagina, pg.tamanho);
+  const pagina = filtradas.slice(pp.inicio, pp.fim);
+  const paginaGrupos = gruposFiltrados.slice(pp.inicio, pp.fim);
 
   // Caixinha do pai: vale para todos os filhos dele que existem naquele canal
   const alternarPai = async (g: Grupo, canal: string, marcar: boolean) => {
@@ -114,17 +124,14 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
         <td className={`p-3.5 ${recuado ? "pl-9" : ""}`}>
           <span className="font-mono font-bold text-slate-200">{recuado && <span className="text-slate-600 mr-1">└</span>}{item?.sku || norm.toUpperCase()}</span>
           {item?.nome && <span className="block text-[10px] text-slate-400 max-w-[300px] truncate">{item.nome}</span>}
-          {!item && <span className="block text-[10px] text-slate-500">fora da base de cadastros</span>}
         </td>
         <td className="p-3.5 text-center">{item ? <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.status === "Obsoleto" ? "bg-rose-950/60 text-rose-400 border border-rose-900/50" : "bg-emerald-950/60 text-emerald-400 border border-emerald-900/50"}`}>{item.status}</span> : "—"}</td>
-        <td className={`p-3.5 text-right font-bold ${item && item.estoque > 0 ? "text-indigo-400" : "text-slate-500"}`}>{item ? item.estoque : "—"}</td>
         {visiveis.map((v) => celulaCanal(norm, item, v))}
       </tr>
     );
   };
 
   const linhaPai = (g: Grupo) => {
-    const estoque = g.filhos.reduce((n, f) => n + (f.item?.estoque || 0), 0);
     const nome = g.filhos.find((f) => f.item?.nome)?.item?.nome || "";
     const pendentes = g.filhos.filter((f) => pendente(f.norm, f.item)).length;
     return (
@@ -134,7 +141,6 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
           <span className="block text-[10px] text-slate-400 max-w-[300px] truncate">{g.filhos.length} filho(s) na lista{pendentes > 0 ? ` · ${pendentes} com exclusão pendente` : " · todos concluídos"}{nome ? ` · ${nome}` : ""}</span>
         </td>
         <td className="p-3.5 text-center text-slate-500">—</td>
-        <td className={`p-3.5 text-right font-bold ${estoque > 0 ? "text-indigo-400" : "text-slate-500"}`}>{estoque}</td>
         {visiveis.map((v) => {
           const presentes = g.filhos.filter((f) => f.item?.pres[v.i]);
           if (presentes.length === 0) return <td key={v.canal} className="p-3.5 text-center"><span data-sem-canal className="text-rose-500/60 text-sm">❌</span></td>;
@@ -154,29 +160,31 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
   };
 
   if (loading || !carregado) return <p className="p-10 text-center text-slate-400 font-medium bg-slate-900/90 rounded-2xl border border-slate-800">Carregando…</p>;
-  if (paraExclusao.size === 0) return <div data-sem-exclusao className="p-10 text-center text-sm text-slate-500 bg-slate-900/90 rounded-2xl border border-slate-800">Nenhum SKU marcado como “Para exclusão”. Suba a planilha em ⚙️ Configurações &gt; Produtos para exclusão.</div>;
+  if (!totalTiny) return <div data-sem-base-tiny className="p-10 text-center text-sm text-amber-300 bg-slate-900/90 rounded-2xl border border-amber-800/50">A lista de produtos do Tiny ainda não foi lida. Abra o <strong>Mapa Best</strong> e clique em “Atualizar da Best Fit”: depois disso esta aba mostra o que está cadastrado nos canais e já não existe no Tiny.</div>;
+  if (paraExclusao.size === 0) return <div data-sem-exclusao className="p-10 text-center text-sm text-slate-500 bg-slate-900/90 rounded-2xl border border-slate-800">Nenhum SKU cadastrado nos canais está fora do Tiny. Tudo o que está nos canais existe na lista de produtos do Tiny{leituraTiny ? ` (lida em ${quandoLido(leituraTiny)})` : ""}.</div>;
 
   return (
     <div className="space-y-6" data-skus-exclusao>
       <div className="bg-slate-900/90 p-6 rounded-2xl border border-slate-800 shadow-xl">
         <h2 className="text-lg font-bold text-white">SKUs para exclusão</h2>
-        <p className="text-xs text-slate-400 mt-1 mb-5 max-w-3xl">Marque a caixinha quando o SKU for excluído do canal. O ❌ aparece onde o SKU não está cadastrado (não há o que excluir). O SKU sai de “Pendentes” quando todas as caixinhas dos canais em que ele existe estiverem marcadas.</p>
+        <p className="text-xs text-slate-400 mt-1 mb-2 max-w-3xl">SKUs que estão cadastrados em algum canal e <strong className="text-slate-200">não existem mais na lista de produtos do Tiny</strong> (lida pela API). Marque a caixinha quando o SKU for excluído do canal. O ❌ aparece onde o SKU não está cadastrado (não há o que excluir). O SKU sai de “Pendentes” quando todas as caixinhas dos canais em que ele existe estiverem marcadas.</p>
+        {leituraTiny && <p data-leitura-tiny className="text-[11px] text-slate-500 mb-5">Base do Tiny: {fmtInt(totalTiny || 0)} SKUs, lida em {quandoLido(leituraTiny)}. Para refletir exclusões ou cadastros recentes, clique em “Atualizar da Best Fit” no Mapa Best.</p>}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">SKUs na lista</div><div data-total-lista className="text-2xl font-black text-amber-400 mt-1">{fmtInt(linhas.length)}</div><div data-total-pais className="text-[10px] text-slate-500 mt-0.5">de {fmtInt(grupos.length)} pai(s)</div></div>
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">SKUs fora do Tiny</div><div data-total-lista className="text-2xl font-black text-amber-400 mt-1">{fmtInt(linhas.length)}</div><div data-total-pais className="text-[10px] text-slate-500 mt-0.5">de {fmtInt(grupos.length)} pai(s)</div></div>
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">Com exclusão pendente</div><div data-total-pendentes className="text-2xl font-black text-rose-400 mt-1">{fmtInt(resumo.pend)}</div></div>
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">Concluídos</div><div className="text-2xl font-black text-emerald-400 mt-1">{fmtInt(linhas.length - resumo.pend)}</div></div>
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">Fora da base de cadastros</div><div className="text-2xl font-black text-slate-300 mt-1">{fmtInt(linhas.filter((l) => !l.item).length)}</div></div>
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4"><div className="text-[11px] font-bold text-slate-400">SKUs no Tiny</div><div data-total-tiny className="text-2xl font-black text-slate-300 mt-1">{fmtInt(totalTiny || 0)}</div></div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex rounded-xl overflow-hidden border border-slate-700" data-visao-exclusao role="group" aria-label="Visualizar por">
             {([["filhos", "Filhos"], ["pais", "Pais"], ["pais_filhos", "Pais e filhos"]] as [Visao, string][]).map(([v, n]) => (
-              <button key={v} type="button" data-visao={v} onClick={() => { setVisao(v); setPag(1); }} className={`px-3 py-2 text-[11px] font-bold cursor-pointer ${visao === v ? "bg-indigo-600 text-white" : "bg-slate-950 text-slate-400 hover:text-white"}`}>{n}</button>
+              <button key={v} type="button" data-visao={v} onClick={() => { setVisao(v); voltarInicio(); }} className={`px-3 py-2 text-[11px] font-bold cursor-pointer ${visao === v ? "bg-indigo-600 text-white" : "bg-slate-950 text-slate-400 hover:text-white"}`}>{n}</button>
             ))}
           </div>
-          <input data-busca-exclusao value={busca} onChange={(e) => { setBusca(e.target.value); setPag(1); }} placeholder="Buscar SKU ou produto (separe por vírgula)…" className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-amber-500 w-72" />
-          <button type="button" data-sit="PENDENTES" onClick={() => { setSituacao("PENDENTES"); setPag(1); }} className={classeFiltro(situacao === "PENDENTES")}>Pendentes ({fmtInt(porPai ? pendPais : resumo.pend)})</button>
-          <button type="button" data-sit="CONCLUIDOS" onClick={() => { setSituacao("CONCLUIDOS"); setPag(1); }} className={classeFiltro(situacao === "CONCLUIDOS")}>Concluídos ({fmtInt(porPai ? grupos.length - pendPais : linhas.length - resumo.pend)})</button>
-          <button type="button" data-sit="TODOS" onClick={() => { setSituacao("TODOS"); setPag(1); }} className={classeFiltro(situacao === "TODOS")}>Todos ({fmtInt(porPai ? grupos.length : linhas.length)})</button>
+          <input data-busca-exclusao value={busca} onChange={(e) => { setBusca(e.target.value); voltarInicio(); }} placeholder="Buscar SKU ou produto (separe por vírgula)…" className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-amber-500 w-72" />
+          <button type="button" data-sit="PENDENTES" onClick={() => { setSituacao("PENDENTES"); voltarInicio(); }} className={classeFiltro(situacao === "PENDENTES")}>Pendentes ({fmtInt(porPai ? pendPais : resumo.pend)})</button>
+          <button type="button" data-sit="CONCLUIDOS" onClick={() => { setSituacao("CONCLUIDOS"); voltarInicio(); }} className={classeFiltro(situacao === "CONCLUIDOS")}>Concluídos ({fmtInt(porPai ? grupos.length - pendPais : linhas.length - resumo.pend)})</button>
+          <button type="button" data-sit="TODOS" onClick={() => { setSituacao("TODOS"); voltarInicio(); }} className={classeFiltro(situacao === "TODOS")}>Todos ({fmtInt(porPai ? grupos.length : linhas.length)})</button>
         </div>
         {erro && <p data-erro-exclusao className="mt-3 text-xs font-bold text-rose-400">{erro}</p>}
       </div>
@@ -188,14 +196,13 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
               <tr>
                 <th className="p-3.5 min-w-[240px]">SKU</th>
                 <th className="p-3.5 text-center">Status</th>
-                <th className="p-3.5 text-right">Estoque</th>
                 {resumo.porCanal.map((c) => (
                   <th key={c.canal} className="p-3.5 text-center normal-case"><div className="uppercase">{c.canal}</div><div className="text-[10px] font-semibold text-slate-500">{fmtInt(c.feitos)}/{fmtInt(c.presentes)} excluídos</div></th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {totalUnidades === 0 && <tr><td colSpan={3 + visiveis.length} className="p-8 text-center text-slate-500">Nenhum {porPai ? "pai" : "SKU"} {situacao === "PENDENTES" ? "pendente" : situacao === "CONCLUIDOS" ? "concluído" : ""} com esse filtro.</td></tr>}
+              {totalUnidades === 0 && <tr><td colSpan={2 + visiveis.length} className="p-8 text-center text-slate-500">Nenhum {porPai ? "pai" : "SKU"} {situacao === "PENDENTES" ? "pendente" : situacao === "CONCLUIDOS" ? "concluído" : ""} com esse filtro.</td></tr>}
               {!porPai && pagina.map((l) => linhaFilho(l, false))}
               {porPai && paginaGrupos.map((g) => (
                 <React.Fragment key={g.pai}>
@@ -206,14 +213,8 @@ export default function SkusParaExclusao({ itens, visiveis, paraExclusao, loadin
             </tbody>
           </table>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-t border-slate-800">
-          <span className="text-[11px] text-slate-500">{totalUnidades === 0 ? (porPai ? "0 pais" : "0 SKUs") : `${(atual - 1) * porPagina + 1}–${Math.min(atual * porPagina, totalUnidades)} de ${fmtInt(totalUnidades)} ${porPai ? "pai(s)" : "SKU(s)"}`}</span>
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <select value={porPagina} onChange={(e) => { setPorPagina(Number(e.target.value)); setPag(1); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">{[25, 50, 100, 250].map((n) => <option key={n} value={n}>{n} por página</option>)}</select>
-            <button type="button" disabled={atual <= 1} onClick={() => setPag(atual - 1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 disabled:opacity-30 cursor-pointer">‹ Anterior</button>
-            <span>{atual}/{paginas}</span>
-            <button type="button" disabled={atual >= paginas} onClick={() => setPag(atual + 1)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-700 bg-slate-950 text-slate-300 disabled:opacity-30 cursor-pointer">Próxima ›</button>
-          </div>
+        <div className="p-4 border-t border-slate-800">
+          <Paginacao total={totalUnidades} pagina={pg.pagina} tamanho={pg.tamanho} onPagina={pg.setPagina} onTamanho={pg.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo={porPai ? "pais" : "SKUs"} />
         </div>
       </div>
     </div>
