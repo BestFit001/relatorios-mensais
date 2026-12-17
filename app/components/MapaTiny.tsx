@@ -110,7 +110,7 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
   async function sincronizar() {
     cancelar.current = false; setSincronizando(true); setAviso(null);
     const tarefa = iniciarTarefa(`Lendo a ${info.nome} no Tiny`, "Listando os produtos…");
-    let lidos = 0, comGtin = 0;
+    let lidos = 0, comGtin = 0, esperado = 0, inicio = "";   // esperado = total que o Tiny informou; inicio = relógio do servidor na 1ª página
     try {
       for (const sit of ["A", "I"]) {
         let offset: number | null = 0;
@@ -121,14 +121,31 @@ export default function MapaTiny({ conta }: { conta: ContaTiny }) {
             continue;
           }
           lidos += r.lidos || 0; comGtin += r.comGtin || 0;
+          if (!inicio && r.servidorEm) inicio = String(r.servidorEm);
+          if (offset === 0) esperado += Number(r.total) || 0;
           atualizarTarefa(tarefa, { detalhe: `Listando produtos ${sit === "A" ? "ativos" : "inativos"} (${lidos} lidos)` });
           offset = r.proximo ?? null;
           if (offset !== null) await dormir(300);
         }
       }
+      // leitura completa: o que o Tiny não devolveu mais (excluído lá) sai do app também
+      let removidos = 0, aviso2 = "";
+      if (!cancelar.current && inicio) {
+        atualizarTarefa(tarefa, { detalhe: "Conferindo os produtos excluídos no Tiny…" });
+        try {
+          let rem: any = await chamar({ acao: "remover_excluidos", inicio, lidos, esperado });
+          if (rem.precisaConfirmar) {
+            const ok = confirm(`${rem.obsoletos.toLocaleString("pt-BR")} de ${rem.existentes.toLocaleString("pt-BR")} produtos do app não existem mais no Tiny (mais de 20% do cadastro).\n\nRemover do app esses produtos?`);
+            rem = ok ? await chamar({ acao: "remover_excluidos", inicio, lidos, esperado, confirmar: true }) : { removidos: 0, recusou: rem.obsoletos };
+          }
+          removidos = Number(rem.removidos) || 0;
+          if (rem.pulou) aviso2 = ` Não removi excluídos: ${rem.pulou}.`;
+          else if (rem.recusou) aviso2 = ` ${rem.recusou.toLocaleString("pt-BR")} produto(s) que não existem mais no Tiny foram mantidos no app.`;
+        } catch (e: any) { aviso2 = ` Não consegui remover os excluídos: ${String(e?.message || e)}`; }
+      }
       await carregar();
       if (cancelar.current) { concluirTarefa(tarefa, "Interrompido"); setAviso({ ok: true, texto: `Leitura interrompida; ${lidos} produto(s) lidos.` }); }
-      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `Leitura concluída: ${lidos} produto(s) da ${info.nome}.${lidos > 0 ? (comGtin > 0 ? ` ${comGtin} com EAN guardado.` : " O Tiny não devolveu o EAN dos produtos nesta lista.") : ""}` }); }
+      else { concluirTarefa(tarefa, "Concluído"); setAviso({ ok: true, texto: `Leitura concluída: ${lidos} produto(s) da ${info.nome}.${lidos > 0 ? (comGtin > 0 ? ` ${comGtin} com EAN guardado.` : " O Tiny não devolveu o EAN dos produtos nesta lista.") : ""}${removidos > 0 ? ` ${removidos.toLocaleString("pt-BR")} produto(s) excluído(s) no Tiny saíram do app.` : ""}${aviso2}` }); }
     } catch (e: any) {
       falharTarefa(tarefa, String(e?.message || e)); setAviso({ ok: false, texto: String(e?.message || e) });
       if (e?.reconectar) chamar({ acao: "status" }).then(setStatus).catch(() => {});

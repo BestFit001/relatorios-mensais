@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { linhaDoProdutoV3 } from "../../../lib/tinyGca";
+import { decidirRemocao } from "../../../lib/tinyExcluidos";
 import { notasSalvas, refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../lib/tinyGcaNotas";
 import { CONTAS, contaDe, mesAtual, mesValido, type ContaTiny } from "../../../lib/contasTiny";
 import { linhasDaNota, notaEDevolucao } from "../../../lib/tinyEntradas";
@@ -63,6 +64,7 @@ export async function POST(req: Request) {
     if (acao === "listar") {
       const situacao = String(c?.situacao || "A"); const offset = Math.max(0, Number(c?.offset) || 0);
       if (!["A", "I"].includes(situacao)) return json({ erro: "Situação inválida." }, 400);
+      const servidorEm = new Date().toISOString();   // relógio do servidor: tudo regravado depois disso é "visto nesta leitura"
       const r = await chamarV3("/produtos", { situacao, limit: POR_PAGINA, offset }, repo);
       if (!r.ok) {
         if (r.motivo === "limite") return json({ limite: true, esperarS: r.esperarS ?? 60 });
@@ -76,7 +78,26 @@ export async function POST(req: Request) {
         if (error) return json({ erro: "Não consegui gravar os produtos: " + error.message }, 500);
       }
       const total = Number(r.json?.paginacao?.total) || 0;
-      return json({ situacao, offset, lidos: linhas.length, comGtin: linhas.filter((l) => l.gtin).length, total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+      return json({ situacao, offset, servidorEm, lidos: linhas.length, comGtin: linhas.filter((l) => l.gtin).length, total, proximo: itens.length === POR_PAGINA && offset + itens.length < total ? offset + itens.length : null });
+    }
+
+    // Fim de uma leitura completa: tira do app os produtos que o Tiny não devolveu mais (excluídos lá). Ver lib/tinyExcluidos.ts.
+    if (acao === "remover_excluidos") {
+      const inicio = String(c?.inicio || "");
+      if (!/^\d{4}-\d{2}-\d{2}T/.test(inicio) || isNaN(new Date(inicio).getTime())) return json({ erro: "Início da leitura inválido." }, 400);
+      const tabela = info.tabelas.produtos;
+      const [tot, obs] = await Promise.all([
+        supabase.from(tabela).select("id", { count: "exact", head: true }),
+        supabase.from(tabela).select("id", { count: "exact", head: true }).or(`atualizado_em.is.null,atualizado_em.lt.${inicio}`),
+      ]);
+      if (tot.error || obs.error) return json({ erro: "Não consegui conferir o cadastro: " + (tot.error || obs.error)!.message }, 500);
+      const d = decidirRemocao({ lidos: Number(c?.lidos) || 0, esperado: Number(c?.esperado) || 0, existentes: tot.count || 0, obsoletos: obs.count || 0, confirmado: c?.confirmar === true });
+      if (d.acao === "pular") return json({ removidos: 0, pulou: d.motivo });
+      if (d.acao === "nada") return json({ removidos: 0 });
+      if (d.acao === "confirmar") return json({ removidos: 0, precisaConfirmar: true, obsoletos: d.obsoletos, existentes: d.existentes });
+      const del = await supabase.from(tabela).delete({ count: "exact" }).or(`atualizado_em.is.null,atualizado_em.lt.${inicio}`);
+      if (del.error) return json({ erro: "Não consegui remover os excluídos: " + del.error.message }, 500);
+      return json({ removidos: del.count ?? d.obsoletos });
     }
 
     // Sonda só de leitura: testa se alguma rota da v3 (documentada ou não) devolve os anúncios. Devolve apenas status e NOMES de campos, nunca dados.
