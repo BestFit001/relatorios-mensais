@@ -275,12 +275,6 @@ export default function Navbar() {
             {sidebarAberta && <span className="hub-rotulo">Início</span>}
           </Link>
 
-          {/* SUGESTÕES PARA O APLICATIVO — liberado para todos os usuários logados */}
-          <Link href="/sugestoes" title="Sugestões para o aplicativo" className="hub-item" data-ativo={pathname === "/sugestoes"} data-menu-sugestoes>
-            <Lightbulb size={18} />
-            {sidebarAberta && <span className="hub-rotulo">Sugestões para o aplicativo</span>}
-          </Link>
-
           {/* SEÇÕES (geradas a partir de lib/rotasMenu.ts: mesma lista do Painel Admin) */}
           {SECOES_MENU.map((secao) => {
             const visiveis = secao.rotas.filter((r) => !r.oculta && temPermissao(r.id));
@@ -339,6 +333,12 @@ export default function Navbar() {
               </div>
             );
           })}
+
+          {/* SUGESTÕES PARA O APLICATIVO — sempre a última aba do menu, liberada para todos os usuários logados */}
+          <Link href="/sugestoes" title="Sugestões para o aplicativo" className="hub-item" data-ativo={pathname === "/sugestoes"} data-menu-sugestoes>
+            <Lightbulb size={18} />
+            {sidebarAberta && <span className="hub-rotulo">Sugestões para o aplicativo</span>}
+          </Link>
         </nav>
 
         <div className="hub-pe">
