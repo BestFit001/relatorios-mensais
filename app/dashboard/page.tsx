@@ -7,6 +7,7 @@ import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formula
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import AnaliseAnual from './AnaliseAnual';
 import { somarLancamentosAds } from '@/lib/resumoCanais';
+import { useResponsaveisCanais } from '@/lib/responsaveisCanais';
 import { herdarConfigDosCanais } from "../../lib/canalBase";
 import { registrarAbasDaTela } from '@/lib/planilhaDaTela';
 
@@ -32,6 +33,7 @@ const MESES_MAP: Record<string, string> = {
 };
 
 export default function DashboardPage() {
+  const responsavelDe = useResponsaveisCanais();   // analista(s) do canal definidos em Área do gestor; sem ninguém, vale o texto das Regras
   const [loading, setLoading] = useState(true);
   const [database, setDatabase] = useState<Record<string, any[]>>({});
 
@@ -640,7 +642,7 @@ export default function DashboardPage() {
   abasParaPlanilha.current = () => viewMode !== 'cards' ? [] : [{
     nome: 'Resumo por canal',
     linhas: channelAnalytics.map((c: any) => ({
-      'Canal': c.canal, 'Responsável': c.responsavel || 'Equipe', 'Mês': currentRefMonth,
+      'Canal': c.canal, 'Responsável': responsavelDe(c.canal, c.responsavel || 'Equipe'), 'Mês': currentRefMonth,
       'Meta (R$)': c.metaValor, '% da meta': c.progressoMetaPct / 100,
       'Faturamento bruto (R$)': c.faturadoBruto, 'Faturamento c/ redutor (R$)': c.faturadoComRedutor, 'Repasse líquido (R$)': c.repasseLiquidoTotal,
       'CMV (R$)': c.cmvCanal, 'Imposto (R$)': c.impostoCanal, 'Abatimento devoluções (R$)': c.devolucoesPdv, 'Frete reverso devoluções (R$)': c.devolucoesFrete,
@@ -962,7 +964,7 @@ export default function DashboardPage() {
                        <div className="w-11 h-11 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500 text-[10px] font-bold">Logo</div>
                      )}
                      <div>
-                       <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide">{item.responsavel || 'Equipe'}</span>
+                       <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wide">{responsavelDe(item.canal, item.responsavel || 'Equipe')}</span>
                        <h4 className="font-black text-white text-sm tracking-tight">{item.canal}</h4>
                      </div>
                    </div>

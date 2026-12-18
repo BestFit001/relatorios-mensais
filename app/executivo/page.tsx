@@ -7,6 +7,7 @@ import { avaliarFormulaPorUnidade as avaliarFormulaRepasse } from '@/lib/formula
 import { DESCONTAR_FRETE_ADS_NO_LUCRO, mesDoEnvio } from '@/lib/regrasLucro';
 import { herdarConfigDosCanais } from "../../lib/canalBase";
 import { somarLancamentosAds } from '@/lib/resumoCanais';
+import { useResponsaveisCanais } from '@/lib/responsaveisCanais';
 
 const TABELAS_SUPABASE = [
   'vendas_canais',
@@ -45,6 +46,7 @@ const OPCOES_MESES = [
 ];
 
 export default function PainelExecutivoPage() {
+  const responsavelDe = useResponsaveisCanais();   // analista(s) do canal definidos em Área do gestor; sem ninguém, vale o texto das Regras
   const [loading, setLoading] = useState(true);
   const [database, setDatabase] = useState<Record<string, any[]>>({});
   const [tarifasSiteMap, setTarifasSiteMap] = useState<Record<string, number>>({});
@@ -899,7 +901,7 @@ export default function PainelExecutivoPage() {
               </tr>
               {ecommerceChannels.map((item: any, idx: number) => (
                 <tr key={item.canal} className={`${idx % 2 === 0 ? 'bg-slate-900/50' : 'bg-slate-950/20'} hover:bg-slate-800/40 transition`}>
-                  <td className="py-2 px-3 font-bold border-r border-slate-800/50 whitespace-nowrap">{item.canal} <span className="text-[9px] text-slate-400 font-normal">({item.responsavel})</span></td>
+                  <td className="py-2 px-3 font-bold border-r border-slate-800/50 whitespace-nowrap">{item.canal} <span className="text-[9px] text-slate-400 font-normal">({responsavelDe(item.canal, item.responsavel)})</span></td>
                   <td className="py-2 px-3 text-right font-mono text-slate-300 whitespace-nowrap">R$ {item.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                   <td className="py-2 px-3 text-right font-bold text-white whitespace-nowrap">R$ {item.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                   <td className="py-2 px-3 text-right font-mono text-slate-400 whitespace-nowrap">R$ {item.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -942,7 +944,7 @@ export default function PainelExecutivoPage() {
               </tr>
               {physicalChannels.map((item: any, idx: number) => (
                 <tr key={item.canal} className={`${idx % 2 === 0 ? 'bg-slate-900/50' : 'bg-slate-950/20'} hover:bg-slate-800/40 transition`}>
-                  <td className="py-2 px-3 font-bold border-r border-slate-800/50 whitespace-nowrap">{item.canal} <span className="text-[9px] text-slate-400 font-normal">({item.responsavel})</span></td>
+                  <td className="py-2 px-3 font-bold border-r border-slate-800/50 whitespace-nowrap">{item.canal} <span className="text-[9px] text-slate-400 font-normal">({responsavelDe(item.canal, item.responsavel)})</span></td>
                   <td className="py-2 px-3 text-right font-mono text-slate-300 whitespace-nowrap">R$ {item.vendasDoDia.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                   <td className="py-2 px-3 text-right font-bold text-white whitespace-nowrap">R$ {item.faturadoComRedutor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                   <td className="py-2 px-3 text-right font-mono text-slate-400 whitespace-nowrap">R$ {item.metaValor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
