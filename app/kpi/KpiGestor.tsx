@@ -190,11 +190,11 @@ function ConfigGestor({ cfg, meses, gravar, recarregar }: { cfg: KpiGestorCfg; m
   const [inicio, setInicio] = useState(cfg.inicio); const [fim, setFim] = useState(cfg.fim);
   const [salario, setSalario] = useState(txt(cfg.salario)); const [salarios, setSalarios] = useState(txt(cfg.salarios));
   const [pesos, setPesos] = useState({ receita: txt(cfg.pesos.receita), roas: txt(cfg.pesos.roas), margem: txt(cfg.pesos.margem) });
-  const [metaRoas, setMetaRoas] = useState(txt(cfg.metaRoas)); const [modo, setModo] = useState<"media" | "total">(cfg.roasModo);
+  const [metaRoas, setMetaRoas] = useState(txt(cfg.metaRoas)); 
   const [reaj, setReaj] = useState<Record<string, string>>({}); const [sla, setSla] = useState<Record<string, string>>({});
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null); const [salvando, setSalvando] = useState(false);
   useEffect(() => {
-    setInicio(cfg.inicio); setFim(cfg.fim); setSalario(txt(cfg.salario)); setSalarios(txt(cfg.salarios)); setModo(cfg.roasModo); setMetaRoas(txt(cfg.metaRoas));
+    setInicio(cfg.inicio); setFim(cfg.fim); setSalario(txt(cfg.salario)); setSalarios(txt(cfg.salarios)); setMetaRoas(txt(cfg.metaRoas));
     setPesos({ receita: txt(cfg.pesos.receita), roas: txt(cfg.pesos.roas), margem: txt(cfg.pesos.margem) });
     const a: Record<string, string> = {}; Object.entries(cfg.brutoPorMes).forEach(([m, v]) => { a[m] = txt(v); }); setReaj(a);
     const b: Record<string, string> = {}; Object.entries(cfg.slaPorMes).forEach(([m, v]) => { b[m] = txt(v); }); setSla(b);
@@ -214,7 +214,7 @@ function ConfigGestor({ cfg, meses, gravar, recarregar }: { cfg: KpiGestorCfg; m
   const salvar = async () => {
     const brutoPorMes: Record<string, number> = {}; Object.entries(reaj).forEach(([m, t]) => { if (t.trim()) brutoPorMes[m] = num(t); });
     const slaPorMes: Record<string, number> = {}; Object.entries(sla).forEach(([m, t]) => { if (t.trim()) slaPorMes[m] = num(t); });
-    const nova: KpiGestorCfg = { inicio, fim, salario: salario.trim() ? num(salario) : null, salarios: num(salarios), brutoPorMes, pesos: { receita: num(pesos.receita), roas: num(pesos.roas), margem: num(pesos.margem) }, metaRoas: num(metaRoas), roasModo: modo, slaPorMes };
+    const nova: KpiGestorCfg = { inicio, fim, salario: salario.trim() ? num(salario) : null, salarios: num(salarios), brutoPorMes, pesos: { receita: num(pesos.receita), roas: num(pesos.roas), margem: num(pesos.margem) }, metaRoas: num(metaRoas), roasModo: "total", slaPorMes };
     setSalvando(true); setAviso(null);
     const e = await gravar(CAMPO_KPI_GESTOR, JSON.stringify(nova));
     setAviso(e ? { ok: false, texto: "Não consegui salvar: " + e } : { ok: true, texto: "KPI gestor salvo e recalculado." });
@@ -237,9 +237,7 @@ function ConfigGestor({ cfg, meses, gravar, recarregar }: { cfg: KpiGestorCfg; m
           <label key={k} className="text-xs font-semibold text-slate-400 block">{rot}<input value={pesos[k]} onChange={(e) => setPesos((p) => ({ ...p, [k]: e.target.value }))} inputMode="decimal" data-gestor-peso={k} className={campo + " block mt-1 w-28 text-right"} /></label>
         ))}
         <label className="text-xs font-semibold text-slate-400 block">Meta de ROAS (x)<input value={metaRoas} onChange={(e) => setMetaRoas(e.target.value)} inputMode="decimal" data-gestor-meta-roas className={campo + " block mt-1 w-28 text-right"} /></label>
-        <label className="text-xs font-semibold text-slate-400 block">ROAS calculado como
-          <select value={modo} onChange={(e) => setModo(e.target.value as "media" | "total")} data-gestor-roas-modo className={campo + " block mt-1"}><option value="media">Média do ROAS dos canais com Ads</option><option value="total">Retorno ÷ investimento de todos os canais</option></select>
-        </label>
+        <p className="text-xs text-slate-500 pb-2 max-w-xs" data-gestor-roas-modo>ROAS = retorno total ÷ investimento total dos canais com Ads (não é a média dos ROAS de cada canal).</p>
         <p className={`text-xs pb-2 ${Math.abs(somaPesos - 100) > 0.01 ? "text-rose-300" : "text-slate-500"}`}>Soma dos pesos: {somaPesos.toLocaleString("pt-BR")}% (precisa ser 100%).</p>
       </div>
 

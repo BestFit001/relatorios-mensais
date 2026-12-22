@@ -4,10 +4,15 @@
 export interface MetricaLive { mes: string | null; custoTotal: number; roiMedio: number }
 export interface CustoLivesPeriodo { tem: boolean; custo: number; roi: number; /** só existe planilha antiga, sem mês */ soSemMes: boolean }
 
-const media = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0);
+/** ROI de vários meses = retorno total ÷ custo total (cada mês pesa pelo seu custo), nunca a média simples dos ROIs mensais. */
+const roiPonderado = (v: MetricaLive[]) => {
+  const com = v.filter((l) => l.roiMedio > 0 && l.custoTotal > 0);
+  const custo = com.reduce((a, l) => a + l.custoTotal, 0);
+  return custo > 0 ? com.reduce((a, l) => a + l.roiMedio * l.custoTotal, 0) / custo : 0;
+};
 
 /**
- * Custo/ROI para um mês (AAAA-MM) ou, com `mes` vazio, para todos os meses somados (ROI = média dos meses).
+ * Custo/ROI para um mês (AAAA-MM) ou, com `mes` vazio, para todos os meses somados (ROI = retorno total ÷ custo total dos meses).
  * `aceitarSemMes`: usa a planilha antiga como se fosse do mês pedido (só enquanto nenhum mês foi registrado).
  */
 export function metricaDoMes(linhas: MetricaLive[], mes: string, aceitarSemMes = false): CustoLivesPeriodo {
@@ -20,7 +25,7 @@ export function metricaDoMes(linhas: MetricaLive[], mes: string, aceitarSemMes =
     if (r) return { tem: true, custo: r.custoTotal, roi: r.roiMedio, soSemMes: false };
     return aceitarSemMes && mensais.length === 0 && antigas.length > 0 ? daAntiga() : nenhum;
   }
-  if (mensais.length) return { tem: true, custo: mensais.reduce((a, l) => a + l.custoTotal, 0), roi: media(mensais.map((l) => l.roiMedio).filter((x) => x > 0)), soSemMes: false };
+  if (mensais.length) return { tem: true, custo: mensais.reduce((a, l) => a + l.custoTotal, 0), roi: roiPonderado(mensais), soSemMes: false };
   return antigas.length ? daAntiga() : nenhum;
 }
 

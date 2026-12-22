@@ -6,6 +6,13 @@
 export const calcularRoas = (receita: number, investimento: number): number | null => (investimento > 0 ? (Number(receita) || 0) / investimento : null);
 export const calcularRoi = (lucroAposAds: number, investimento: number): number | null => (investimento > 0 ? ((Number(lucroAposAds) || 0) / investimento) * 100 : null);
 
+/** ROAS de um conjunto (canais, campanhas, meses): retorno TOTAL ÷ investimento TOTAL. Nunca a média dos ROAS de cada item:
+ *  um item com investimento minúsculo (R$ 0,01 que "gerou" R$ 300) teria ROAS enorme e distorceria a média. Só entram itens com investimento. */
+export const calcularRoasTotal = (itens: { retorno: number; investimento: number }[]): number | null => {
+  const com = itens.filter((i) => (Number(i.investimento) || 0) > 0);
+  return calcularRoas(com.reduce((s, i) => s + (Number(i.retorno) || 0), 0), com.reduce((s, i) => s + (Number(i.investimento) || 0), 0));
+};
+
 const ok = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 /** "20,04x" */
 export const formatarRoas = (v: number | null | undefined): string => (ok(v) ? `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x` : "—");

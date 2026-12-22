@@ -6,6 +6,7 @@
 //  - faixas: bateu a meta (fator 1), ou 95%/90% dela (margem: 98%/95%) paga o fator correspondente; abaixo da última faixa, zero;
 //  - redutor: a taxa de cancelamento reduz o total (até 3,5% sem redutor; até 4,5% −20%; até 5,5% −50%; acima disso −100%).
 
+import { calcularRoasTotal } from "./roi";
 export interface FaixaRedutor { ate: number | null; reducao: number }
 /** Configuração de cada analista (a chave é o e-mail). */
 export interface AnalistaCfg {
@@ -275,9 +276,9 @@ export function calcularKpiAnalista(p: DadosPeriodo, canaisDoAnalista: string[],
 
   montar({ id: "receita", tipo: "receita", rotulo: "Receita total da empresa (Dashboard)", peso: pesos.r, formato: "moeda", meta: p.metaEmpresa, atingido: p.faturadoEmpresa }, cfg.faixas.receita);
 
-  const roasCanais = meus.filter((c) => c.adsInvest > 0).map((c) => c.adsRetorno / c.adsInvest);
-  const roas = roasCanais.length ? roasCanais.reduce((s, v) => s + v, 0) / roasCanais.length : 0;
-  montar({ id: "roas", tipo: "roas", rotulo: "Retorno de Ads (ROAS médio dos canais)", peso: pesos.a, formato: "x", meta: cfg.metaRoas, atingido: roas, semDados: roasCanais.length === 0,
+  const roasCanais = meus.filter((c) => c.adsInvest > 0);
+  const roas = calcularRoasTotal(roasCanais.map((c) => ({ retorno: c.adsRetorno, investimento: c.adsInvest }))) ?? 0;   // retorno total ÷ investimento total (não a média dos ROAS)
+  montar({ id: "roas", tipo: "roas", rotulo: "Retorno de Ads (ROAS: retorno ÷ investimento dos canais)", peso: pesos.a, formato: "x", meta: cfg.metaRoas, atingido: roas, semDados: roasCanais.length === 0,
     detalhe: roasCanais.length ? `${roasCanais.length} canal(is) com Ads lançado` : "nenhum canal com Ads lançado" }, cfg.faixas.roas);
 
   const n = Math.max(1, meus.length);

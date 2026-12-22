@@ -318,8 +318,8 @@ export default function RelatorioLivesPage() {
         const idxRoi = colunaParaIndice(colunaRoiLive);
 
         let custoTotalLives = 0;
-        let roiSoma = 0;
-        let countLives = 0;
+        let retornoTotal = 0;   // retorno de cada live = ROI da linha × custo da linha; o ROI do mês é retorno total ÷ custo total
+        let custoComRoi = 0;
 
         for (let i = 1; i < rawData.length; i++) {
           const row = rawData[i];
@@ -327,13 +327,13 @@ export default function RelatorioLivesPage() {
           const c = parseNumeroBruto(row[idxCusto]);
           const r = parseNumeroBruto(row[idxRoi]);
           custoTotalLives += c;
-          if (r > 0) {
-            roiSoma += r;
-            countLives++;
+          if (r > 0 && c > 0) {
+            retornoTotal += r * c;
+            custoComRoi += c;
           }
         }
 
-        const roiMedioCalc = countLives > 0 ? roiSoma / countLives : 0;
+        const roiMedioCalc = custoComRoi > 0 ? retornoTotal / custoComRoi : 0;   // não é a média dos ROIs das lives: uma live com custo de centavos distorceria tudo
 
         const del = await supabase.from("metricas_lives").delete().eq("mes", mesDestino);
         if (del.error) throw new Error(del.error.message);

@@ -1,6 +1,7 @@
 // "KPI gestor": variável de coordenador/gestor de e-commerce (planilha "KPIs E-C ALVARO2", assumido pelo Felipe em setembro de 2026).
 // Indicadores da empresa toda (só e-commerce): Receita 50%, ROAS 25% e Margem líquida total 25%, com redutor pelo SLA de envio.
 // O variável do ano é de 2 salários, repartido em 12 meses; a meta só vale a partir do dia em que a pessoa assumiu a função.
+import { calcularRoasTotal } from "./roi";
 import { diasNoMes, escolherFaixa, foraDoKpi, mesesDoCiclo, type DadosMes, type KpiConfig, type LinhaKpi } from "./kpi";
 
 export const CAMPO_KPI_GESTOR = "kpi_gestor_config";
@@ -20,14 +21,14 @@ export interface KpiGestorCfg {
   pesos: { receita: number; roas: number; margem: number };
   metaRoas: number;
   /** média = média do ROAS dos canais com Ads (como nos analistas); total = retorno ÷ investimento de todos os canais */
-  roasModo: "media" | "total";
+  roasModo: "total";   // só existe o cálculo total (retorno ÷ investimento); a média dos ROAS dos canais foi retirada
   /** SLA de envio no prazo (%) de cada mês; mês sem valor = sem redutor */
   slaPorMes: Record<string, number>;
 }
 
 export const CONFIG_GESTOR_PADRAO: KpiGestorCfg = {
   inicio: "2026-09-01", fim: "2026-12", salario: null, salarios: 2, brutoPorMes: {},
-  pesos: { receita: 50, roas: 25, margem: 25 }, metaRoas: 15, roasModo: "media", slaPorMes: {},
+  pesos: { receita: 50, roas: 25, margem: 25 }, metaRoas: 15, roasModo: "total", slaPorMes: {},
 };
 
 /** Faixas da planilha: receita e ROAS 100/95/90% da meta; margem 100/95/92%. */
@@ -58,7 +59,7 @@ export function lerConfigGestor(bruto: any): KpiGestorCfg {
   const pesos = { receita: numOk(p.receita) ?? d.pesos.receita, roas: numOk(p.roas) ?? d.pesos.roas, margem: numOk(p.margem) ?? d.pesos.margem };
   return {
     inicio, fim, salario: numOk(j.salario), salarios: numOk(j.salarios) ?? d.salarios, brutoPorMes: mapa(j.brutoPorMes),
-    pesos, metaRoas: numOk(j.metaRoas) ?? d.metaRoas, roasModo: j.roasModo === "total" ? "total" : "media", slaPorMes: mapa(j.slaPorMes, 100),
+    pesos, metaRoas: numOk(j.metaRoas) ?? d.metaRoas, roasModo: "total", slaPorMes: mapa(j.slaPorMes, 100),
   };
 }
 
@@ -107,10 +108,8 @@ export function calcularKpiGestor(d: DadosMes, c: KpiGestorCfg, kcfg: Pick<KpiCo
   montar({ id: "receita", tipo: "receita", rotulo: "Receita total do e-commerce (Dashboard)", peso: pesos.r, formato: "moeda", meta: d.metaEmpresa, atingido: d.faturadoEmpresa }, FAIXAS_GESTOR.receita);
 
   const comAds = canais.filter((x) => x.adsInvest > 0);
-  const roas = !comAds.length ? 0
-    : c.roasModo === "total" ? comAds.reduce((s, x) => s + x.adsRetorno, 0) / comAds.reduce((s, x) => s + x.adsInvest, 0)
-    : comAds.reduce((s, x) => s + x.adsRetorno / x.adsInvest, 0) / comAds.length;
-  montar({ id: "roas", tipo: "roas", rotulo: c.roasModo === "total" ? "Retorno de campanhas (ROAS total)" : "Retorno de campanhas (ROAS médio dos canais)", peso: pesos.a, formato: "x", meta: c.metaRoas, atingido: roas, semDados: comAds.length === 0,
+  const roas = calcularRoasTotal(comAds.map((x) => ({ retorno: x.adsRetorno, investimento: x.adsInvest }))) ?? 0;   // sempre retorno total ÷ investimento total; a média dos ROAS dos canais foi retirada
+  montar({ id: "roas", tipo: "roas", rotulo: "Retorno de campanhas (ROAS total)", peso: pesos.a, formato: "x", meta: c.metaRoas, atingido: roas, semDados: comAds.length === 0,
     detalhe: comAds.length ? `${comAds.length} canal(is) com Ads lançado` : "nenhum canal com Ads lançado" }, FAIXAS_GESTOR.roas);
 
   const bruto = canais.reduce((s, x) => s + x.brutoMargem, 0), lucro = canais.reduce((s, x) => s + x.lucroMargem, 0);
