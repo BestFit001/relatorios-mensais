@@ -81,7 +81,6 @@ export default function RelatorioLivesPage() {
   const [textoModal, setTextoModal] = useState(PADRAO_TEXTO_LIVE);     // texto que identifica live nessa coluna
   const [colunaVendedor, setColunaVendedor] = useState(PADRAO_COL_VENDEDOR);
   const [colunaCustosLive, setColunaCustosLive] = useState("F");
-  const [colunaRoiLive, setColunaRoiLive] = useState("K");
   const [percentualImposto, setPercentualImposto] = useState("9");
   const [percentualComissao, setPercentualComissao] = useState("14");
   // Taxas e tarifas: a fórmula vem da aba Regras (canal escolhido). A coluna do valor pago (abaixo) é a base da fórmula;
@@ -154,7 +153,6 @@ export default function RelatorioLivesPage() {
           if (cfg.campo === "live_texto_modal") setTextoModal(String(cfg.coluna || PADRAO_TEXTO_LIVE));
           if (cfg.campo === "live_col_vendedor") setColunaVendedor(String(cfg.coluna || PADRAO_COL_VENDEDOR));
           if (cfg.campo === "live_col_custo_live") setColunaCustosLive(cfg.coluna);
-          if (cfg.campo === "live_col_roi_live") setColunaRoiLive(cfg.coluna);
           if (cfg.campo === "live_imposto") setPercentualImposto(cfg.coluna);
           if (cfg.campo === "live_comissao") setPercentualComissao(cfg.coluna);
           if (cfg.campo === "live_canal_regras") setCanalRegras(cfg.coluna);
@@ -236,7 +234,6 @@ export default function RelatorioLivesPage() {
         { campo: "live_texto_modal", coluna: String(textoModal).trim() || PADRAO_TEXTO_LIVE },
         { campo: "live_col_vendedor", coluna: String(colunaVendedor).trim().toUpperCase() || PADRAO_COL_VENDEDOR },
         { campo: "live_col_custo_live", coluna: String(colunaCustosLive) },
-        { campo: "live_col_roi_live", coluna: String(colunaRoiLive) },
         { campo: "live_imposto", coluna: String(percentualImposto) },
         { campo: "live_comissao", coluna: String(percentualComissao) },
         { campo: "live_canal_regras", coluna: String(canalRegras) },
@@ -315,36 +312,25 @@ export default function RelatorioLivesPage() {
         const rawData: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
 
         const idxCusto = colunaParaIndice(colunaCustosLive);
-        const idxRoi = colunaParaIndice(colunaRoiLive);
 
         let custoTotalLives = 0;
-        let retornoTotal = 0;   // retorno de cada live = ROI da linha × custo da linha; o ROI do mês é retorno total ÷ custo total
-        let custoComRoi = 0;
-
+        // Só o custo vem da planilha de Ads. O ROI/ROAS das lives são calculados na tela com valores reais (vendas e liquidez ÷ custo): nada de usar o % de ROI da planilha.
         for (let i = 1; i < rawData.length; i++) {
           const row = rawData[i];
           if (!row || row.length === 0) continue;
-          const c = parseNumeroBruto(row[idxCusto]);
-          const r = parseNumeroBruto(row[idxRoi]);
-          custoTotalLives += c;
-          if (r > 0 && c > 0) {
-            retornoTotal += r * c;
-            custoComRoi += c;
-          }
+          custoTotalLives += parseNumeroBruto(row[idxCusto]);
         }
-
-        const roiMedioCalc = custoComRoi > 0 ? retornoTotal / custoComRoi : 0;   // não é a média dos ROIs das lives: uma live com custo de centavos distorceria tudo
 
         const del = await supabase.from("metricas_lives").delete().eq("mes", mesDestino);
         if (del.error) throw new Error(del.error.message);
         const ins = await supabase.from("metricas_lives").insert({
           mes: mesDestino,
           custo_total: custoTotalLives,
-          roi_medio: roiMedioCalc
+          roi_medio: 0   // não é mais usado: o ROI é calculado na tela
         });
         if (ins.error) throw new Error(ins.error.message);
 
-        setCustosLiveBrutos((ant) => [...ant.filter((m) => m.mes !== mesDestino), { mes: mesDestino, custoTotal: custoTotalLives, roiMedio: roiMedioCalc }]);
+        setCustosLiveBrutos((ant) => [...ant.filter((m) => m.mes !== mesDestino), { mes: mesDestino, custoTotal: custoTotalLives }]);
         alert(`✅ Custo de ${rotuloMes} carregado! Custo Total: R$ ${custoTotalLives.toFixed(2)} `);
       } catch (err: any) {
         alert("Erro ao ler/salvar planilha de métricas: " + err.message);
@@ -660,7 +646,7 @@ export default function RelatorioLivesPage() {
               1. Vendas: vêm sozinhas do upload de vendas do {canalRegras} (só faturados)
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-[11px] text-cyan-400 font-bold">2. Planilha de Ads (Métricas/Custo/ROI):</label>
+              <label className="text-[11px] text-cyan-400 font-bold">2. Planilha de Ads (custo):</label>
               <input
                 type="file"
                 accept=".xlsx, .xls, .csv"
@@ -863,16 +849,6 @@ export default function RelatorioLivesPage() {
                   type="text"
                   value={colunaCustosLive}
                   onChange={(e) => setColunaCustosLive(e.target.value)}
-                  className="w-full bg-slate-900 border border-cyan-700/60 rounded-xl p-3 text-xs text-white outline-none font-mono font-bold uppercase"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-cyan-400 uppercase mb-1">Coluna ROI (Planilha 2 - Letra ex: K):</label>
-                <input
-                  type="text"
-                  value={colunaRoiLive}
-                  onChange={(e) => setColunaRoiLive(e.target.value)}
                   className="w-full bg-slate-900 border border-cyan-700/60 rounded-xl p-3 text-xs text-white outline-none font-mono font-bold uppercase"
                 />
               </div>
