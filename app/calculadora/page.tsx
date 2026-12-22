@@ -170,6 +170,12 @@ export default function CalculadoraPage() {
         const custosFilhos = filhos.map((f) => Number(custosTodos.get(f)?.custo_unitario || 0));
         return { tipo: "pai", chave: "pai:" + pai, custo: custoDoPai(custosFilhos, regraCustoPai), filhos, custosFilhos, naBase: true };
       }
+      // Pai cadastrado na base de custos sem nenhum filho (ainda não há SKU de 10 dígitos): vale o custo do próprio pai
+      const doPai = custosTodos.get(k);
+      if (doPai && Number(doPai.custo_unitario) > 0) {
+        const custoPai = Number(doPai.custo_unitario);
+        return { tipo: "pai", chave: "pai:" + pai, custo: custoPai, filhos: [k], custosFilhos: [custoPai], naBase: true };
+      }
     }
     const info = custosTodos.get(k);
     return { tipo: "sku", chave: k, custo: info ? Number(info.custo_unitario || 0) : 0, filhos: [], custosFilhos: [], naBase: Boolean(info) };
@@ -352,7 +358,9 @@ export default function CalculadoraPage() {
         const primeiro = custosTodos.get(cod.filhos.find((f) => custosTodos.has(f)) || "");
         setProdutoEncontrado({
           sku: pai, isPai: true, pai, chave: cod.chave, filhos: cod.filhos, custosFilhos: cod.custosFilhos,
-          produto: `SKU pai ${pai} — ${cod.filhos.length} SKU(s) filho(s)`,
+          produto: cod.filhos.length === 1 && cod.filhos[0] === normalizarSku(skuBusca) && custosTodos.get(cod.filhos[0])?.produto
+            ? `SKU pai ${pai} — ${custosTodos.get(cod.filhos[0]).produto} (sem filhos cadastrados: vale o custo do pai)`
+            : `SKU pai ${pai} — ${cod.filhos.length} SKU(s) filho(s)`,
           marca: primeiro?.marca || marcaFiltro || "BEST FIT",
           custo_unitario: cod.custo,
         });
