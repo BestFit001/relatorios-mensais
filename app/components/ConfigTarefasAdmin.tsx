@@ -14,6 +14,7 @@ import Paginacao from "./Paginacao";
 import { usePaginacao } from "./usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { EVENTO_TAREFAS_ALTERADAS } from "./BloqueioTarefaVencida";
+import RoboTarefasConfig from "./RoboTarefasConfig";
 
 const norm = (v: any) => String(v ?? "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
 const TIPOS_ANEXO = ".xlsx,.xls,.csv,.txt,.pdf,.doc,.docx,.png,.jpg,.jpeg";
@@ -417,6 +418,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
                     {feriadosMsg && <span data-feriados-msg className="text-[11px] text-slate-400">{feriadosMsg}</span>}
                   </div>
                 </div>
+                <RoboTarefasConfig />
               </div>
       </div>
 
