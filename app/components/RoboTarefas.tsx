@@ -25,23 +25,24 @@ const lerEmail = (): string => {
 };
 
 const CORES = {
-  alerta: { corpo: "#f43f5e", brilho: "#fecdd3", olho: "#fff1f2", rotulo: "Atrasada" },
-  atencao: { corpo: "#f59e0b", brilho: "#fde68a", olho: "#fffbeb", rotulo: "Vence hoje" },
-  calmo: { corpo: "#06b6d4", brilho: "#a5f3fc", olho: "#ecfeff", rotulo: "No prazo" },
+  feliz: { corpo: "#06b6d4", brilho: "#a5f3fc", olho: "#ecfeff", rotulo: "Lembrete" },
+  pensativo: { corpo: "#8b5cf6", brilho: "#ddd6fe", olho: "#f5f3ff", rotulo: "Lembrete" },
 } as const;
+export type HumorRobo = keyof typeof CORES;
 
-/** O robô: cabeça redonda, antena que brilha, olhos que piscam, um braço acenando. Desenho próprio. */
-export function RoboSvg({ humor = "calmo", acenando = true, largura = 96 }: { humor?: "alerta" | "atencao" | "calmo"; acenando?: boolean; largura?: number }) {
+/** O robô: cabeça redonda, antena que brilha, olhos que piscam. Feliz: sorri e acena. Pensativo: olha para cima, boca de lado e balõezinhos de pensamento. */
+export function RoboSvg({ humor = "feliz", acenando = true, largura = 96 }: { humor?: HumorRobo; acenando?: boolean; largura?: number }) {
   const c = CORES[humor];
+  const pensa = humor === "pensativo";
   return (
-    <svg data-robo-svg viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label="Robozinho de tarefas" className="robo-flutua">
+    <svg data-robo-svg data-robo-humor={humor} viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label="Robozinho de tarefas" className="robo-flutua">
       {/* sombra no chão */}
       <ellipse cx="60" cy="144" rx="26" ry="4" fill="#000" opacity="0.25" className="robo-sombra" />
       {/* antena */}
       <line x1="60" y1="22" x2="60" y2="10" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
       <circle cx="60" cy="8" r="5.5" fill={c.corpo} className="robo-antena" />
       <circle cx="60" cy="8" r="2" fill={c.brilho} />
-      {/* braço parado (esquerda do robô = direita da tela) */}
+      {/* braço parado (direita da tela) */}
       <rect x="95" y="78" width="9" height="28" rx="4.5" fill="#cbd5e1" transform="rotate(-8 99 80)" />
       <circle cx="102" cy="108" r="6" fill="#e2e8f0" />
       {/* corpo */}
@@ -63,29 +64,35 @@ export function RoboSvg({ humor = "calmo", acenando = true, largura = 96 }: { hu
       <g className="robo-olhos">
         <ellipse cx="48" cy="48" rx="6.5" ry="8" fill={c.olho} />
         <ellipse cx="72" cy="48" rx="6.5" ry="8" fill={c.olho} />
-        <circle cx="49.5" cy="46" r="2.2" fill={c.corpo} />
-        <circle cx="73.5" cy="46" r="2.2" fill={c.corpo} />
+        {/* feliz: olha para frente; pensativo: olha para cima e para o lado */}
+        <circle cx={pensa ? 51 : 49.5} cy={pensa ? 43.5 : 46} r="2.4" fill={c.corpo} />
+        <circle cx={pensa ? 75 : 73.5} cy={pensa ? 43.5 : 46} r="2.4" fill={c.corpo} />
       </g>
-      {humor === "alerta" && (<>
-        <line x1="40" y1="36.5" x2="54" y2="39.5" stroke={c.olho} strokeWidth="2.2" strokeLinecap="round" />
-        <line x1="80" y1="36.5" x2="66" y2="39.5" stroke={c.olho} strokeWidth="2.2" strokeLinecap="round" />
-      </>)}
-      {humor === "alerta"
-        ? <path d="M52 61 Q60 56 68 61" fill="none" stroke={c.olho} strokeWidth="2.4" strokeLinecap="round" />
-        : <path d="M52 58 Q60 65 68 58" fill="none" stroke={c.olho} strokeWidth="2.4" strokeLinecap="round" />}
+      {pensa
+        ? <path d="M53 61 Q58 59 62 61 T69 60" fill="none" stroke={c.olho} strokeWidth="2.4" strokeLinecap="round" />
+        : <path d="M52 58 Q60 66 68 58" fill="none" stroke={c.olho} strokeWidth="2.4" strokeLinecap="round" />}
       {/* bochechas */}
       <circle cx="37" cy="58" r="3" fill={c.corpo} opacity="0.55" />
       <circle cx="83" cy="58" r="3" fill={c.corpo} opacity="0.55" />
       {/* orelhas */}
       <rect x="17" y="40" width="7" height="16" rx="3.5" fill="#94a3b8" />
       <rect x="96" y="40" width="7" height="16" rx="3.5" fill="#94a3b8" />
-      {/* braço que acena (ombro em 34,80) */}
-      <g className={acenando ? "robo-braco-acena" : ""} style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
-        <rect x="18" y="52" width="9" height="32" rx="4.5" fill="#cbd5e1" />
-        <circle cx="22.5" cy="50" r="7" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1.5" />
-        <rect x="19" y="43" width="2.6" height="6" rx="1.3" fill="#94a3b8" />
-        <rect x="22.2" y="42" width="2.6" height="7" rx="1.3" fill="#94a3b8" />
-        <rect x="25.4" y="43" width="2.6" height="6" rx="1.3" fill="#94a3b8" />
+      {/* balõezinhos de pensamento (só pensativo) */}
+      {pensa && (<g fill={c.brilho}>
+        <circle cx="100" cy="24" r="2" className="robo-pensa" />
+        <circle cx="107" cy="16" r="3" className="robo-pensa robo-pensa2" />
+        <circle cx="114" cy="6" r="4" className="robo-pensa robo-pensa3" />
+      </g>)}
+      {/* braço que acena (só feliz; ombro em 30,82) */}
+      <g className={acenando && !pensa ? "robo-braco-acena" : ""} style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
+        <rect x="18" y={pensa ? 76 : 52} width="9" height={pensa ? 30 : 32} rx="4.5" fill="#cbd5e1" transform={pensa ? "rotate(8 22 80)" : undefined} />
+        {!pensa && (<>
+          <circle cx="22.5" cy="50" r="7" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1.5" />
+          <rect x="19" y="43" width="2.6" height="6" rx="1.3" fill="#94a3b8" />
+          <rect x="22.2" y="42" width="2.6" height="7" rx="1.3" fill="#94a3b8" />
+          <rect x="25.4" y="43" width="2.6" height="6" rx="1.3" fill="#94a3b8" />
+        </>)}
+        {pensa && <circle cx="21" cy="108" r="6" fill="#e2e8f0" />}
       </g>
     </svg>
   );
@@ -96,6 +103,7 @@ const ESTILO = `
 @keyframes robo-acena { 0%,100% { transform: rotate(0deg) } 25% { transform: rotate(-28deg) } 50% { transform: rotate(8deg) } 75% { transform: rotate(-24deg) } }
 @keyframes robo-pisca { 0%,92%,100% { transform: scaleY(1) } 95% { transform: scaleY(0.08) } }
 @keyframes robo-pulsa { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+@keyframes robo-pensa { 0%,100% { opacity: .25 } 50% { opacity: 1 } }
 @keyframes robo-entra { from { transform: translateX(140%) } to { transform: translateX(0) } }
 @keyframes robo-balao { from { opacity: 0; transform: translateY(8px) scale(.92) } to { opacity: 1; transform: translateY(0) scale(1) } }
 @keyframes robo-sombra { 0%,100% { transform: scaleX(1); opacity:.25 } 50% { transform: scaleX(.8); opacity:.15 } }
@@ -104,12 +112,13 @@ const ESTILO = `
 .robo-olhos { transform-origin: 60px 48px; transform-box: view-box; animation: robo-pisca 4s infinite }
 .robo-antena { animation: robo-pulsa 1.2s ease-in-out infinite }
 .robo-luz { animation: robo-pulsa 1.4s ease-in-out infinite }
+.robo-pensa { animation: robo-pensa 1.8s ease-in-out infinite } .robo-pensa2 { animation-delay: .3s } .robo-pensa3 { animation-delay: .6s }
 .robo-luz2 { animation-delay: .25s } .robo-luz3 { animation-delay: .5s }
 .robo-sombra { transform-origin: 60px 144px; transform-box: view-box; animation: robo-sombra 2.6s ease-in-out infinite }
 .robo-entra { animation: robo-entra .6s cubic-bezier(.2,1.2,.4,1) both }
 .robo-balao { animation: robo-balao .35s ease-out .5s both }
 @media (prefers-reduced-motion: reduce) {
-  .robo-flutua,.robo-braco-acena,.robo-olhos,.robo-antena,.robo-luz,.robo-sombra,.robo-entra,.robo-balao { animation: none !important }
+  .robo-flutua,.robo-braco-acena,.robo-olhos,.robo-antena,.robo-luz,.robo-pensa,.robo-sombra,.robo-entra,.robo-balao { animation: none !important }
 }`;
 
 export default function RoboTarefas() {
@@ -118,7 +127,7 @@ export default function RoboTarefas() {
   const [visivel, setVisivel] = useState(false);
   const [saindo, setSaindo] = useState(false);
   const [fala, setFala] = useState("");
-  const [humor, setHumor] = useState<"alerta" | "atencao" | "calmo">("calmo");
+  const [humor, setHumor] = useState<HumorRobo>("feliz");
   const [qtd, setQtd] = useState(0);
   const emCursoRef = useRef(false);
   const timerFechar = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,7 +180,7 @@ export default function RoboTarefas() {
       }
       const nome = nomeDeExibicao(email).split(" ")[0] || "";
       setFala(falaDoRobo(pend, Math.floor(Math.random() * 3), Math.random() < 0.4 ? nome : ""));
-      setHumor(pend.length ? humorDe(pend[0].urgencia) : "calmo");
+      setHumor(pend.length ? humorDe(pend[0].urgencia) : "feliz");
       setQtd(pend.length);
       setSaindo(false);
       setVisivel(true);
@@ -203,7 +212,7 @@ export default function RoboTarefas() {
         <div data-robo-balao className="robo-balao pointer-events-auto relative mb-16 max-w-[260px] rounded-2xl rounded-br-sm border bg-slate-900 p-3 shadow-2xl"
           style={{ borderColor: c.corpo }}>
           <div className="text-[9px] font-black uppercase tracking-wider mb-1" style={{ color: c.corpo }}>
-            {c.rotulo}{qtd > 1 ? ` · ${qtd} pendentes` : ""}
+            {c.rotulo}
           </div>
           <p data-robo-fala className="text-xs text-slate-100 leading-snug">{fala}</p>
           <div className="mt-2.5 flex gap-1.5">

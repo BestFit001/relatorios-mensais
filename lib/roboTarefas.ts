@@ -52,56 +52,46 @@ export function tarefasPendentes(tarefas: TarefaRobo[], email: string, conclusoe
 
 const cortar = (s: string, n = 60) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
-const duracao = (min: number) => (min < 60 ? plural(min, "minuto", "minutos") : (min % 60 === 0 ? plural(min / 60, "hora", "horas") : `${Math.floor(min / 60)} h ${min % 60} min`));
 
-/** Cor/clima do robô conforme a pior urgência. */
-export const humorDe = (u: Urgencia): "alerta" | "atencao" | "calmo" => (u === "atrasada" ? "alerta" : u === "hoje" ? "atencao" : "calmo");
+/** Humor do robô: feliz quando está no prazo, pensativo quando já passou do prazo (nunca bravo). */
+export const humorDe = (u: Urgencia): "feliz" | "pensativo" => (u === "atrasada" ? "pensativo" : "feliz");
 
-/** A fala do robô. `variacao` escolhe uma das frases (o componente sorteia; os testes passam o número). `nome` = primeiro nome, opcional. */
+/** A fala do robô, sempre gentil: lembra, oferece ajuda e nunca cobra, compara ou expõe. `variacao` escolhe uma das frases; `nome` = primeiro nome, opcional. */
 export function falaDoRobo(pendentes: TarefaPendente[], variacao = 0, nome = ""): string {
-  if (!pendentes.length) return nome ? `Oi, ${nome}! Você está em dia com as tarefas. Parabéns! 🎉` : "Você está em dia com as tarefas. Parabéns! 🎉";
+  const saud = nome ? `Oi, ${nome}!` : "Oi!";
+  if (!pendentes.length) return `${saud} Suas tarefas estão em dia. Bom trabalho! 🎉`;
   const p = pendentes[0];
   const t = `"${cortar(p.titulo)}"`;
   const v = (opcoes: string[]) => opcoes[Math.abs(variacao) % opcoes.length];
-  const atrasadas = pendentes.filter((x) => x.urgencia === "atrasada").length;
   const outras = pendentes.length - 1;
-  const mais = outras > 0 ? ` E tem mais ${plural(outras, "tarefa pendente", "tarefas pendentes")}.` : "";
-  const saud = nome ? `Oi, ${nome}!` : "Oi!";
+  const mais = outras > 0 ? ` Tem também ${plural(outras, "outra tarefa", "outras tarefas")} na lista.` : "";
 
   let base: string;
   if (p.urgencia === "atrasada") {
-    const quando = p.diasAtraso > 0 ? `venceu há ${plural(p.diasAtraso, "dia", "dias")}` : "passou do horário";
-    base = atrasadas > 1
-      ? v([
-          `${saud} Você tem ${atrasadas} tarefas atrasadas. A mais antiga é ${t}.`,
-          `Atenção, ${atrasadas} tarefas passaram do prazo! Vamos começar por ${t}?`,
-          `${atrasadas} tarefas atrasadas esperando por você. Que tal resolver ${t} agora?`,
-        ])
-      : v([
-          `${saud} Você tem a tarefa ${t} para concluir, e ela está atrasada.`,
-          `Psiu! ${t} ${quando} e ainda está pendente.`,
-          `Atenção: a tarefa ${t} está atrasada. Dá para resolver agora?`,
-        ]);
-  } else if (p.urgencia === "hoje") {
-    const hora = p.hora ? ` às ${p.hora}` : "";
-    const resto = p.minutosRestantes !== null && p.minutosRestantes <= 120 ? ` Faltam ${duracao(p.minutosRestantes)}!` : "";
     base = v([
-      `${saud} A tarefa ${t} vence hoje${hora}.${resto}`,
-      `Lembrete: ${t} precisa ser entregue hoje${hora}.${resto}`,
-      `O prazo de ${t} é hoje${hora}. Ainda dá tempo.${resto}`,
+      `${saud} Estou aqui pensando na tarefa ${t}. Quando puder, dá uma olhadinha nela?`,
+      `${saud} A tarefa ${t} ainda está aberta. Se precisar de mais tempo, é só escolher uma nova data.`,
+      `${saud} Passei para lembrar da tarefa ${t}. Posso te ajudar a encontrar um tempinho para ela?`,
+    ]);
+  } else if (p.urgencia === "hoje") {
+    const hora = p.hora ? ` até as ${p.hora}` : "";
+    base = v([
+      `${saud} A tarefa ${t} está marcada para hoje${hora}. Você consegue! 💪`,
+      `${saud} Lembrete amigo: ${t} é para hoje${hora}.`,
+      `${saud} Hoje é o dia de ${t}${hora}. Bom trabalho!`,
     ]);
   } else if (p.urgencia === "amanha") {
     base = v([
-      `${saud} ${t} vence amanhã${p.hora ? ` às ${p.hora}` : ""}. Que tal adiantar?`,
-      `O prazo de ${t} é amanhã. Vamos deixar pronto hoje?`,
-      `Passando para lembrar: ${t} vence amanhã.`,
+      `${saud} A tarefa ${t} é para amanhã${p.hora ? `, até as ${p.hora}` : ""}. Tudo certo por aí?`,
+      `${saud} Só avisando que ${t} é para amanhã. Se der, já vá adiantando!`,
+      `${saud} ${t} está chegando: é amanhã.`,
     ]);
   } else {
     const dias = diferencaDias(agoraSP().data, p.data);
     base = v([
-      `${saud} O prazo de ${t} está chegando: vence em ${plural(dias, "dia", "dias")}.`,
-      `${saud} ${t} vence em ${plural(dias, "dia", "dias")}. Vale começar logo!`,
+      `${saud} A tarefa ${t} é daqui a ${plural(dias, "dia", "dias")}. Está no prazo, é só para você se organizar!`,
+      `${saud} ${t} vence em ${plural(dias, "dia", "dias")}. Tem tempo para fazer com calma.`,
     ]);
   }
-  return base + (p.urgencia === "atrasada" && atrasadas > 1 ? "" : mais);
+  return base + mais;
 }

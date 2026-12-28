@@ -30,11 +30,11 @@ export default function RoboTarefasConfig() {
   return (
     <div data-robo-config className="mt-5 pt-4 border-t border-slate-800">
       <div className="flex items-start gap-4">
-        <div className="shrink-0"><RoboSvg humor="calmo" acenando={ativo} largura={64} /></div>
+        <div className="shrink-0"><RoboSvg humor="feliz" acenando={ativo} largura={64} /></div>
         <div className="min-w-0 flex-1">
           <h3 className="text-xs font-black text-cyan-300 uppercase tracking-wider mb-1">🤖 Robozinho de tarefas</h3>
           <p className="text-[10px] text-slate-500 mb-3">
-            De tempos em tempos o robô aparece no canto da tela de cada analista avisando das tarefas dele que estão atrasadas, vencem hoje, amanhã ou nos próximos 3 dias.
+            De tempos em tempos o robô aparece no canto da tela de cada analista lembrando, com jeitinho, das tarefas dele que vencem hoje, amanhã, nos próximos 3 dias ou que ainda estão abertas. Ele fica feliz quando está tudo no prazo e pensativo quando uma tarefa já passou da data, sempre em tom gentil: não cobra, não compara pessoas e não mostra quantas tarefas cada um tem atrasadas.
             Quem não tem pendência não é incomodado, e ele não aparece enquanto o painel de tarefa vencida estiver travando o app.
           </p>
           <div className="flex flex-wrap items-center gap-3">
