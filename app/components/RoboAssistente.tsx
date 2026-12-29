@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { nomeDeExibicao } from "../../lib/nomesBase";
 import { agoraSP, addDias, diaDaSemana } from "../../lib/tarefas";
+import AgentesRobo from "./AgentesRobo";
 import { ESTILO_ROBO, EVENTO_ROBO_ABRIR, EVENTO_ROBO_PAINEL, RoboCabeca, RoboSvg } from "./RoboTarefas";
 
 interface ArquivoMsg { nome: string; slides: number; roteiro: string; base64?: string }   // base64 só existe na memória: não vai para o sessionStorage
@@ -62,6 +63,7 @@ export default function RoboAssistente() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [modo, setModo] = useState<"chat" | "agentes">("chat");
   const [resumo, setResumo] = useState<string | null>(null);   // parabéns da semana ainda não lido
   const fim = useRef<HTMLDivElement>(null);
   const abortar = useRef<AbortController | null>(null);
@@ -167,10 +169,12 @@ export default function RoboAssistente() {
               <p className="text-sm font-black text-white leading-tight">Assistente Best Fit</p>
               <p className="text-[10px] text-slate-500 leading-tight">Pergunte sobre vendas, tarefas e cadastros dos seus canais</p>
             </div>
-            {msgs.length > 0 && <button type="button" data-robo-limpar onClick={() => setMsgs([])} title="Começar uma conversa nova" className="text-[10px] text-slate-400 hover:text-white border border-slate-700 rounded-md px-2 py-1 cursor-pointer">Limpar</button>}
+            <button type="button" data-robo-agentes-aba onClick={() => setModo((m) => (m === "agentes" ? "chat" : "agentes"))} title="Agentes diários" className={`text-[10px] border rounded-md px-2 py-1 cursor-pointer ${modo === "agentes" ? "bg-cyan-700 border-cyan-600 text-white" : "text-slate-400 hover:text-white border-slate-700"}`}>🤖 Agentes</button>
+            {modo === "chat" && msgs.length > 0 && <button type="button" data-robo-limpar onClick={() => setMsgs([])} title="Começar uma conversa nova" className="text-[10px] text-slate-400 hover:text-white border border-slate-700 rounded-md px-2 py-1 cursor-pointer">Limpar</button>}
             <button type="button" data-robo-assistente-fechar onClick={() => setAberto(false)} aria-label="Fechar" className="text-slate-400 hover:text-white text-base px-1.5 cursor-pointer">✕</button>
           </div>
 
+          {modo === "agentes" ? <AgentesRobo email={email} /> : <>
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5 text-xs text-slate-200" data-robo-mensagens>
             {!msgs.length && (
               <div className="space-y-3">
@@ -217,6 +221,7 @@ export default function RoboAssistente() {
               className="flex-1 resize-none max-h-32 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-500" />
             <button type="submit" data-robo-enviar disabled={enviando || !texto.trim()} className="h-9 px-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer">Enviar</button>
           </form>
+          </>}
         </div>
       )}
     </>

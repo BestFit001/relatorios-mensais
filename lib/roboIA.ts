@@ -176,13 +176,39 @@ export function limparMensagens(entrada: any): MensagemChat[] {
   return ultimas;
 }
 
+/** Uma chamada à API de mensagens do Claude (somente servidor). Lança erro já traduzido (sem chave nem corpo bruto no log). */
+export async function chamarClaude(p: { apiKey: string; sistema: string; mensagens: any[]; ferramentas: readonly any[]; restanteMs: number; maxTokens?: number }): Promise<any> {
+  const base = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+  const modelo = process.env.ANTHROPIC_MODEL || MODELO_PADRAO;
+  const workspace = (process.env.ANTHROPIC_WORKSPACE_ID || "").trim();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), p.restanteMs);
+  try {
+    const res = await fetch(`${base}/v1/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": p.apiKey, "anthropic-version": "2023-06-01", ...(workspace ? { "anthropic-workspace-id": workspace } : {}) },
+      body: JSON.stringify({
+        model: modelo, max_tokens: p.maxTokens ?? 6000, tools: p.ferramentas,
+        system: [{ type: "text", text: p.sistema, cache_control: { type: "ephemeral" } }],
+        messages: p.mensagens,
+      }),
+      signal: ctrl.signal,
+    });
+    const bruto = await res.text();
+    if (!res.ok) throw Object.assign(new Error(bruto || `HTTP ${res.status}`), { status: res.status });
+    return JSON.parse(bruto);
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw new Error("O assistente demorou demais para responder. Tente de novo.");
+    const a = analisarErroIA(e, "Claude", "ANTHROPIC_API_KEY");
+    console.error("Erro no assistente (Claude):", e?.status ?? "", a.motivo);   // sem o erro bruto: nada de chave em log
+    throw new Error(a.motivo);
+  } finally { clearTimeout(timer); }
+}
+
 export interface RespostaRobo { texto: string; ferramentasUsadas: string[]; arquivos: ArquivoGerado[] }
 
 /** Conversa com ferramentas: a IA pede, o código executa, a IA responde. Lança erro (já traduzido) se a API falhar. */
 export async function conversar(p: { apiKey: string; sistema: string; mensagens: MensagemChat[]; contexto: ContextoFerramentas }): Promise<RespostaRobo> {
-  const base = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
-  const modelo = process.env.ANTHROPIC_MODEL || MODELO_PADRAO;
-  const workspace = (process.env.ANTHROPIC_WORKSPACE_ID || "").trim();
   const prazo = Date.now() + LIMITE_MS;
   const msgs: any[] = p.mensagens.map((m) => ({ role: m.role, content: m.content }));
   const usadas: string[] = [];
@@ -190,30 +216,7 @@ export async function conversar(p: { apiKey: string; sistema: string; mensagens:
   for (let rodada = 0; rodada < MAX_RODADAS; rodada++) {
     const restante = prazo - Date.now();
     if (restante < 3000) throw new Error("O assistente demorou demais para responder. Tente de novo.");
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), restante);
-    let j: any;
-    try {
-      const res = await fetch(`${base}/v1/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-api-key": p.apiKey, "anthropic-version": "2023-06-01", ...(workspace ? { "anthropic-workspace-id": workspace } : {}) },
-        body: JSON.stringify({
-          model: modelo, max_tokens: 6000, tools: FERRAMENTAS,
-          system: [{ type: "text", text: p.sistema, cache_control: { type: "ephemeral" } }],
-          messages: msgs,
-        }),
-        signal: ctrl.signal,
-      });
-      const bruto = await res.text();
-      if (!res.ok) throw Object.assign(new Error(bruto || `HTTP ${res.status}`), { status: res.status });
-      j = JSON.parse(bruto);
-    } catch (e: any) {
-      if (e?.name === "AbortError") throw new Error("O assistente demorou demais para responder. Tente de novo.");
-      const a = analisarErroIA(e, "Claude", "ANTHROPIC_API_KEY");
-      console.error("Erro no assistente (Claude):", e?.status ?? "", a.motivo);   // sem o erro bruto: nada de chave em log
-      throw new Error(a.motivo);
-    } finally { clearTimeout(timer); }
-
+    const j = await chamarClaude({ apiKey: p.apiKey, sistema: p.sistema, mensagens: msgs, ferramentas: FERRAMENTAS, restanteMs: restante });
     const blocos: any[] = Array.isArray(j?.content) ? j.content : [];
     const pedidos = blocos.filter((b) => b?.type === "tool_use");
     if (j?.stop_reason === "tool_use" && pedidos.length) {

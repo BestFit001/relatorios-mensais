@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { supabase } from "../../../lib/supabase";
-import { buscarTudo } from "../../../lib/buscarTudo";
-import { TABELAS_RESUMO } from "../../../lib/resumoCanais";
+import { carregarBanco } from "../../../lib/roboBanco";
 import { acessoTotal } from "../../../lib/perfis";
 import { nomeDeExibicao } from "../../../lib/nomesBase";
 import { conversar, limparMensagens, promptDoSistema } from "../../../lib/roboIA";
-import { mensagemSemanal, type BancoRobo, type EscopoRobo } from "../../../lib/roboDados";
+import { mensagemSemanal, type EscopoRobo } from "../../../lib/roboDados";
 
 // Assistente do robô: POST { email, acao: "resumo" | "perguntar", mensagens }.
 // A chave da IA fica só aqui (ANTHROPIC_API_KEY). Cada pessoa só recebe dados dos canais dela; quem tem acesso total vê todos.
@@ -15,24 +14,6 @@ import { mensagemSemanal, type BancoRobo, type EscopoRobo } from "../../../lib/r
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-const TTL_BANCO_MS = 120000;
-let cache: { em: number; db: BancoRobo } | null = null;
-let carregando: Promise<BancoRobo> | null = null;
-
-async function carregarBanco(): Promise<BancoRobo> {
-  if (cache && Date.now() - cache.em < TTL_BANCO_MS) return cache.db;
-  if (carregando) return carregando;
-  carregando = (async () => {
-    const extras = ["ads_campanhas_lancamentos", "home_tarefas", "home_tarefas_conclusoes", "home_tarefas_adiamentos", "cadastros_feitos"];
-    const nomes = [...TABELAS_RESUMO, ...extras];
-    const pares = await Promise.all(nomes.map(async (t) => [t, await buscarTudo(t, "*").catch(() => [] as any[])] as const));
-    const db: any = {}; pares.forEach(([t, l]) => { db[t] = l; });
-    cache = { em: Date.now(), db };
-    return db as BancoRobo;
-  })().finally(() => { carregando = null; });
-  return carregando;
-}
 
 // limite simples por pessoa (memória da instância): 20 pedidos a cada 10 minutos
 const usos = new Map<string, number[]>();
