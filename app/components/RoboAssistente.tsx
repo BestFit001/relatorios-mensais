@@ -191,6 +191,7 @@ export default function RoboAssistente() {
   const [renomeando, setRenomeando] = useState<{ id: string; titulo: string } | null>(null);
   const [excluindo, setExcluindo] = useState<string | null>(null);
   const [copiado, setCopiado] = useState("");
+  const [caixa, setCaixa] = useState<{ id: string; tipo: "post" | "concorrente"; titulo: string; dados: any; em: number }[]>([]);   // enviado pela extensão do Chrome
   const [resumo, setResumo] = useState<string | null>(null);   // parabéns da semana ainda não lido
   const fim = useRef<HTMLDivElement>(null);
   const abortar = useRef<AbortController | null>(null);
@@ -218,6 +219,28 @@ export default function RoboAssistente() {
     try { sessionStorage.setItem(chaveConversa(email), JSON.stringify(msgs.slice(-30).map((m) => m.arquivos ? { ...m, arquivos: m.arquivos.map(({ base64: _b, ...resto }) => resto) } : m))); } catch { /* ignora */ }
   }, [msgs, email]);
   useEffect(() => { fim.current?.scrollIntoView({ block: "end" }); }, [msgs, enviando, aberto]);
+
+  // caixa da extensão do Chrome: o que a pessoa enviou das abas para o app (post, link de concorrente)
+  const carregarCaixa = useCallback(async () => {
+    if (!email) { setCaixa([]); return; }
+    try {
+      const r = await fetch("/api/extensao?acao=caixa", { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && Array.isArray(j.itens)) setCaixa(j.itens);
+    } catch { /* sem rede: tenta no próximo ciclo */ }
+  }, [email]);
+  useEffect(() => {
+    if (!email) return;
+    carregarCaixa();
+    const id = setInterval(() => { if (document.visibilityState === "visible") carregarCaixa(); }, 60000);
+    const voltou = () => { if (document.visibilityState === "visible") carregarCaixa(); };
+    document.addEventListener("visibilitychange", voltou);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", voltou); };
+  }, [email, carregarCaixa, pathname]);
+  const dispensarCaixa = async (id: string) => {
+    setCaixa((c) => c.filter((x) => x.id !== id));
+    try { await fetch("/api/extensao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "dispensar", id }) }); } catch { carregarCaixa(); }
+  };
 
   // mensagem de parabéns: busca uma vez por semana (o resultado fica guardado até a pessoa abrir a conversa)
   useEffect(() => {
@@ -347,6 +370,7 @@ export default function RoboAssistente() {
       <button type="button" data-robo-assistente-botao onClick={() => setAberto((a) => !a)} aria-label="Abrir o assistente" aria-expanded={aberto}
         className="group fixed bottom-[88px] right-6 z-[8950] w-12 h-12 rounded-full bg-gradient-to-br from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 shadow-xl shadow-cyan-900/40 cursor-pointer flex items-center justify-center print:hidden">
         <RoboCabeca tamanho={30} />
+        {caixa.length > 0 && !aberto && <span data-robo-caixa-aviso title="Enviado pela extensão do Chrome" className="absolute -top-1 -left-1 min-w-4 h-4 px-1 rounded-full bg-fuchsia-500 border-2 border-slate-950 text-[9px] font-black text-white flex items-center justify-center">{caixa.length}</span>}
         {resumo && !aberto && <span data-robo-assistente-aviso className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 border-2 border-slate-950 text-[9px] font-black text-white flex items-center justify-center">1</span>}
         <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] font-bold text-slate-100 opacity-0 group-hover:opacity-100 transition-opacity">Assistente</span>
       </button>
@@ -406,6 +430,29 @@ export default function RoboAssistente() {
           </div>
         ) : <>
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5 text-xs text-slate-200" data-robo-mensagens>
+            {caixa.length > 0 && (
+              <div data-robo-caixa className="rounded-xl border border-fuchsia-800/70 bg-slate-950 p-2 space-y-2">
+                <p className="text-[11px] font-bold text-fuchsia-200">📥 Enviado pela extensão do Chrome</p>
+                <ListaPaginada itens={caixa} id="robo_caixa_extensao" padrao={10} rotulo="itens">
+                  {(it) => it.tipo === "post" ? (
+                    <div data-robo-caixa-item="post" className="space-y-1">
+                      <CartaoPost p={it.dados as PostProposto} email={email} copiado={copiado === `cx-${it.id}`} onCopiar={() => copiarLegenda(it.dados as PostProposto, `cx-${it.id}`)} />
+                      <button type="button" data-robo-caixa-dispensar onClick={() => dispensarCaixa(it.id)} className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer">Dispensar</button>
+                    </div>
+                  ) : (
+                    <div data-robo-caixa-item="concorrente" className="rounded-lg border border-slate-700 bg-slate-900 p-2 space-y-1.5">
+                      <p className="text-[11px] font-bold text-white break-words">{it.dados?.titulo || "Anúncio de concorrente"}</p>
+                      <p className="text-[10px] text-slate-400 break-all">{it.dados?.url}</p>
+                      {it.dados?.nota && <p className="text-[10px] text-slate-300">{it.dados.nota}</p>}
+                      <div className="flex gap-2">
+                        <button type="button" data-robo-caixa-abrir onClick={() => window.location.assign(`/concorrentes?link=${encodeURIComponent(String(it.dados?.url || ""))}`)} className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer">Abrir no Monitor de concorrentes</button>
+                        <button type="button" data-robo-caixa-dispensar onClick={() => dispensarCaixa(it.id)} className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer">Dispensar</button>
+                      </div>
+                    </div>
+                  )}
+                </ListaPaginada>
+              </div>
+            )}
             {!msgs.length && (
               <div className="space-y-3">
                 <div className="rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-2.5">

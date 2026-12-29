@@ -62,6 +62,11 @@ export default function ConcorrentesPainel({ canal = "mercadolivre" }: { canal?:
   const [nomeCategoria, setNomeCategoria] = useState("");
   const [cadastrando, setCadastrando] = useState(false);
   const [urlAvulso, setUrlAvulso] = useState("");
+  const [linkExtensao, setLinkExtensao] = useState("");   // link enviado pela extensão: fica visível mesmo sem categoria criada
+  // link vindo da extensão do Chrome (?link=…): já cola no campo de anúncio avulso; a pessoa escolhe a categoria e confirma
+  useEffect(() => {
+    try { const l = new URLSearchParams(window.location.search).get("link"); if (l && /^https?:\/\//i.test(l)) { setUrlAvulso(l.slice(0, 500)); setLinkExtensao(l.slice(0, 500)); } } catch { /* ignora */ }
+  }, []);
   const [adicionando, setAdicionando] = useState(false);
   const [atualizando, setAtualizando] = useState<string | null>(null);
   const [diagnostico, setDiagnostico] = useState<{ ok: boolean; estrategia: string; detalhe: string; ms: number }[] | null>(null);
@@ -346,6 +351,14 @@ export default function ConcorrentesPainel({ canal = "mercadolivre" }: { canal?:
   
   return (
     <div className="space-y-5" data-painel-concorrentes>
+      {linkExtensao && (
+        <div data-link-extensao className="p-3 rounded-xl border border-fuchsia-800/60 bg-fuchsia-950/20 text-xs text-fuchsia-100 flex flex-wrap items-center gap-2">
+          <span className="font-bold">📥 Link enviado pela extensão do Chrome:</span>
+          <span className="break-all text-fuchsia-200">{linkExtensao}</span>
+          <span className="text-fuchsia-300/80">Escolha a categoria e use “Adicionar anúncio avulso” (o campo já vem preenchido).</span>
+          <button type="button" data-link-extensao-fechar onClick={() => { setLinkExtensao(""); setUrlAvulso((u) => (u === linkExtensao ? "" : u)); }} className="ml-auto underline text-fuchsia-300 hover:text-white cursor-pointer">Dispensar</button>
+        </div>
+      )}
       {erro && <div data-erro className="p-4 rounded-xl border border-amber-800/60 bg-amber-950/30 text-amber-200 text-xs font-semibold">⚠️ {erro}</div>}
       {aviso && (
         <div data-aviso={aviso.tipo} className={`p-3 rounded-xl border text-xs font-semibold flex items-start justify-between gap-3 ${aviso.tipo === "ok" ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-200" : "border-rose-800/60 bg-rose-950/30 text-rose-200"}`}>

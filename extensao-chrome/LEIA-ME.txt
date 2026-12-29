@@ -1,0 +1,21 @@
+Robô do Hub Best Fit — extensão do Chrome
+
+O que faz
+- Abre um painel lateral onde você marca as abas que o robô pode LER e conversa com ele.
+- O robô só lê o texto das abas marcadas (no momento em que você envia a pergunta). Não clica, não digita e não altera nada nelas.
+- Tudo que ele sugere (tarefa, post, link de concorrente) aparece como um cartão. Só vira ação no Hub depois que você clica no botão do cartão.
+- Posts e links de concorrentes chegam na "📥 Caixa da extensão" do robô dentro do app.
+- Páginas de login, banco, e-mail e pagamento nunca são lidas.
+
+Instalar (uso interno, fora da Chrome Web Store)
+1. Descompacte a pasta em um lugar fixo (não apague depois).
+2. No Chrome abra chrome://extensions e ligue o "Modo do desenvolvedor".
+3. Clique em "Carregar sem compactação" e escolha a pasta "extensao-chrome".
+4. Fixe a extensão na barra e clique no ícone: o painel abre ao lado.
+5. Entre com o mesmo e-mail e senha do Hub.
+6. Na primeira vez, clique em "Permitir leitura das abas" e aceite o pedido do Chrome.
+
+Observações
+- Requer que o login novo do Hub (e-mail e senha) esteja no ar.
+- A chave da IA fica só no servidor do Hub; a extensão só guarda a sessão do seu login.
+- Para atualizar: substitua a pasta e clique em "Recarregar" em chrome://extensions.

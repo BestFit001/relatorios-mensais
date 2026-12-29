@@ -9,6 +9,7 @@ import { compararPeriodos, erroDoPeriodo, faturamentoPeriodo, minhasTarefas, pro
 import { ferramentaPermitida, ferramentasDaFuncao, papelDaFuncao, sanearPostProposto, secaoDaFuncao, criaPosts, type PostProposto } from "./roboFuncao";
 import { datasESazonalidade, painelDeProdutos, postsCadastrados } from "./roboMarketingServidor";
 import type { Funcao } from "./perfis";
+import { FERRAMENTAS_EXTENSAO, sanearConcorrente, sanearTarefa, type AcaoProposta } from "./extensao";
 
 export const MAX_MENSAGENS = 10;
 export const MAX_CARACTERES = 6000;          // cabe um briefing colado para montar apresentação
@@ -88,7 +89,7 @@ export const FERRAMENTAS = [
 
 /** roteiro: resumo do conteúdo (JSON enxuto) que volta junto da conversa para a IA poder ajustar a apresentação depois */
 export interface ArquivoGerado { nome: string; base64: string; slides: number; roteiro: string }
-export interface ContextoFerramentas { db: BancoRobo; escopo: EscopoRobo; agora: Date; logo?: string; arquivos?: ArquivoGerado[]; funcao?: Funcao; posts?: PostProposto[] }
+export interface ContextoFerramentas { db: BancoRobo; escopo: EscopoRobo; agora: Date; logo?: string; arquivos?: ArquivoGerado[]; funcao?: Funcao; posts?: PostProposto[]; extensao?: boolean; acoes?: AcaoProposta[] }
 
 /** Roda uma ferramenta. Nunca lança: erro de uso volta como { erro } para a IA corrigir ou explicar. */
 export async function executarFerramenta(nome: string, entrada: any, ctx: ContextoFerramentas): Promise<unknown> {
@@ -96,6 +97,15 @@ export async function executarFerramenta(nome: string, entrada: any, ctx: Contex
     const i = entrada && typeof entrada === "object" ? entrada : {};
     const canal = typeof i.canal === "string" && i.canal.trim() ? i.canal.trim().slice(0, 60) : undefined;
     const funcao: Funcao = ctx.funcao ?? "analista";
+    if (nome === "propor_tarefa" || nome === "propor_concorrente") {
+      if (!ctx.extensao) return { erro: "Esta ferramenta só existe na extensão do Chrome." };
+      const lista = (ctx.acoes ||= []);
+      if (lista.length >= 6) return { erro: "Já propus ações demais nesta resposta." };
+      const v = nome === "propor_tarefa" ? sanearTarefa(i, agoraSP(ctx.agora).data) : sanearConcorrente(i);
+      if (!v.ok) return { erro: v.erro };
+      lista.push(v.acao);
+      return { ok: true, aviso: "O cartão da ação já aparece para a pessoa, com botão de confirmar. Não repita o conteúdo: comente em 1 ou 2 frases." };
+    }
     if (!ferramentaPermitida(nome, funcao, ctx.escopo.canais === null)) return { erro: "Esta ferramenta não está disponível para o seu perfil." };
     if (nome === "faturamento_periodo") {
       const p = { inicio: String(i.inicio), fim: String(i.fim) }; const e = erroDoPeriodo(p); if (e) return { erro: e };
@@ -229,7 +239,7 @@ export async function chamarClaude(p: { apiKey: string; sistema: string; mensage
   } finally { clearTimeout(timer); }
 }
 
-export interface RespostaRobo { texto: string; ferramentasUsadas: string[]; arquivos: ArquivoGerado[]; posts: PostProposto[]; semWeb?: boolean }
+export interface RespostaRobo { texto: string; ferramentasUsadas: string[]; arquivos: ArquivoGerado[]; posts: PostProposto[]; acoes: AcaoProposta[]; semWeb?: boolean }
 
 /** Conversa com ferramentas: a IA pede, o código executa, a IA responde. Lança erro (já traduzido) se a API falhar. */
 export async function conversar(p: { apiKey: string; sistema: string; mensagens: MensagemChat[]; contexto: ContextoFerramentas }): Promise<RespostaRobo> {
@@ -245,7 +255,7 @@ export async function conversar(p: { apiKey: string; sistema: string; mensagens:
     if (restante < 3000) throw new Error("O assistente demorou demais para responder. Tente de novo.");
     let j: any;
     try {
-      j = await chamarClaude({ apiKey: p.apiKey, sistema, mensagens: msgs, ferramentas: ferramentasDaFuncao(FERRAMENTAS, funcao, negocioTodo, comWeb), restanteMs: restante });
+      j = await chamarClaude({ apiKey: p.apiKey, sistema, mensagens: msgs, ferramentas: [...ferramentasDaFuncao(FERRAMENTAS, funcao, negocioTodo, comWeb), ...(p.contexto.extensao ? FERRAMENTAS_EXTENSAO : [])], restanteMs: restante });
     } catch (e: any) {
       // a busca na internet precisa estar liberada na conta da IA: se não estiver, segue só com os dados do app e avisa a IA
       if (comWeb && criaPosts(funcao) && /web.?search|web_search|search tool/i.test(String(e?.message || ""))) { comWeb = false; sistema += "\nAtenção: a busca na internet está indisponível agora. Se pedirem tendências da internet, diga que não consegue buscar neste momento e trabalhe só com os dados do app."; rodada--; continue; }
@@ -270,7 +280,7 @@ export async function conversar(p: { apiKey: string; sistema: string; mensagens:
     const texto = blocos.filter((b) => b?.type === "text").map((b) => String(b.text ?? "")).join("").trim();
     if (j?.stop_reason === "max_tokens") throw new Error("A resposta ficou grande demais. Pergunte de forma mais específica.");
     if (!texto) throw new Error("O assistente não trouxe resposta. Tente reformular a pergunta.");
-    return { texto, ferramentasUsadas: usadas, arquivos: p.contexto.arquivos || [], posts: p.contexto.posts || [], ...(comWeb ? {} : { semWeb: true }) };
+    return { texto, ferramentasUsadas: usadas, arquivos: p.contexto.arquivos || [], posts: p.contexto.posts || [], acoes: p.contexto.acoes || [], ...(comWeb ? {} : { semWeb: true }) };
   }
   throw new Error("Não consegui fechar essa consulta. Tente perguntar de outro jeito.");
 }

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robô do Hub Best Fit</title>
+  <link rel="stylesheet" href="painel.css">
+</head>
+<body>
+  <!-- Entrar -->
+  <main id="tela-login" hidden>
+    <div class="marca"><span class="logo">BF</span><div><strong>Robô do Hub</strong><small>Best Fit</small></div></div>
+    <p class="explica">Entre com o mesmo e-mail e senha do Hub Best Fit.</p>
+    <form id="form-login" autocomplete="on">
+      <label>E-mail<input id="login-email" type="email" required autocomplete="username" placeholder="nome@usebestfit.com.br"></label>
+      <label>Senha<input id="login-senha" type="password" required autocomplete="current-password"></label>
+      <p id="login-erro" class="erro" role="alert" hidden></p>
+      <button type="submit" id="login-enviar" class="primario">Entrar</button>
+    </form>
+    <p class="nota">Primeiro acesso ou esqueceu a senha? Peça um link ao administrador do Hub.</p>
+  </main>
+
+  <!-- Robô -->
+  <main id="tela-robo" hidden>
+    <header>
+      <div class="marca"><span class="logo">BF</span><div><strong>Robô do Hub</strong><small id="quem"></small></div></div>
+      <button id="sair" class="link" type="button">Sair</button>
+    </header>
+
+    <section class="caixa" id="secao-abas">
+      <div class="titulo-caixa">
+        <strong>Abas que o robô pode ler</strong>
+        <button id="atualizar-abas" class="link" type="button">Atualizar lista</button>
+      </div>
+      <p class="nota">Só leitura: o robô enxerga o texto das abas marcadas quando você envia a pergunta. Ele não clica nem altera nada nelas.</p>
+      <div id="aviso-permissao" class="aviso" hidden>
+        <span>Para ler abas de outros sites, o Chrome precisa da sua permissão.</span>
+        <button id="dar-permissao" class="primario" type="button">Permitir leitura das abas</button>
+      </div>
+      <ul id="lista-abas" class="abas"></ul>
+      <div id="pag-abas" class="paginacao"></div>
+    </section>
+
+    <section id="conversa" class="conversa" aria-live="polite"></section>
+
+    <section class="sugestoes" id="sugestoes">
+      <button type="button" data-sugestao="Resuma o que há nas abas marcadas e diga o que importa para o meu trabalho.">Resumir as abas</button>
+      <button type="button" data-sugestao="Analise o anúncio desta aba como concorrente: preço, título, fotos, diferenciais, e o que posso fazer melhor.">Analisar anúncio concorrente</button>
+      <button type="button" data-sugestao="Com base nas abas marcadas, proponha as tarefas que eu deveria criar, cada uma com data de entrega.">Propor tarefas</button>
+    </section>
+
+    <form id="form-pergunta" class="entrada">
+      <textarea id="pergunta" rows="2" maxlength="2000" placeholder="Pergunte algo sobre as abas marcadas ou sobre o Hub…"></textarea>
+      <div class="linha">
+        <span id="contagem-abas" class="nota"></span>
+        <div class="botoes">
+          <button id="nova-conversa" type="button" class="link">Nova conversa</button>
+          <button id="enviar" type="submit" class="primario">Enviar</button>
+        </div>
+      </div>
+    </form>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="painel.js"></script>
+</body>
+</html>
