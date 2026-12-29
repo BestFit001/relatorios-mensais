@@ -81,7 +81,7 @@ export default function PainelExecutivoPage() {
           const step = 1000;
           let keep = true;
           while (keep) {
-            const { data, error } = await supabase.from(tabela).select('*').range(from, from + step - 1);
+            const { data, error } = await supabase.from(tabela).select(tabela === 'usuarios_permissoes' ? 'id, email, perfil, paginas_permitidas, agendas' : '*').range(from, from + step - 1);
             if (error || !data) break;
             allRows = [...allRows, ...data];
             from += step;

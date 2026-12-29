@@ -6,6 +6,7 @@ import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
 import { ajusteDaVariacao, completarFormComBase, categoriaNaArvore, partesDoCaminho, modeloDoProdutoV3, corpoCriarProdutoV3, corpoVariacaoV3, planejarVariacoes, formatosGradeDoPai, recusaDeGrade, formatosAnexosV3, recusaDeFormato } from "../../../lib/tinyModelo";
 import { FORM_TINY_VAZIO, MAX_FOTOS_TINY, validarFormTiny, type FormTiny } from "../../../lib/tinyProduto";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -136,7 +137,7 @@ async function completarPai(idPai: number, f: FormTiny, conhecidos: Map<string, 
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await pode(c?.email))) return json({ erro: "Você não tem acesso a produtos do Tiny. Peça a liberação de Novos Cadastros ao administrador." }, 403);
+  if (!(await pode(emailDaSessao(req)))) return json({ erro: "Você não tem acesso a produtos do Tiny. Peça a liberação de Novos Cadastros ao administrador." }, 403);
   const acao = String(c?.acao || "");
 
   try {

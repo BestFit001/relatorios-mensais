@@ -4,6 +4,7 @@ import { acessoTotal } from "../../../lib/perfis";
 import { autorizarCron } from "../../../lib/concorrentes/servidor";
 import { limparEntradaAgente, novoIdAgente, validarLinkAgente, MAX_COLADO, type Agente } from "../../../lib/agentes";
 import { apagarRelatorios, executarAgente, lerAgentesDe, lerLimite, lerRelatorios, salvarAgentesDe, salvarLimite, todosAgentes } from "../../../lib/agentesServidor";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 // Agentes do robozinho: GET ?email= lista; GET ?email=&id= traz o histórico de relatórios.
 // POST { email, acao: criar | editar | excluir | ligar | colar | executar | limite }.
@@ -39,7 +40,7 @@ const publico = (a: Agente) => a;
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const u = await usuarioDe(url.searchParams.get("email"));
+  const u = await usuarioDe(emailDaSessao(req));
   if (!u) return resp({ erro: "Entre no app para ver os agentes." }, 401);
   try {
     const id = url.searchParams.get("id");
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
   let c: any;
   try { c = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
   const cron = autorizarCron(req) === "ok";
-  const u = cron && c?.acao === "executar" && c?.dono ? { email: String(c.dono).trim().toLowerCase(), admin: true, marketing: true } : await usuarioDe(c?.email);
+  const u = cron && c?.acao === "executar" && c?.dono ? { email: String(c.dono).trim().toLowerCase(), admin: true, marketing: true } : await usuarioDe(emailDaSessao(req));
   if (!u || !emailValido(u.email)) return resp({ erro: "Entre no app para mexer nos agentes." }, 401);
   const acao = String(c?.acao || "");
   try {

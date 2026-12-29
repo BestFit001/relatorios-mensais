@@ -15,6 +15,7 @@ import { camposValidos, contextoDoProduto, lerFicha, pedidoFicha } from "../../.
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
 import { MOTIVO_SEM_CHAVE } from "../../../lib/adaptarModelo";
 import { chamarV3, configurado, lerConexao, repositorioDa, temChaveDeServico } from "../../../lib/tinyV3";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
   const acao = String(c?.acao || "");
   // a ficha técnica (IA) fica em Correção de anúncios: quem tem essa página também usa as ações dela, sem precisar do mapa
   const daFicha = ["status", "produto_detalhe", "ficha_ia"].includes(acao) ? "/correcao-anuncios" : acao === "sincronizar_notas" ? "/upload" : acao === "notas_dos_pedidos" ? "/checagem-cancelados" : undefined;
-  if (!(await podeVer(c?.email, conta, daFicha))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
+  if (!(await podeVer(emailDaSessao(req), conta, daFicha))) return json({ erro: `Você não tem acesso ao ${info.titulo}.` }, 403);
 
   try {
     if (acao === "status") {

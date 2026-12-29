@@ -172,7 +172,7 @@ export default function RoboTarefas() {
   const tentar = useCallback(async (forcar = false) => {
     if (emCursoRef.current) return;
     const email = lerEmail();
-    if (!email || pathRef.current === "/login") return;
+    if (!email || (pathRef.current === "/login" || pathRef.current === "/definir-senha")) return;
     if (!forcar && document.visibilityState !== "visible") return;
     if (!forcar && document.querySelector("[data-robo-assistente-painel]")) return;   // a conversa está aberta: não interrompe
     if (document.querySelector("[data-popup-alerta], [data-bloqueio-tarefa-vencida]")) return;   // não atropela o pop-up de alerta nem a trava de tarefa vencida
@@ -230,7 +230,7 @@ export default function RoboTarefas() {
     return () => { clearTimeout(primeira); clearInterval(i); window.removeEventListener(EVENTO_ROBO_TESTAR, teste); window.removeEventListener(EVENTO_ROBO_PAINEL, painel); if (timerFechar.current) clearTimeout(timerFechar.current); };
   }, [tentar, fechar]);
 
-  if (!visivel || pathname === "/login") return null;
+  if (!visivel || (pathname === "/login" || pathname === "/definir-senha")) return null;
   const c = CORES[humor];
   return (
     <>

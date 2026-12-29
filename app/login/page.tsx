@@ -1,38 +1,32 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "../../lib/supabase";
-import { gravarSessao } from "../../lib/sessaoUsuario";
+import { entrar, pedirLinkPorEmail } from "../../lib/authCliente";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
   const router = useRouter();
+
+  const esqueci = async () => {
+    setErro(""); setAviso("");
+    setLoading(true);
+    const msg = await pedirLinkPorEmail(email);
+    setLoading(false);
+    if (msg.startsWith("Se este")) setAviso(msg); else setErro(msg);
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setErro("");
 
-    // Valida se o utilizador existe na nossa tabela de permissões
-    const { data: usuario, error } = await supabase
-      .from('usuarios_permissoes')
-      .select('*')
-      .eq('email', email.trim().toLowerCase())
-      .single();
-
-    if (error || !usuario) {
-      setErro("Não encontramos esse e-mail entre os usuários com acesso. Confira o endereço ou peça a liberação ao administrador.");
-      setLoading(false);
-      return;
-    }
-
-    // Grava a sessão localmente para o sistema saber quem está logado
-    gravarSessao(usuario);   // sem o campo senha: ela não precisa ficar guardada no navegador
-
+    const r = await entrar(email, password);
     setLoading(false);
+    if (!r.ok) { setErro(r.erro); return; }
     router.push("/inicio");
   };
 
@@ -54,7 +48,7 @@ export default function LoginPage() {
       <main className="login-form-lado">
         <div className="w-full max-w-sm">
           <h1 className="text-2xl font-bold tracking-tight text-white">Entrar</h1>
-          <p className="text-sm text-slate-400 mt-1.5">Use o e-mail cadastrado no painel para acessar.</p>
+          <p className="text-sm text-slate-400 mt-1.5">Use seu e-mail e a senha que você criou pelo link de convite.</p>
 
           <form onSubmit={handleLogin} className="space-y-4 mt-8" noValidate={false}>
             <div>
@@ -76,6 +70,8 @@ export default function LoginPage() {
               className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-semibold py-2.5 rounded-lg text-sm cursor-pointer shadow-sm">
               {loading ? "Entrando…" : "Entrar"}
             </button>
+            {aviso && <p role="status" data-aviso-login className="text-xs text-emerald-300 bg-emerald-950/30 border border-emerald-900/50 rounded-lg px-3 py-2">{aviso}</p>}
+            <p className="text-[11px] text-slate-500 leading-relaxed">Primeiro acesso? Abra o link que o administrador enviou. Esqueceu a senha? <button type="button" data-esqueci-senha onClick={esqueci} disabled={loading} className="text-indigo-400 hover:text-indigo-300 underline cursor-pointer">Receber link por e-mail</button> (digite seu e-mail acima) ou peça um novo link ao administrador.</p>
           </form>
         </div>
       </main>

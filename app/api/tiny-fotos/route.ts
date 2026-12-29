@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, repositorioDa } from "../../../lib/tinyV3";
 import { aVerificar, montarLinhas, type FotoLida, type ProdutoTiny } from "../../../lib/areaGestor";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ async function lerTudo(tabela: string, colunas: string, filtro?: (q: any) => any
 export async function POST(req: Request) {
   let c: any = {};
   try { c = await req.json(); } catch { /* corpo vazio */ }
-  if (!(await pode(c?.email))) return json({ erro: "Sem permissão para a Área do gestor." }, 403);
+  if (!(await pode(emailDaSessao(req)))) return json({ erro: "Sem permissão para a Área do gestor." }, 403);
   const modo = c?.modo === "abaixo" ? "abaixo" : "pendentes";
   const min = Number.isFinite(Number(c?.min)) && Number(c.min) > 0 ? Math.floor(Number(c.min)) : 5;
   try {

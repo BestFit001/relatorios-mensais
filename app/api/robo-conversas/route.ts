@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "../../../lib/supabase";
 import { excluirConversa, lerConversa, listarConversas, renomearConversa, salvarConversa } from "../../../lib/roboConversasServidor";
 import { idValido } from "../../../lib/roboConversas";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 // Histórico de conversas do robô, uma lista por pessoa.
 //  GET  ?email=            -> { conversas: [{ id, titulo, criadaEm, atualizadaEm, qtd }] }
@@ -23,7 +24,7 @@ async function emailDe(bruto: any): Promise<string | null> {
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const email = await emailDe(url.searchParams.get("email"));
+  const email = await emailDe(emailDaSessao(req));
   if (!email) return resp({ erro: "Entre no app." }, 401);
   const id = url.searchParams.get("id");
   if (id) {
@@ -36,7 +37,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   let corpo: any; try { corpo = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
-  const email = await emailDe(corpo?.email);
+  const email = await emailDe(emailDaSessao(req));
   if (!email) return resp({ erro: "Entre no app." }, 401);
   if (corpo?.acao === "salvar") {
     const r = await salvarConversa(email, { id: corpo?.id, titulo: typeof corpo?.titulo === "string" ? corpo.titulo : undefined, msgs: corpo?.msgs });

@@ -5,6 +5,7 @@ import { supabase } from "../../../lib/supabase";
 import { mesmaOrigem } from "../../../lib/concorrentes/servidor";
 import { quemTreina } from "../../../lib/mktTreinoServidor";
 import { chamarV3, repositorioDa } from "../../../lib/tinyV3";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,7 @@ async function candidatos(termo: string, porNome: boolean): Promise<{ id: string
 export async function POST(req: Request) {
   if (!mesmaOrigem(req)) return json({ erro: "origem não permitida" }, 403);
   let c: any = {}; try { c = await req.json(); } catch { /* corpo vazio */ }
-  if (!(await quemTreina(c?.email))) return json({ erro: "Sem permissão: as fotos do Tiny são só para Marketing e Administradores." }, 403);
+  if (!(await quemTreina(emailDaSessao(req)))) return json({ erro: "Sem permissão: as fotos do Tiny são só para Marketing e Administradores." }, 403);
   const skus = (Array.isArray(c?.skus) ? c.skus : []).map(termoSimples).filter(Boolean).slice(0, 4) as string[];
   const nome = termoSimples(c?.busca);
   const termos: { termo: string; porNome: boolean }[] = [...skus.map((t) => ({ termo: t, porNome: false })), ...(nome ? [{ termo: nome, porNome: true }] : [])];

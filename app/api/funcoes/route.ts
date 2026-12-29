@@ -3,6 +3,7 @@ import { supabase } from "../../../lib/supabase";
 import { diferencaDoPadrao, limparConfigFuncoes, padraoDaFuncao, FUNCOES_EDITAVEIS, type FuncaoEditavel } from "../../../lib/funcoes";
 import { lerConfigFuncoes, recalcularUsuariosDaFuncao, salvarConfigFuncoes } from "../../../lib/funcoesServidor";
 import { funcaoDe } from "../../../lib/perfis";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 // Funções (Analista, Marketing, Consultivo): padrões de abas e personalização por usuário. Só o Admin Geral altera.
 //  GET  ?email=                                        -> { config } (qualquer usuário cadastrado pode ler)
@@ -23,7 +24,7 @@ async function perfilDe(emailBruto: any): Promise<{ email: string; perfil: strin
 }
 
 export async function GET(req: Request) {
-  const u = await perfilDe(new URL(req.url).searchParams.get("email"));
+  const u = await perfilDe(emailDaSessao(req));
   if (!u) return resp({ erro: "Entre no app." }, 401);
   const config = await lerConfigFuncoes();
   const padroes = Object.fromEntries(FUNCOES_EDITAVEIS.map((f) => [f, padraoDaFuncao(config, f)]));
@@ -32,7 +33,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   let corpo: any; try { corpo = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
-  const u = await perfilDe(corpo?.email);
+  const u = await perfilDe(emailDaSessao(req));
   if (!u) return resp({ erro: "Entre no app." }, 401);
   if (u.perfil !== "admin") return resp({ erro: "Só o Admin Geral altera as funções." }, 403);
   const cfg = await lerConfigFuncoes();

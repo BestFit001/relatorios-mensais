@@ -12,6 +12,7 @@ import {
   CAMPOS_TEXTO, TEXTO_VAZIO, conferirGravacao, corpoAtualizarProdutoV3, lerCorrecao, mudancas, pedidoCorrecaoProduto, textoDoProdutoV3,
   type CampoTexto, type TextoProduto,
 } from "../../../lib/correcaoProduto";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,7 +55,7 @@ function textoRecebido(v: any, limite = 9000): TextoProduto {
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await pode(c?.email))) return json({ erro: "Você não tem acesso à correção de anúncios. Peça a liberação ao administrador." }, 403);
+  if (!(await pode(emailDaSessao(req)))) return json({ erro: "Você não tem acesso à correção de anúncios. Peça a liberação ao administrador." }, 403);
   const acao = String(c?.acao || "");
 
   try {

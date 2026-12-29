@@ -4,6 +4,7 @@ import { supabase } from "../../../lib/supabase";
 import { mesmaOrigem } from "../../../lib/concorrentes/servidor";
 import { blocoTreino, limparPadroes, resumoTreino } from "../../../lib/mktTreino";
 import { adicionarItem, editarItem, excluirItem, gravarPadroes, lerItens, lerPadroes, quemTreina } from "../../../lib/mktTreinoServidor";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ const json = (corpo: any, status = 200) => NextResponse.json(corpo, { status, he
 const urlImagem = (c: string) => (c ? supabase.storage.from("anexos").getPublicUrl(c).data.publicUrl : "");
 
 export async function GET(req: Request) {
-  const email = await quemTreina(new URL(req.url).searchParams.get("email"));
+  const email = await quemTreina(emailDaSessao(req));
   if (!email) return json({ erro: "O treinamento da IA é só para Marketing e Administradores." }, 403);
   try {
     const [padroes, itens] = await Promise.all([lerPadroes(), lerItens()]);
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   if (!mesmaOrigem(req)) return json({ erro: "origem não permitida" }, 403);
   let c: any; try { c = await req.json(); } catch { return json({ erro: "corpo inválido" }, 400); }
-  const email = await quemTreina(c?.email);
+  const email = await quemTreina(emailDaSessao(req));
   if (!email) return json({ erro: "O treinamento da IA é só para Marketing e Administradores." }, 403);
   try {
     if (c.acao === "padroes") {

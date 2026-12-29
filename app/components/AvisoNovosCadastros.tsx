@@ -38,7 +38,7 @@ export default function AvisoNovosCadastros() {
 
     const verificar = async () => {
       const u = lerUsuario();
-      if (!u || ocupado || caminhoRef.current === "/login") { if (!u && vivo) { setAberto(false); setPendentes(0); } return; }
+      if (!u || ocupado || (caminhoRef.current === "/login" || caminhoRef.current === "/definir-senha")) { if (!u && vivo) { setAberto(false); setPendentes(0); } return; }
       if (!(acessoTotal(u.perfil) || u.paginas.includes("/produtos"))) return;
       ocupado = true;
       try {
@@ -76,7 +76,7 @@ export default function AvisoNovosCadastros() {
     };
   }, []);
 
-  if (!aberto || pendentes === 0 || pathname === "/login") return null;
+  if (!aberto || pendentes === 0 || (pathname === "/login" || pathname === "/definir-senha")) return null;
   return (
     <div role="status" data-aviso-cadastros className="fixed bottom-4 left-4 z-[9000] w-72 rounded-2xl border border-amber-700/60 bg-slate-900 shadow-2xl p-4">
       <div className="flex items-start gap-3">

@@ -340,7 +340,7 @@ export default function RoboAssistente() {
     } finally { clearTimeout(limite); setEnviando(false); }
   };
 
-  if (!email || pathname === "/login") return null;
+  if (!email || (pathname === "/login" || pathname === "/definir-senha")) return null;
   return (
     <>
       <style>{ESTILO_ROBO}</style>

@@ -3,6 +3,7 @@ import { supabase } from "../../../lib/supabase";
 import { acessoTotal } from "../../../lib/perfis";
 import { avisoDoQuadro } from "../../../lib/quadro";
 import { lerConfigQuadro, obterQuadro, salvarConfigQuadro } from "../../../lib/quadroServidor";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 // Quadro de Informações gerenciais.
 //  GET  ?email=&modo=resumo   -> { aviso } (o que o robô diz a essa pessoa hoje; null se não for destinatária ou não houver o que avisar)
@@ -34,7 +35,7 @@ const LIMITE_ATUALIZAR_MS = 90000;
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const u = await usuarioDe(url.searchParams.get("email"));
+  const u = await usuarioDe(emailDaSessao(req));
   if (!u) return resp({ erro: "Entre no app para ver o Quadro." }, 401);
   try {
     if (url.searchParams.get("modo") === "resumo") {
@@ -56,7 +57,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   let corpo: any;
   try { corpo = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
-  const u = await usuarioDe(corpo?.email);
+  const u = await usuarioDe(emailDaSessao(req));
   if (!u) return resp({ erro: "Entre no app para usar o Quadro." }, 401);
   if (!u.podeVer) return resp({ erro: "Você ainda não tem acesso a esta aba." }, 403);
   try {

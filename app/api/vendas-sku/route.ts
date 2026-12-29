@@ -8,6 +8,7 @@ import { supabaseServidor } from "../../../lib/concorrentes/servidor";
 import { chamarV3, repositorioDa } from "../../../lib/tinyV3";
 import { CONTAS, type ContaTiny } from "../../../lib/contasTiny";
 import { idPedidoFaturado, SITUACOES_FATURADAS } from "../../../lib/notasNosFaturados";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ function falhaV3(r: any): { erro: string; reconectar?: boolean; limite?: number 
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await pode(c?.email))) return json({ erro: "Sem acesso." }, 403);
+  if (!(await pode(emailDaSessao(req)))) return json({ erro: "Sem acesso." }, 403);
   const lista: { pedido: string; canal?: string }[] = (Array.isArray(c?.pedidos) ? c.pedidos : []).map((x: any) => ({ pedido: txt(typeof x === "string" ? x : x?.pedido), canal: txt(x?.canal) })).filter((x: any) => x.pedido).slice(0, MAX_PEDIDOS);
   if (!lista.length) return json({ erro: "Nenhum pedido informado." }, 400);
 

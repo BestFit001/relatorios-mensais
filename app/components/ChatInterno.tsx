@@ -359,7 +359,7 @@ export default function ChatInterno() {
   const comDm = new Set(salas.filter((s) => s.tipo === "dm").flatMap((s) => s.membros.map((m) => m.email)));
   const pessoasSemDm = usuarios.filter((u) => !comDm.has(u) && (!busca.trim() || u.includes(busca.trim().toLowerCase()) || nomeDoEmail(u).toLowerCase().includes(busca.trim().toLowerCase())));
 
-  if (!email || pathname === "/login") return null;
+  if (!email || (pathname === "/login" || pathname === "/definir-senha")) return null;
 
   const Badge = ({ n }: { n: number }) => (n > 0 ? <span data-chat-badge className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">{n > 99 ? "99+" : n}</span> : null);
   const fixar = async (s: SalaChat, fixarAgora: boolean) => {

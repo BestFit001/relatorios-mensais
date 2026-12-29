@@ -7,6 +7,7 @@ import { conversar, limparMensagens, promptDoSistema } from "../../../lib/roboIA
 import { criaPosts } from "../../../lib/roboFuncao";
 import { textoDoTreino } from "../../../lib/mktTreinoServidor";
 import { mensagemSemanal, type EscopoRobo } from "../../../lib/roboDados";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 // Assistente do robô: POST { email, acao: "resumo" | "perguntar", mensagens }.
 // A chave da IA fica só aqui (ANTHROPIC_API_KEY). Cada pessoa só recebe dados dos canais dela; quem tem acesso total vê todos.
@@ -40,7 +41,7 @@ const resp = (corpo: any, status = 200) => NextResponse.json(corpo, { status, he
 export async function POST(req: Request) {
   let corpo: any;
   try { corpo = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
-  const email = String(corpo?.email || "").trim().toLowerCase();
+  const email = emailDaSessao(req);
   if (!/^[^\s@]{1,100}@[^\s@]{1,100}$/.test(email)) return resp({ erro: "Entre no app para falar com o assistente." }, 401);
 
   const { data: usuario } = await supabase.from("usuarios_permissoes").select("email, perfil").ilike("email", email).maybeSingle();

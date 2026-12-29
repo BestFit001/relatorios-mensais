@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { acessoTotal } from "../../../lib/perfis";
 import { chamarV3, permissoesDoToken, repositorioDa } from "../../../lib/tinyV3";
 import { CAMPOS_MEDIDA, ROTULO_CAMPO, conferirItem, corpoPutDoItem, diferencasNoTiny, type CamposEnvio, type ResultadoEnvio } from "../../../lib/envioPlanilhaTiny";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ const textoLimpo = (v: any) => String(v ?? "").slice(0, 9000);
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return json({ erro: "Pedido inválido." }, 400); }
-  if (!(await pode(c?.email))) return json({ erro: "Você não tem acesso à correção de anúncios. Peça a liberação ao administrador." }, 403);
+  if (!(await pode(emailDaSessao(req)))) return json({ erro: "Você não tem acesso à correção de anúncios. Peça a liberação ao administrador." }, 403);
   if (c?.confirmar !== true && c?.simular !== true) return json({ erro: "Falta a confirmação do envio." }, 400);
   const brutos: any[] = Array.isArray(c?.itens) ? c.itens : [];
   if (!brutos.length) return json({ erro: "Nenhum produto para enviar." }, 400);

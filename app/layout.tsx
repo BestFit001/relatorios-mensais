@@ -18,6 +18,7 @@ import ChatInterno from "./components/ChatInterno";
 import EscolherAvatar from "./components/EscolherAvatar";
 import PainelTarefas from "./components/PainelTarefas";
 import SessaoSync from "./components/SessaoSync";
+import AuthSessao from "./components/AuthSessao";
 
 export const metadata: Metadata = {
   title: "Hub Best Fit",
@@ -46,6 +47,7 @@ export default function RootLayout({
         <ChatInterno />
         <PainelTarefas />
         <EscolherAvatar />
+        <AuthSessao />
         <SessaoSync />
         <BloqueioTarefaVencida />
         <RoboTarefas />

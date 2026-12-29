@@ -11,6 +11,7 @@ import { AGENDAS, agendasDoUsuario, type ChaveAgenda } from "@/lib/agendaAcesso"
 import { carregarCanaisAfiliados, EVENTO_CANAIS_AFILIADOS } from "@/lib/afiliadosDb";
 import { EVENTO_PEDIR_ATUALIZACAO, EVENTO_SESSAO_ATUALIZADA } from "@/lib/sessaoUsuario";
 import Avatar from "./Avatar";
+import { sair } from "../../lib/authCliente";
 import { abrirEscolhaDeAvatar } from "./EscolherAvatar";
 import {
   BarChart3, CalendarDays, ChevronDown, Circle, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
@@ -221,10 +222,7 @@ export default function Navbar() {
     return paginasPermitidas.includes(rota);
   };
 
-  const handleSair = () => {
-    localStorage.removeItem("usuario_logado");
-    router.push("/login");
-  };
+  const handleSair = () => { sair(); };
 
   const toggleSecao = (secao: string) => {
     if (!sidebarAberta) {

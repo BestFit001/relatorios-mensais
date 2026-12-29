@@ -16,7 +16,7 @@ export default function AvisoConstrucao() {
     let vivo = true;
     setMostrar(false);
     const rota = semBarraFinal(pathname || "/");
-    if (rota === "/login" || rota === "/admin" || rota === "/inicio") return;   // nunca bloqueia o login, o admin (onde se desliga o aviso) nem o Início
+    if (rota === "/login" || rota === "/definir-senha" || rota === "/admin" || rota === "/inicio") return;   // nunca bloqueia o login, o admin (onde se desliga o aviso) nem o Início
     (async () => {
       try {
         const { data, error } = await supabase.from("abas_em_construcao").select("rota").eq("ativo", true).eq("rota", rota);

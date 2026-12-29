@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { refletirNotasNosFaturados } from "../../../lib/tinyGcaNotas";
 import { contaDe } from "../../../lib/contasTiny";
+import { emailDaSessao } from "../../../lib/authServidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", proces
 
 export async function POST(req: Request) {
   let c: any; try { c = await req.json(); } catch { return NextResponse.json({ erro: "Pedido inválido." }, { status: 400 }); }
-  const email = String(c?.email || "").trim().toLowerCase();
+  const email = emailDaSessao(req).trim().toLowerCase();
   if (!email) return NextResponse.json({ erro: "Sem acesso." }, { status: 403 });
   const { data } = await supabase.from("usuarios_permissoes").select("email").ilike("email", email).limit(1);
   if (!(data as any[])?.length) return NextResponse.json({ erro: "Sem acesso." }, { status: 403 });

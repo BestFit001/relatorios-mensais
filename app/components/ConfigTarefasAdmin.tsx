@@ -74,7 +74,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
 
   useEffect(() => {
     (async () => {
-      const [usuarios, cfg] = await Promise.all([buscarTudo("usuarios_permissoes", "*"), supabase.from("config_regras_canais").select("canal").order("id")]);
+      const [usuarios, cfg] = await Promise.all([buscarTudo("usuarios_permissoes", "id, email, perfil, paginas_permitidas, agendas"), supabase.from("config_regras_canais").select("canal").order("id")]);
       setUsuariosLista(usuarios as any[]);
       const vistos = new Set<string>();
       setCanais(((cfg.data as any[]) || []).map((c) => String(c.canal || "").trim()).filter((c) => c && !vistos.has(norm(c)) && vistos.add(norm(c))).map((canal) => ({ canal })));

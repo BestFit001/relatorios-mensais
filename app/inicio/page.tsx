@@ -258,7 +258,7 @@ export default function InicioPage() {
     setCarregando(true);
     const [tabelas, usuarios, adsLanc] = await Promise.all([
       Promise.all(TABELAS_RESUMO.map(async (t) => [t, await buscarTudo(t)] as const)),
-      buscarTudo("usuarios_permissoes"),
+      buscarTudo("usuarios_permissoes", "id, email, perfil, paginas_permitidas, agendas"),
       buscarTudo("ads_campanhas_lancamentos", "canal, mes_referencia, investimento").catch(() => [] as any[]),   // investimento lançado no Adsense
     ]);
     const resultado: Record<string, any[]> = {};

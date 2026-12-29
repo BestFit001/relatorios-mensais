@@ -282,7 +282,10 @@ export default function AdminPage() {
   const router = useRouter();
   const [liberado, setLiberado] = useState(false);
   const [email, setEmail] = useState("");
-  const [senha, setSenha] = useState("");
+  const [souMaster, setSouMaster] = useState<boolean | null>(null);   // null = ainda conferindo
+  const [convite, setConvite] = useState<{ email: string; link: string; mensagem: string; expira_em: string } | null>(null);
+  const [copiado, setCopiado] = useState("");
+  const [avisoAcesso, setAvisoAcesso] = useState("");
   const [perfil, setPerfil] = useState("consultivo");
   const [padroes, setPadroes] = useState<Padroes>(PADROES_FABRICA);
   const [cfgFuncoes, setCfgFuncoes] = useState<ConfigFuncoes | null>(null);
@@ -306,9 +309,17 @@ export default function AdminPage() {
   const limiteDbMb = 500;
 
   const carregarUsuariosEStatus = async () => {
-    const { data: usersData, error } = await supabase.from('usuarios_permissoes').select('*');
-    if (usersData) setUsuarios(usersData);
-    if (error) console.error("Erro ao carregar utilizadores:", error.message);
+    let carregou = false;
+    try {
+      const r = await fetch("/api/usuarios", { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); setUsuarios(j.usuarios || []); setSouMaster(true); carregou = true; }
+      else if (r.status === 403) setSouMaster(false);
+    } catch { /* cai na leitura simples abaixo */ }
+    if (!carregou) {
+      const { data: usersData, error } = await supabase.from('usuarios_permissoes').select('id, email, perfil, paginas_permitidas, agendas');
+      if (usersData) setUsuarios(usersData);
+      if (error) console.error("Erro ao carregar utilizadores:", error.message);
+    }
 
     const { data: dbSizeData, error: dbError } = await supabase.rpc('obter_tamanho_db');
     if (dbSizeData !== null && !dbError) {
@@ -364,6 +375,32 @@ export default function AdminPage() {
     setNovoPerfil(valor);
   };
 
+  const chamarUsuarios = async (corpo: any): Promise<{ ok: boolean; erro?: string; dados?: any }> => {
+    try {
+      const r = await fetch("/api/usuarios", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+      const j = await r.json().catch(() => ({}));
+      return r.ok ? { ok: true, dados: j } : { ok: false, erro: j.erro || "Não consegui agora. Tente de novo." };
+    } catch { return { ok: false, erro: "Sem conexão. Tente de novo." }; }
+  };
+
+  const copiar = async (texto: string, chave: string) => {
+    try { await navigator.clipboard.writeText(texto); setCopiado(chave); setTimeout(() => setCopiado(""), 2500); } catch { setCopiado(""); alert("Não consegui copiar. Selecione o texto e copie manualmente."); }
+  };
+
+  const gerarLink = async (u: any) => {
+    const r = await chamarUsuarios({ acao: "link", id: u.id });
+    if (!r.ok) return alert(r.erro);
+    setConvite({ email: u.email, ...r.dados.convite });
+    carregarUsuariosEStatus();
+  };
+
+  const mudarAcesso = async (u: any, acao: "desativar" | "reativar") => {
+    if (acao === "desativar" && !confirm(`Desativar o acesso de ${u.email}? A pessoa deixa de conseguir entrar (você pode reativar depois).`)) return;
+    const r = await chamarUsuarios({ acao, id: u.id });
+    setAvisoAcesso(r.ok ? (acao === "desativar" ? `✅ Acesso de ${u.email} desativado.` : `✅ Acesso de ${u.email} reativado.`) : (r.erro || ""));
+    carregarUsuariosEStatus();
+  };
+
   const cadastrarUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
     const agendas = perfil === "admin" ? [] : agendasNovo;
@@ -371,24 +408,15 @@ export default function AdminPage() {
     if (paginas.length === 0) return alert("Selecione pelo menos uma área de acesso.");
 
     setLoading(true);
-    const idUnico = crypto.randomUUID();
-
-    const { error: dbError } = await supabase.from('usuarios_permissoes').insert({
-      id: idUnico,
-      email: email.trim().toLowerCase(),
-      perfil: perfil,
-      senha: senha,
-      paginas_permitidas: paginas,
-      agendas,
-    });
-
-    if (dbError) {
-      alert("Erro ao cadastrar utilizador: " + dbError.message);
+    const emailNovo = email.trim().toLowerCase();
+    const r = await chamarUsuarios({ acao: "criar", email: emailNovo, perfil, paginas, agendas });
+    if (!r.ok) {
+      alert("Erro ao cadastrar utilizador: " + r.erro);
     } else {
-      const falhaPers = await gravarPersonalizacao(email.trim().toLowerCase(), perfil, paginas);
-      alert("✅ Utilizador cadastrado com sucesso!" + (falhaPers ? "\n(Não consegui guardar o que ele tem a mais ou a menos que a função: " + falhaPers + ")" : ""));
+      const falhaPers = await gravarPersonalizacao(emailNovo, perfil, paginas);
+      setConvite({ email: emailNovo, ...r.dados.convite });
+      setAvisoAcesso("✅ Usuário cadastrado. Envie o link abaixo para ele criar a senha." + (falhaPers ? " (Não consegui guardar o que ele tem a mais ou a menos que a função: " + falhaPers + ")" : ""));
       setEmail("");
-      setSenha("");
       setPaginasSelecionadas(["/"]);
       setAgendasNovo([]);
       setPerfil("consultivo");
@@ -400,8 +428,8 @@ export default function AdminPage() {
   const excluirUsuario = async (id: string, emailUser: string) => {
     if (!confirm(`Tem certeza que deseja excluir o utilizador ${emailUser}?`)) return;
 
-    const { error } = await supabase.from('usuarios_permissoes').delete().eq('id', id);
-    if (error) alert("Erro ao excluir: " + error.message);
+    const r = await chamarUsuarios({ acao: "excluir", id });
+    if (!r.ok) alert("Erro ao excluir: " + r.erro);
     else {
       alert("🗑️ Utilizador removido com sucesso!");
       carregarUsuariosEStatus();
@@ -423,12 +451,9 @@ export default function AdminPage() {
     const paginas = paginasDoNivel(novoPerfil, editandoPaginas, agendas);
     if (paginas.length === 0) return alert("O utilizador precisa de acesso a pelo menos uma área.");
 
-    const { error } = await supabase
-      .from('usuarios_permissoes')
-      .update({ perfil: novoPerfil, paginas_permitidas: paginas, agendas })
-      .eq('id', id);
+    const r = await chamarUsuarios({ acao: "editar", id, perfil: novoPerfil, paginas, agendas });
 
-    if (error) alert("Erro ao atualizar: " + error.message);
+    if (!r.ok) alert("Erro ao atualizar: " + r.erro);
     else {
       const emailEditado = usuarios.find((u) => u.id === id)?.email || "";
       const erroNome = emailEditado ? await salvarNome(emailEditado, novoNome) : null;
@@ -497,6 +522,10 @@ export default function AdminPage() {
         </Secao>
 
         {/* CADASTRO DE NOVO UTILIZADOR */}
+        {souMaster === false && (
+          <p data-aviso-sem-master className="mb-6 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-xl p-4">Só o usuário master cadastra, edita e remove acessos. Aqui você vê a lista e ajusta as funções e abas padrão.</p>
+        )}
+        {souMaster && (
         <Secao id="cadastro" titulo="Cadastrar Novo Utilizador" iniciaAberta={false}>
           <form onSubmit={cadastrarUsuario} className="grid grid-cols-1 md:grid-cols-2 gap-4" data-form-cadastro>
             <input
@@ -507,14 +536,7 @@ export default function AdminPage() {
               required
               className="border border-slate-700 rounded-xl p-3 bg-slate-950 text-white text-xs outline-none focus:border-indigo-500"
             />
-            <input
-              type="password"
-              placeholder="Palavra-passe (referência)"
-              value={senha}
-              onChange={(e) => setSenha(e.target.value)}
-              required
-              className="border border-slate-700 rounded-xl p-3 bg-slate-950 text-white text-xs outline-none focus:border-indigo-500"
-            />
+            <p className="text-[11px] text-slate-400 self-center leading-relaxed">Ao criar, o sistema gera um <strong className="text-slate-200">link de convite</strong> (vale 7 dias). A pessoa abre o link, cria a própria senha e entra.</p>
 
             <div className="md:col-span-2 bg-slate-950 p-5 rounded-xl border border-slate-800">
               <PainelNivel perfil={perfil} onPerfil={handlePerfilChange} agendas={agendasNovo} onAgendas={setAgendasNovo} paginas={paginasSelecionadas} onPaginas={setPaginasSelecionadas} padroes={padroes} />
@@ -526,11 +548,27 @@ export default function AdminPage() {
                 disabled={loading}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 px-6 rounded-xl text-xs uppercase tracking-wider cursor-pointer transition-all shadow-md"
               >
-                {loading ? "A cadastrar..." : "+ Criar Utilizador"}
+                {loading ? "A cadastrar..." : "+ Criar usuário e gerar link"}
               </button>
             </div>
           </form>
         </Secao>
+        )}
+
+        {convite && (
+          <div data-convite className="mb-6 bg-emerald-950/30 border border-emerald-800/60 rounded-xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-xs text-emerald-200 font-semibold">Link de acesso de <span data-convite-email>{convite.email}</span> (vale até {new Date(convite.expira_em).toLocaleDateString("pt-BR")}, uso único). Enviar este link por WhatsApp ou e-mail; um link novo cancela o anterior.</p>
+              <button type="button" onClick={() => setConvite(null)} aria-label="Fechar" className="text-slate-400 hover:text-white cursor-pointer text-xs">✕</button>
+            </div>
+            <input readOnly value={convite.link} data-convite-link onFocus={(e) => e.currentTarget.select()} className="w-full border border-slate-700 rounded-lg p-2 bg-slate-950 text-slate-200 text-[11px] font-mono" />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" data-copiar-link onClick={() => copiar(convite.link, "link")} className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer">{copiado === "link" ? "Link copiado ✓" : "Copiar link"}</button>
+              <button type="button" data-copiar-mensagem onClick={() => copiar(convite.mensagem, "msg")} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer">{copiado === "msg" ? "Mensagem copiada ✓" : "Copiar mensagem pronta"}</button>
+            </div>
+          </div>
+        )}
+        {avisoAcesso && <p data-aviso-acesso className="mb-4 text-xs font-bold text-emerald-300">{avisoAcesso}</p>}
 
         {/* TABELA DE UTILIZADORES */}
         <Secao id="usuarios" titulo="Utilizadores Registados e Permissões">
@@ -541,13 +579,14 @@ export default function AdminPage() {
                   <th className="p-4">Usuário</th>
                   <th className="p-4 w-48">Função</th>
                   <th className="p-4">Agendas</th>
-                  <th className="p-4 text-center w-36">Ações</th>
+                  {souMaster && <th className="p-4 w-40">Acesso</th>}
+                  <th className="p-4 text-center w-44">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {usuarios.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="p-6 text-center text-slate-500 italic">Nenhum utilizador registado.</td>
+                    <td colSpan={5} className="p-6 text-center text-slate-500 italic">Nenhum utilizador registado.</td>
                   </tr>
                 ) : (
                   usuarios.slice(paginar(usuarios.length, pagUsuarios.pagina, pagUsuarios.tamanho).inicio, paginar(usuarios.length, pagUsuarios.pagina, pagUsuarios.tamanho).fim).map((u) => {
@@ -567,24 +606,37 @@ export default function AdminPage() {
                             {funcaoDe(u.perfil) !== "admin" && <p data-personalizacao-usuario className="text-[10px] text-slate-500 mt-1">{resumoPersonalizacao(cfgFuncoes?.personalizados?.[String(u.email || "").toLowerCase()])}</p>}
                           </td>
                           <td className="p-4 align-top text-slate-300" data-agendas-resumo>{resumoAgendas(u)}</td>
+                          {souMaster && (
+                            <td className="p-4 align-top" data-situacao-acesso={u.situacao}>
+                              <span className={"px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap " + (u.situacao === "ativo" ? "bg-emerald-950/60 text-emerald-300" : u.situacao === "convidado" ? "bg-amber-950/60 text-amber-300" : u.situacao === "desativado" ? "bg-slate-800 text-slate-400" : "bg-rose-950/50 text-rose-300")}>
+                                {u.master ? "Master" : u.situacao === "ativo" ? "Ativo" : u.situacao === "convidado" ? "Link enviado" : u.situacao === "desativado" ? "Desativado" : "Sem acesso: gere o link"}
+                              </span>
+                            </td>
+                          )}
                           <td className="p-4 text-center align-top">
                             {isEditing ? (
                               <span className="text-[10px] text-slate-500">editando…</span>
                             ) : (
+                              souMaster ? (
                               <div className="flex items-center justify-center gap-2">
+                                <button data-gerar-link onClick={() => gerarLink(u)} title={u.situacao === "ativo" ? "Gerar link para redefinir a senha" : "Gerar link de acesso"} className="bg-slate-800 hover:bg-emerald-950/60 text-slate-300 hover:text-emerald-300 border border-slate-700 p-2 rounded-lg cursor-pointer transition-all">🔗</button>
+                                {!u.master && (u.situacao === "desativado"
+                                  ? <button data-reativar onClick={() => mudarAcesso(u, "reativar")} title="Reativar acesso" className="bg-slate-800 hover:bg-emerald-950/60 text-slate-300 border border-slate-700 p-2 rounded-lg cursor-pointer transition-all">▶️</button>
+                                  : <button data-desativar onClick={() => mudarAcesso(u, "desativar")} title="Desativar acesso" className="bg-slate-800 hover:bg-amber-950/60 text-slate-300 border border-slate-700 p-2 rounded-lg cursor-pointer transition-all">⏸️</button>)}
                                 <button data-editar-usuario onClick={() => iniciarEdicao(u)} title="Editar nome e permissões" className="bg-slate-800 hover:bg-indigo-950/60 text-slate-300 hover:text-indigo-400 border border-slate-700 hover:border-indigo-900/50 p-2 rounded-lg cursor-pointer transition-all">
                                   ✏️
                                 </button>
-                                <button onClick={() => excluirUsuario(u.id, u.email)} title="Excluir Utilizador" className="bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-900/50 p-2 rounded-lg cursor-pointer transition-all">
+                                {!u.master && <button data-excluir-usuario onClick={() => excluirUsuario(u.id, u.email)} title="Excluir Utilizador" className="bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-900/50 p-2 rounded-lg cursor-pointer transition-all">
                                   🗑️
-                                </button>
+                                </button>}
                               </div>
+                              ) : <span className="text-[10px] text-slate-600">—</span>
                             )}
                           </td>
                         </tr>
                         {isEditing && (
                           <tr data-edicao-usuario>
-                            <td colSpan={4} className="p-5 bg-slate-950/70 border-b border-slate-800">
+                            <td colSpan={5} className="p-5 bg-slate-950/70 border-b border-slate-800">
                               <div className="space-y-4 max-w-4xl">
                                 <label className="block text-[11px] font-semibold text-slate-400 max-w-sm">Nome do usuário
                                   <input type="text" value={novoNome} onChange={(e) => setNovoNome(e.target.value)} maxLength={MAX_NOME} data-editar-nome
