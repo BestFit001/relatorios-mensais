@@ -280,7 +280,18 @@
   // pedido por chat ("confira quantos anúncios estão sem vídeo") com a lista de anúncios do ML aberta: faz a varredura em vez de perguntar à IA
   const PEDIDO_SEM_VIDEO = /(sem|falta|quantos|contar|conte|confer\w*|confira|levant\w*).*v[ií]deo|v[ií]deo.*(sem|falta)/i;
   async function pedidoDeVarredura(texto) {
-    if (!PEDIDO_SEM_VIDEO.test(texto) || !abaDaLista()) return false;
+    if (!PEDIDO_SEM_VIDEO.test(texto)) return false;
+    if (!abaDaLista()) {
+      // diagnóstico: o pedido é de contagem, mas a aba da lista do ML não foi reconhecida nesta janela
+      const ativa = abas.find((x) => x.active);
+      let onde = "nenhuma aba de site"; try { if (ativa) { const u = new URL(ativa.url); onde = u.hostname + u.pathname; } } catch { /* ignora */ }
+      if (/mercadolivre/i.test(onde) || abas.some((x) => /mercadolivre/i.test(x.url || ""))) {
+        addMsg("eu", texto); $("pergunta").value = "";
+        addMsg("robo falha", `Quero contar, mas não reconheci a lista de anúncios nesta janela (aba ativa: ${onde}). Abra vendedores.mercadolivre.com.br/anuncios na página 1 e peça de novo.`);
+        return true;
+      }
+      return false;
+    }
     addMsg("eu", texto); $("pergunta").value = "";
     if (varrendo) { addMsg("robo", "A contagem já está rodando: acompanhe no bloco \"Contar anúncios sem vídeo\"."); return true; }
     let tem = false;
@@ -321,7 +332,7 @@
     const x = await api("/api/extensao?acao=perfil");
     if (!x.ok) { await sairLocal(); $("login-erro").hidden = false; $("login-erro").textContent = x.dados.erro || "Seu acesso não está liberado."; return; }
     perfil = x.dados;
-    $("quem").textContent = perfil.nome ? `${perfil.nome} · ${perfil.email}` : perfil.email;
+    $("quem").textContent = (perfil.nome ? `${perfil.nome} · ${perfil.email}` : perfil.email) + ` · v${chrome.runtime.getManifest().version}`;
     mostrar("robo");
     await carregarAbas();
   }
