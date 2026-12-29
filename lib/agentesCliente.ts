@@ -4,7 +4,7 @@ export interface Midia { url: string; tipo: string; dia: string; legenda: string
 export const emailLogado = (): string => { try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; } };
 
 async function ler(r: Response): Promise<any> { const j = await r.json().catch(() => ({})); return r.ok ? j : { erro: String(j?.erro || "Não consegui agora. Tente de novo.") }; }
-export const listarAgentes = (email: string, todos = false): Promise<{ agentes?: Agente[]; limite?: number; admin?: boolean; erro?: string }> =>
+export const listarAgentes = (email: string, todos = false): Promise<{ agentes?: Agente[]; limite?: number; admin?: boolean; marketing?: boolean; erro?: string }> =>
   fetch(`/api/agentes?email=${encodeURIComponent(email)}${todos ? "&todos=1" : ""}`, { cache: "no-store" }).then(ler).catch(() => ({ erro: "Sem conexão." }));
 export const relatoriosDoAgente = (email: string, id: string): Promise<{ agente?: Agente; relatorios?: RelatorioAgente[]; midias?: Record<string, Midia>; erro?: string }> =>
   fetch(`/api/agentes?email=${encodeURIComponent(email)}&id=${encodeURIComponent(id)}`, { cache: "no-store" }).then(ler).catch(() => ({ erro: "Sem conexão." }));

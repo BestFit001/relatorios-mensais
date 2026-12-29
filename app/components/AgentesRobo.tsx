@@ -2,7 +2,7 @@
 // Aba "Agentes" do painel do robô: cada pessoa cria os seus agentes (prompt + links), liga/desliga, roda na hora e abre o relatório
 // em Marketing > Redes Sociais > Agentes.
 import React, { useCallback, useEffect, useState } from "react";
-import type { Agente } from "../../lib/agentes";
+import { NOME_AREA, type Agente } from "../../lib/agentes";
 import { acaoAgente, listarAgentes } from "../../lib/agentesCliente";
 import AgenteForm, { type DadosAgente } from "./AgenteForm";
 import ListaPaginada from "./ListaPaginada";
@@ -11,6 +11,7 @@ export default function AgentesRobo({ email }: { email: string }) {
   const [agentes, setAgentes] = useState<Agente[]>([]);
   const [limite, setLimite] = useState(3);
   const [admin, setAdmin] = useState(false);
+  const [marketing, setMarketing] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [form, setForm] = useState<null | "novo" | string>(null);
@@ -19,7 +20,7 @@ export default function AgentesRobo({ email }: { email: string }) {
 
   const carregar = useCallback(async () => {
     const r = await listarAgentes(email);
-    if (r.erro) setErro(r.erro); else { setErro(""); setAgentes(r.agentes || []); setLimite(r.limite || 3); setAdmin(!!r.admin); }
+    if (r.erro) setErro(r.erro); else { setErro(""); setAgentes(r.agentes || []); setLimite(r.limite || 3); setAdmin(!!r.admin); setMarketing(!!r.marketing); }
     setCarregando(false);
   }, [email]);
   useEffect(() => { carregar(); }, [carregar]);
@@ -47,12 +48,12 @@ export default function AgentesRobo({ email }: { email: string }) {
       {form ? (
         <div className="space-y-2">
           <p className="font-black text-white text-sm">{emEdicao ? "Editar agente" : "Novo agente"}</p>
-          <AgenteForm inicial={emEdicao} onSalvar={(d) => salvar(d, emEdicao?.id)} onCancelar={() => setForm(null)} />
+          <AgenteForm inicial={emEdicao} podeMarketing={marketing} onSalvar={(d) => salvar(d, emEdicao?.id)} onCancelar={() => setForm(null)} />
         </div>
       ) : (
         <>
           <div className="rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-2.5">
-            <p>Crie um agente com um prompt do que ele deve fazer todo dia (e links de Instagram, marketplace ou anúncio). Ele roda às 07:30 e o relatório aparece em <b>Marketing › Redes Sociais › Agentes</b>, com parâmetros, sugestões para as postagens e novas ideias.</p>
+            <p>Crie um agente com um prompt do que ele deve fazer todo dia (e links de Instagram, marketplace ou anúncio). Ele roda às 07:30 e o relatório aparece na aba <b>Início › 🤖 Agentes</b> (análises dos seus canais){marketing ? <> ou em <b>Marketing › Redes Sociais › Agentes</b> (agentes de Marketing, com sugestões para as postagens)</> : null}.</p>
           </div>
           <div className="flex items-center gap-2">
             <button type="button" data-agente-novo disabled={!admin && agentes.length >= limite} onClick={() => { setForm("novo"); setAviso(""); }} className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-bold cursor-pointer">+ Novo agente</button>
@@ -67,14 +68,14 @@ export default function AgentesRobo({ email }: { email: string }) {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="font-black text-white text-[12px] truncate">{a.nome}</p>
-                      <p className="text-[10px] text-slate-500">{a.links.length} link(s) · {a.ultimoDia ? "último relatório: " + a.ultimoDia.split("-").reverse().join("/") : "ainda sem relatório"}</p>
+                      <p className="text-[10px] text-slate-500">{NOME_AREA[a.area]} · {a.links.length} link(s) · {a.ultimoDia ? "último relatório: " + a.ultimoDia.split("-").reverse().join("/") : "ainda sem relatório"}</p>
                     </div>
                     <label className="flex items-center gap-1 text-[10px] cursor-pointer shrink-0"><input type="checkbox" data-agente-ligar checked={a.ativo} onChange={() => ligar(a)} /> diário</label>
                   </div>
                   <p className="text-[11px] text-slate-400 line-clamp-2">{a.prompt}</p>
                   <div className="flex flex-wrap gap-1.5">
                     <button type="button" data-agente-rodar disabled={rodando !== null} onClick={() => executar(a)} className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer">{rodando === a.id ? "Rodando… (até 1 min)" : "Rodar agora"}</button>
-                    <a data-agente-relatorio href={`/marketing?aba=agentes&agente=${a.id}`} className="px-2.5 py-1 rounded-lg border border-cyan-800 text-cyan-200 hover:text-white">Ver relatório</a>
+                    <a data-agente-relatorio href={a.area === "marketing" ? `/marketing?aba=agentes&agente=${a.id}` : `/inicio?aba=agentes&agente=${a.id}`} className="px-2.5 py-1 rounded-lg border border-cyan-800 text-cyan-200 hover:text-white">Ver relatório</a>
                     <button type="button" onClick={() => { setForm(a.id); setAviso(""); }} className="px-2.5 py-1 rounded-lg border border-slate-700 text-slate-300 hover:text-white cursor-pointer">Editar</button>
                     <button type="button" onClick={() => excluir(a)} className="px-2.5 py-1 rounded-lg border border-rose-900 text-rose-300 hover:text-rose-200 cursor-pointer">Excluir</button>
                   </div>

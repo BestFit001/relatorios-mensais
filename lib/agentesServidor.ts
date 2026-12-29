@@ -126,7 +126,7 @@ export async function executarAgente(a: Agente, apiKey: string, agora = new Date
   if (!u) throw new Error("O dono deste agente não está mais cadastrado.");
   const hoje = agoraSP(agora).data;
   const prazo = Date.now() + LIMITE_MS;
-  const [{ fontes, links }, { posts, ideias }, historico, db] = await Promise.all([lerFontes(a), lerPostagens(), lerRelatorios(a.id), carregarBanco()]);
+  const [{ fontes, links }, { posts, ideias }, historico, db] = await Promise.all([lerFontes(a), a.area === "marketing" ? lerPostagens() : Promise.resolve({ posts: [], ideias: [] }), lerRelatorios(a.id), carregarBanco()]);
   const anterior = historico.find((r) => r.dia !== hoje) || null;
 
   const textoPedido = montarPedidoAgente({ agente: a, fontes, posts, ideias, anterior });

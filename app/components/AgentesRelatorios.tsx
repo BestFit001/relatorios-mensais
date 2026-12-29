@@ -1,11 +1,11 @@
 "use client";
-// Marketing > Redes Sociais > Agentes: relatório diário de cada agente do robozinho (parâmetros, análise, sugestões para as postagens,
+// Início > Agentes e Marketing > Redes Sociais > Agentes: relatório diário de cada agente do robozinho (parâmetros, análise, sugestões para as postagens,
 // novas ideias, links lidos). Criar e editar agentes é no painel do robô (🤖 Agentes).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import type { Agente, RelatorioAgente, SituacaoLink } from "../../lib/agentes";
+import type { Agente, AreaAgente, RelatorioAgente, SituacaoLink } from "../../lib/agentes";
 import { acaoAgente, listarAgentes, relatoriosDoAgente, type Midia } from "../../lib/agentesCliente";
-import ListaPaginada from "../components/ListaPaginada";
-import { EVENTO_ROBO_ABRIR } from "../components/RoboTarefas";
+import ListaPaginada from "./ListaPaginada";
+import { EVENTO_ROBO_ABRIR } from "./RoboTarefas";
 
 const card = "rounded-2xl border border-slate-800 bg-slate-900 p-4";
 const titulo = "text-xs font-black uppercase tracking-wider text-slate-400 mb-2";
@@ -17,7 +17,7 @@ const ROTULO_SITUACAO: Record<SituacaoLink, { t: string; c: string }> = {
 };
 const dataBr = (iso: string) => iso.split("-").reverse().join("/");
 
-export default function Agentes({ emailUsuario, agenteInicial }: { emailUsuario: string; agenteInicial?: string }) {
+export default function AgentesRelatorios({ emailUsuario, area, agenteInicial }: { emailUsuario: string; area: AreaAgente; agenteInicial?: string }) {
   const [agentes, setAgentes] = useState<Agente[]>([]);
   const [admin, setAdmin] = useState(false);
   const [limite, setLimite] = useState(3);
@@ -37,10 +37,10 @@ export default function Agentes({ emailUsuario, agenteInicial }: { emailUsuario:
     if (!emailUsuario) return;
     const r = await listarAgentes(emailUsuario, todos);
     if (r.erro) { setErro(r.erro); setCarregando(false); return; }
-    setErro(""); setAgentes(r.agentes || []); setAdmin(!!r.admin); setLimite(r.limite || 3); setLimiteTxt(String(r.limite || 3));
-    setId((atual) => ((r.agentes || []).some((a) => a.id === atual) ? atual : (r.agentes || [])[0]?.id || ""));
+    setErro(""); const daArea = (r.agentes || []).filter((a) => a.area === area); setAgentes(daArea); setAdmin(!!r.admin); setLimite(r.limite || 3); setLimiteTxt(String(r.limite || 3));
+    setId((atual) => (daArea.some((a) => a.id === atual) ? atual : daArea[0]?.id || ""));
     setCarregando(false);
-  }, [emailUsuario, todos]);
+  }, [emailUsuario, todos, area]);
   useEffect(() => { carregarLista(); }, [carregarLista]);
 
   const carregarRelatorios = useCallback(async () => {
@@ -72,7 +72,7 @@ export default function Agentes({ emailUsuario, agenteInicial }: { emailUsuario:
   };
 
   return (
-    <div className="space-y-4" data-agentes-marketing>
+    <div className="space-y-4" data-agentes-marketing data-agentes-area={area}>
       <div className={card + " flex flex-wrap items-end gap-3"}>
         <label className="text-xs text-slate-300 space-y-1 block min-w-[220px]">Agente
           <select data-ag-seletor value={id} onChange={(e) => { setId(e.target.value); setAviso(""); }} className="block w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
@@ -94,7 +94,7 @@ export default function Agentes({ emailUsuario, agenteInicial }: { emailUsuario:
       {aviso && <p data-ag-aviso className="text-xs text-emerald-300">{aviso}</p>}
 
       {carregando ? <p className="text-xs text-slate-500">Carregando…</p> : !agentes.length ? (
-        <div data-ag-vazio className={card + " text-sm text-slate-300"}>Você ainda não tem agentes. Abra o robozinho, toque em <b>🤖 Agentes</b> e crie o primeiro: escreva o que ele deve fazer todo dia e, se quiser, cole links de Instagram, marketplace ou anúncio.</div>
+        <div data-ag-vazio className={card + " text-sm text-slate-300"}>Você ainda não tem agentes {area === "marketing" ? "de Marketing" : "de análise"}. Abra o robozinho, toque em <b>🤖 Agentes</b> e crie o primeiro: escreva o que ele deve fazer todo dia{area === "marketing" ? " (marque \"Marketing\" em onde aparece o relatório)" : ""} e, se quiser, cole links de Instagram, marketplace ou anúncio.</div>
       ) : (
         <div className="grid lg:grid-cols-[260px_1fr] gap-4 items-start">
           <div className={card} data-ag-historico>

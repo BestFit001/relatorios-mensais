@@ -1,12 +1,13 @@
 "use client";
 // Formulário de criar/editar um agente do robozinho: nome, prompt (o que ele faz todo dia) e links (Instagram, marketplace, anúncio).
 import React, { useState } from "react";
-import { MAX_LINKS, MAX_NOME, MAX_PROMPT, type Agente } from "../../lib/agentes";
+import { MAX_LINKS, MAX_NOME, MAX_PROMPT, type Agente, type AreaAgente } from "../../lib/agentes";
 
-export interface DadosAgente { nome: string; prompt: string; links: { url: string; rotulo: string }[]; ativo: boolean }
+export interface DadosAgente { area: AreaAgente; nome: string; prompt: string; links: { url: string; rotulo: string }[]; ativo: boolean }
 const campo = "w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-500";
 
-export default function AgenteForm({ inicial, onSalvar, onCancelar }: { inicial?: Agente; onSalvar: (d: DadosAgente) => Promise<string | null>; onCancelar: () => void }) {
+export default function AgenteForm({ inicial, podeMarketing = false, onSalvar, onCancelar }: { inicial?: Agente; podeMarketing?: boolean; onSalvar: (d: DadosAgente) => Promise<string | null>; onCancelar: () => void }) {
+  const [area, setArea] = useState<AreaAgente>(inicial?.area || "inicio");
   const [nome, setNome] = useState(inicial?.nome || "");
   const [prompt, setPrompt] = useState(inicial?.prompt || "");
   const [links, setLinks] = useState<{ url: string; rotulo: string }[]>(inicial?.links.map((l) => ({ url: l.url, rotulo: l.rotulo })) || []);
@@ -16,9 +17,16 @@ export default function AgenteForm({ inicial, onSalvar, onCancelar }: { inicial?
   return (
     <form data-agente-form className="space-y-2.5 text-xs text-slate-300" onSubmit={async (e) => {
       e.preventDefault(); setErro(""); setSalvando(true);
-      const r = await onSalvar({ nome, prompt, links: links.filter((l) => l.url.trim()), ativo });
+      const r = await onSalvar({ area: podeMarketing ? area : "inicio", nome, prompt, links: links.filter((l) => l.url.trim()), ativo });
       setSalvando(false); if (r) setErro(r);
     }}>
+      {(podeMarketing || area === "marketing") && (
+        <label className="block space-y-1"><span className="font-bold text-slate-200">Onde aparece o relatório</span>
+          <select data-agente-area value={area} onChange={(e) => setArea(e.target.value as AreaAgente)} className={campo}>
+            <option value="inicio">Início — análise dos meus canais</option>
+            <option value="marketing">Marketing — postagens e redes sociais</option>
+          </select></label>
+      )}
       <label className="block space-y-1"><span className="font-bold text-slate-200">Nome do agente</span>
         <input data-agente-nome value={nome} maxLength={MAX_NOME} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Revisor das postagens" className={campo} /></label>
       <label className="block space-y-1"><span className="font-bold text-slate-200">O que ele faz todo dia (prompt)</span>

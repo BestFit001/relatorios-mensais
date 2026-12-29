@@ -20,9 +20,11 @@ const emailValido = (e: string) => /^[^\s@]{1,100}@[^\s@]{1,100}$/.test(e);
 async function usuarioDe(emailBruto: any) {
   const email = String(emailBruto || "").trim().toLowerCase();
   if (!emailValido(email)) return null;
-  const { data } = await supabase.from("usuarios_permissoes").select("email, perfil").ilike("email", email).maybeSingle();
+  const { data } = await supabase.from("usuarios_permissoes").select("email, perfil, paginas_permitidas").ilike("email", email).maybeSingle();
   if (!data) return null;
-  return { email, admin: acessoTotal(String((data as any).perfil || "")) };
+  const admin = acessoTotal(String((data as any).perfil || ""));
+  const paginas: string[] = Array.isArray((data as any).paginas_permitidas) ? (data as any).paginas_permitidas : [];
+  return { email, admin, marketing: admin || paginas.includes("/marketing") };
 }
 
 const ultimas = new Map<string, number>();   // um "executar agora" por agente a cada 60 s (memória da instância)
@@ -57,7 +59,7 @@ export async function GET(req: Request) {
     }
     const todos = u.admin && url.searchParams.get("todos") === "1";
     const lista = todos ? await todosAgentes() : await lerAgentesDe(u.email);
-    return resp({ agentes: lista.map(publico), limite: await lerLimite(), admin: u.admin });
+    return resp({ agentes: lista.map(publico), limite: await lerLimite(), admin: u.admin, marketing: u.marketing });
   } catch (e: any) {
     console.error("Erro em GET /api/agentes:", String(e?.message || e).slice(0, 200));
     return resp({ erro: "Não consegui carregar os agentes agora." }, 502);
@@ -68,7 +70,7 @@ export async function POST(req: Request) {
   let c: any;
   try { c = await req.json(); } catch { return resp({ erro: "Pedido inválido." }, 400); }
   const cron = autorizarCron(req) === "ok";
-  const u = cron && c?.acao === "executar" && c?.dono ? { email: String(c.dono).trim().toLowerCase(), admin: true } : await usuarioDe(c?.email);
+  const u = cron && c?.acao === "executar" && c?.dono ? { email: String(c.dono).trim().toLowerCase(), admin: true, marketing: true } : await usuarioDe(c?.email);
   if (!u || !emailValido(u.email)) return resp({ erro: "Entre no app para mexer nos agentes." }, 401);
   const acao = String(c?.acao || "");
   try {
@@ -93,10 +95,11 @@ export async function POST(req: Request) {
     if (acao === "criar") {
       const v = limparEntradaAgente(c);
       if (!v.ok) return resp({ erro: v.erro }, 400);
+      if (v.area === "marketing" && !u.marketing) return resp({ erro: "Agentes de Marketing são para quem tem acesso à aba Marketing." }, 403);
       const lista = await lerAgentesDe(u.email);
       const limite = await lerLimite();
       if (!u.admin && lista.length >= limite) return resp({ erro: `Você já tem ${lista.length} agentes (o limite é ${limite}). Exclua um ou peça ao gestor para aumentar.` }, 409);
-      const agente: Agente = { id: novoIdAgente(), dono: u.email, nome: v.nome, prompt: v.prompt, links: v.links, ativo: v.ativo, criadoEm: new Date().toISOString().slice(0, 10), ultimoDia: "" };
+      const agente: Agente = { id: novoIdAgente(), dono: u.email, area: v.area, nome: v.nome, prompt: v.prompt, links: v.links, ativo: v.ativo, criadoEm: new Date().toISOString().slice(0, 10), ultimoDia: "" };
       const erro = await salvarAgentesDe(u.email, [...lista, agente]);
       return erro ? resp({ erro: "Não consegui salvar o agente." }, 500) : resp({ ok: true, agente });
     }
@@ -107,12 +110,13 @@ export async function POST(req: Request) {
     const grava = async (nova: Agente[]) => salvarAgentesDe(agente.dono, nova);
 
     if (acao === "editar") {
-      const v = limparEntradaAgente({ ...c, ativo: c?.ativo ?? agente.ativo });
+      const v = limparEntradaAgente({ ...c, ativo: c?.ativo ?? agente.ativo, area: c?.area ?? agente.area });
       if (!v.ok) return resp({ erro: v.erro }, 400);
+      if (v.area === "marketing" && v.area !== agente.area && !u.marketing) return resp({ erro: "Agentes de Marketing são para quem tem acesso à aba Marketing." }, 403);
       // links que já existiam mantêm o texto colado (a tela não precisa reenviar)
       const antigos = new Map(agente.links.map((l) => [l.url, l]));
       const links = v.links.map((l) => (l.colado || !antigos.has(l.url) ? l : { ...l, colado: antigos.get(l.url)!.colado, coladoEm: antigos.get(l.url)!.coladoEm }));
-      const novo = { ...agente, nome: v.nome, prompt: v.prompt, links, ativo: v.ativo };
+      const novo = { ...agente, area: v.area, nome: v.nome, prompt: v.prompt, links, ativo: v.ativo };
       const erro = await grava(lista.map((a) => (a.id === agente.id ? novo : a)));
       return erro ? resp({ erro: "Não consegui salvar." }, 500) : resp({ ok: true, agente: novo });
     }

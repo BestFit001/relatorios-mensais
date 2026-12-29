@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import Avatar from "../components/Avatar";
 import DatasComerciais from "./DatasComerciais";
+import AgentesRelatorios from "../components/AgentesRelatorios";
 import FormularioEvento from "./FormularioEvento";
 import FormularioMinhaTarefa from "./FormularioMinhaTarefa";
 import { ehAutoAtribuida, ehTarefaPropria, formDaTarefa, linhaDaTarefaPropria, podeMexerNaTarefa, type FormTarefaPropria } from "../../lib/tarefasPessoais";
@@ -96,6 +97,7 @@ export default function InicioPage() {
   const [analistaFiltro, setAnalistaFiltro] = useState("TODOS");
   // Olhinho "Ocultar informações": esconde faturamento, metas, % líquido e os cards dos canais (sobram só notificações e tarefas)
   const [ocultarInfo, setOcultarInfo] = useState(false);
+  useEffect(() => { try { const q = new URLSearchParams(window.location.search); if (q.get("aba") === "agentes") { setAbaInicio("agentes"); setAgenteInicial(String(q.get("agente") || "").replace(/[^a-z0-9]/gi, "").slice(0, 30)); } } catch { /* sem query */ } }, []);
   useEffect(() => { try { setOcultarInfo(localStorage.getItem("inicio_ocultar_info") === "1"); } catch { /* sem armazenamento */ } }, []);
   const alternarOcultar = () => setOcultarInfo((v) => { const n = !v; try { localStorage.setItem("inicio_ocultar_info", n ? "1" : "0"); } catch { /* ignora */ } return n; });
 
@@ -108,7 +110,8 @@ export default function InicioPage() {
   const [filtroNotif, setFiltroNotif] = useState<"todas" | "full" | "devolucao" | "tarefa" | "promocao" | "correcao" | "estoque">("todas");
   // Início = duas abas: Tarefas (agenda e ações) e Acompanhamento (avisos do Full/Devoluções/Vídeos + análises dos canais)
   // Abas do Início: Tarefas, as seis visões do antigo "Acompanhamento" (cada uma agora é uma aba) e as Datas comerciais
-  const [abaInicio, setAbaInicio] = useState<"tarefas" | "notificacoes" | SubAnalitica | "datas">("tarefas");
+  const [abaInicio, setAbaInicio] = useState<"tarefas" | "notificacoes" | SubAnalitica | "datas" | "agentes">("tarefas");
+  const [agenteInicial, setAgenteInicial] = useState("");
   // Correções de vídeo: produtos marcados "Com problemas" na aba Vídeos, por canal (cada analista marca o(s) canal(is) dele)
   const [correcoes, setCorrecoes] = useState<Correcao[]>([]);
   const [resolucoes, setResolucoes] = useState<Map<string, Resolucao>>(new Map());   // marcações "Resolvido / Sem ação efetiva" das notificações
@@ -348,7 +351,7 @@ export default function InicioPage() {
   // abas de canais, faturamento e metas: só admin, analista (ou quem tem canal atribuído); os demais ficam com Tarefas e Notificações
   const podeVerCanais = veCanais(usuario?.perfil, meusCanaisNomes.length);
   useEffect(() => {
-    if (usuario && !podeVerCanais && abaInicio !== "tarefas" && abaInicio !== "notificacoes") setAbaInicio("tarefas");
+    if (usuario && !podeVerCanais && abaInicio !== "tarefas" && abaInicio !== "notificacoes" && abaInicio !== "agentes") setAbaInicio("tarefas");
   }, [usuario, podeVerCanais, abaInicio]);
   const emailAlvo = isAdmin ? (analistaFiltro === "TODOS" ? "" : analistaFiltro) : (usuario?.email || "");
   const canaisVisiveis: ResumoCanal[] = useMemo(() => {
@@ -910,7 +913,7 @@ export default function InicioPage() {
 
         {/* ABAS DO INÍCIO */}
         <div className="flex flex-wrap gap-x-0.5 mb-6 border-b border-slate-800" role="tablist" data-abas-inicio>
-          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["notificacoes", "🔔 Notificações", totalPendentes, "aviso(s)"], ["canais", "🧭 Canais e devoluções", null, ""], ["prejuizo", "⚠️ Vendas no prejuízo", null, ""], ["margem", "💰 Margem líquida", null, ""], ["vendas", "📈 Dashboard de vendas", null, ""], ["estoque", "📦 Estoque parado", null, ""], ["datas", "🗓️ Datas comerciais", null, ""]] as const).filter(([k]) => podeVerCanais || k === "tarefas" || k === "notificacoes").map(([k, nome, n, rot]) => (
+          {([["tarefas", "📝 Tarefas", qtdAndamento, "em andamento"], ["notificacoes", "🔔 Notificações", totalPendentes, "aviso(s)"], ["canais", "🧭 Canais e devoluções", null, ""], ["prejuizo", "⚠️ Vendas no prejuízo", null, ""], ["margem", "💰 Margem líquida", null, ""], ["vendas", "📈 Dashboard de vendas", null, ""], ["estoque", "📦 Estoque parado", null, ""], ["datas", "🗓️ Datas comerciais", null, ""], ["agentes", "🤖 Agentes", null, ""]] as const).filter(([k]) => podeVerCanais || k === "tarefas" || k === "notificacoes" || k === "agentes").map(([k, nome, n, rot]) => (
             <button key={k} type="button" role="tab" aria-selected={abaInicio === k} data-aba-inicio={k} onClick={() => setAbaInicio(k)}
               className={`px-2 py-2.5 text-xs font-black cursor-pointer border-b-2 -mb-px transition-colors flex items-center gap-1.5 whitespace-nowrap ${abaInicio === k ? "border-indigo-400 text-white" : "border-transparent text-slate-500 hover:text-slate-300"}`}>
               {nome}
@@ -920,7 +923,7 @@ export default function InicioPage() {
         </div>
 
         {/* FILTROS */}
-        {abaInicio !== "datas" && (podeVerCanais || abaInicio === "notificacoes") && (
+        {abaInicio !== "datas" && abaInicio !== "agentes" && (podeVerCanais || abaInicio === "notificacoes") && (
         <div className="flex flex-wrap items-center gap-3 mb-6">
           {(abaInicio === "tarefas" || abaInicio === "notificacoes") && (<>
           <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1" data-mes-notificacoes>
@@ -954,6 +957,7 @@ export default function InicioPage() {
           <FormularioMinhaTarefa inicial={formMinhaTarefa.editar ? formDaTarefa(formMinhaTarefa.editar) : undefined} editando={!!formMinhaTarefa.editar} salvando={salvandoMinha} erroServidor={erroMinha}
             onSalvar={salvarMinhaTarefa} onCancelar={() => { if (!salvandoMinha) setFormMinhaTarefa(null); }} />
         )}
+        {abaInicio === "agentes" && usuario?.email && <AgentesRelatorios key="agentes" area="inicio" emailUsuario={String(usuario.email).trim().toLowerCase()} agenteInicial={agenteInicial} />}
         {abaInicio === "datas" && <DatasComerciais isAdmin={isAdmin} meuEmail={usuario?.email || ""} meusCanais={meusCanaisNomes} analistas={analistas} nomeDe={nomeDoEmail} />}
 
         {abaInicio === "tarefas" && !ocultarInfo && podeVerCanais && (
@@ -1022,7 +1026,7 @@ export default function InicioPage() {
         </div>
         )}
 
-        {abaInicio !== "tarefas" && abaInicio !== "notificacoes" && abaInicio !== "datas" && (
+        {abaInicio !== "tarefas" && abaInicio !== "notificacoes" && abaInicio !== "datas" && abaInicio !== "agentes" && (
           <AcompanhamentoAnalitico sub={abaInicio} ocultar={ocultarInfo} usuarioEmail={usuario?.email || ""} canaisPermitidos={isAdmin && analistaFiltro === "TODOS" ? null : canaisVisiveis.map((c) => c.canal)} />
         )}
 

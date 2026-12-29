@@ -6,7 +6,7 @@ import Navbar from "../components/Navbar";
 import PostagensSemana from "./PostagensSemana";
 import CalendarioMarketing from "./CalendarioMarketing";
 import IAPosts from "./IAPosts";
-import Agentes from "./Agentes";
+import AgentesRelatorios from "../components/AgentesRelatorios";
 
 // Tabelas que guardam arquivos no Storage (postagens da semana e ideias para postagens)
 const TABELAS_COM_ARQUIVO = ["marketing_postagens", "marketing_ideias"] as const;
@@ -181,7 +181,7 @@ export default function MarketingPage() {
         {subAba === "postagens" && <PostagensSemana key="postagens" tabela="marketing_postagens" emailUsuario={emailUsuario} />}
         {subAba === "ideias" && <PostagensSemana key="ideias" tabela="marketing_ideias" emailUsuario={emailUsuario} />}
         {subAba === "ia" && <IAPosts emailUsuario={emailUsuario} />}
-        {subAba === "agentes" && emailUsuario && <Agentes key="agentes" emailUsuario={emailUsuario} agenteInicial={agenteInicial} />}
+        {subAba === "agentes" && emailUsuario && <AgentesRelatorios key="agentes" area="marketing" emailUsuario={emailUsuario} agenteInicial={agenteInicial} />}
         {subAba === "calendario" && <CalendarioMarketing emailUsuario={emailUsuario} />}
 
         {subAba === "gerencia" && (

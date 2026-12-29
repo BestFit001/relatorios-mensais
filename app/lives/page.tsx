@@ -86,7 +86,7 @@ export default function RelatorioLivesPage() {
   // Taxas e tarifas: a fórmula vem da aba Regras (canal escolhido). A coluna do valor pago (abaixo) é a base da fórmula;
   // as outras letras da fórmula (ex.: U2 no TikTok) precisam de uma coluna correspondente na planilha de Lives (vazio = 0).
   const [canalRegras, setCanalRegras] = useState("TikTok");
-  const [regrasCanais, setRegrasCanais] = useState<{ canal: string; formula: string; colPdv: string }[]>([]);
+  const [regrasCanais, setRegrasCanais] = useState<{ canal: string; formula: string; colPdv: string; colCupom: string }[]>([]);
   const [mapaExtras, setMapaExtras] = useState<Record<string, string>>({});
 
   // Dados
@@ -163,8 +163,8 @@ export default function RelatorioLivesPage() {
         });
       }
 
-      const { data: regrasData } = await supabase.from("config_regras_canais").select("canal, formula_excel, col_pdv");
-      setRegrasCanais(herdarConfigDosCanais(regrasData || []).filter((r: any) => r.canal).map((r: any) => ({ canal: String(r.canal), formula: String(r.formula_excel || "").trim(), colPdv: String(r.col_pdv || "").trim().toUpperCase() })));
+      const { data: regrasData } = await supabase.from("config_regras_canais").select("canal, formula_excel, col_pdv, col_cupom");
+      setRegrasCanais(herdarConfigDosCanais(regrasData || []).filter((r: any) => r.canal).map((r: any) => ({ canal: String(r.canal), formula: String(r.formula_excel || "").trim(), colPdv: String(r.col_pdv || "").trim().toUpperCase(), colCupom: String(r.col_cupom || "").trim().toUpperCase() })));
 
       let allVendas: any[] = [];
       let vFrom = 0;
@@ -284,6 +284,15 @@ export default function RelatorioLivesPage() {
     return r === null ? valorPago : r;
   };
 
+  /** Benefício da plataforma (ex.: desconto bancado pelo TikTok, coluna "cupom" das Regras) que a fórmula SOMA de volta ao preço.
+   *  Sem separar isso, o valor entra descontado da tarifa e a tarifa aparece líquida (e zerada quando o benefício passa da tarifa). */
+  const subsidioDaLinha = (variaveis: Record<string, number> = {}): number => {
+    const regra = regrasCanais.find((r) => r.canal === canalRegras);
+    const letra = regra?.colCupom || "";
+    if (!/^[A-Z]{1,2}$/.test(letra) || letra === letraDoPreco() || !letrasDaFormula(formulaDoCanal()).includes(letra)) return 0;
+    return Math.max(0, Number(variaveis[letra]) || 0);
+  };
+
   const handleFileUploadCustosRoi = (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
     const file = input.files?.[0];
@@ -350,9 +359,14 @@ export default function RelatorioLivesPage() {
     const skuNorm = normalizarSku(skuRaw);
     const valorPago = parseNumeroBruto(row.valorPago);
     const repasseSemRebate = repasseDaLinha(valorPago, row.variaveis || {});   // valor pago - taxas e tarifas (fórmula das Regras)
-    const tarifas = Math.max(0, valorPago - repasseSemRebate);
-    const rebate = Math.max(0, Number(row.rebate) || 0);   // subsídio do TikTok: não sai do vendedor, entra no repasse
-    const repasse = repasseSemRebate + rebate;
+    // Tarifa de verdade = o que a plataforma cobra (comissão, taxa por item, frete...). O benefício da plataforma (ex.: desconto bancado pelo
+    // TikTok) é somado ao preço na fórmula; por isso a tarifa é (valor pago + benefício) - repasse, e o benefício aparece em "Rebate".
+    // Assim: valor da venda - tarifas + rebate = repasse, e a tarifa nunca fica zerada só porque o benefício foi maior que ela.
+    const subsidio = subsidioDaLinha(row.variaveis || {});
+    const tarifas = Math.max(0, valorPago + subsidio - repasseSemRebate);
+    const rebateDaPlanilha = Math.max(0, Number(row.rebate) || 0);   // subsídio do TikTok informado em coluna própria: entra no repasse
+    const rebate = rebateDaPlanilha + subsidio;
+    const repasse = repasseSemRebate + rebateDaPlanilha;
     const pdv = parseNumeroBruto(row.pdv);
     const dataPagamento = row.data;
     const dh = interpretarDataHora(row.dataHora || row.data, ordemData);
@@ -944,7 +958,7 @@ export default function RelatorioLivesPage() {
               </div>
               {(totalRebate > 0 || colunaRebate.trim()) && (
                 <div className="bg-slate-900/90 border-slate-800/80 p-3.5 rounded-2xl border shadow-xl" title="Subsídio do TikTok: não é descontado do vendedor e entra no repasse">
-                  <span className="block text-[10px] font-bold text-slate-400 uppercase">Rebate dos Pedidos (TikTok)</span>
+                  <span className="block text-[10px] font-bold text-slate-400 uppercase">Rebate e benefícios do TikTok</span>
                   <span className="text-sm font-black font-mono text-emerald-400 mt-1 block">+ {formatarMoeda(totalRebate)}</span>
                 </div>
               )}
@@ -1030,7 +1044,7 @@ export default function RelatorioLivesPage() {
                         <th className="p-3">SKU / PRODUTO</th>
                         <th className="p-3 text-right">VENDA</th>
                         <th className="p-3 text-right">TAXAS/TARIFAS</th>
-                        <th className="p-3 text-right">REBATE</th>
+                        <th className="p-3 text-right" title="Rebate e benefícios da plataforma (ex.: desconto bancado pelo TikTok), que entram no repasse">REBATE</th>
                         <th className="p-3 text-right">REPASSE</th>
                         <th className="p-3 text-right">CUSTO</th>
                         <th className="p-3 text-right">COMISSÃO VEND.</th>
