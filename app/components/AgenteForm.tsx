@@ -6,8 +6,8 @@ import { MAX_LINKS, MAX_NOME, MAX_PROMPT, type Agente, type AreaAgente } from ".
 export interface DadosAgente { area: AreaAgente; nome: string; prompt: string; links: { url: string; rotulo: string }[]; ativo: boolean }
 const campo = "w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-500";
 
-export default function AgenteForm({ inicial, podeMarketing = false, onSalvar, onCancelar }: { inicial?: Agente; podeMarketing?: boolean; onSalvar: (d: DadosAgente) => Promise<string | null>; onCancelar: () => void }) {
-  const [area, setArea] = useState<AreaAgente>(inicial?.area || "inicio");
+export default function AgenteForm({ inicial, podeMarketing = false, areaPadrao = "inicio", onSalvar, onCancelar }: { inicial?: Agente; podeMarketing?: boolean; areaPadrao?: AreaAgente; onSalvar: (d: DadosAgente) => Promise<string | null>; onCancelar: () => void }) {
+  const [area, setArea] = useState<AreaAgente>(inicial?.area || areaPadrao);
   const [nome, setNome] = useState(inicial?.nome || "");
   const [prompt, setPrompt] = useState(inicial?.prompt || "");
   const [links, setLinks] = useState<{ url: string; rotulo: string }[]>(inicial?.links.map((l) => ({ url: l.url, rotulo: l.rotulo })) || []);

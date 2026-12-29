@@ -6,6 +6,10 @@ import { NOME_AREA, type Agente } from "../../lib/agentes";
 import { acaoAgente, listarAgentes } from "../../lib/agentesCliente";
 import AgenteForm, { type DadosAgente } from "./AgenteForm";
 import ListaPaginada from "./ListaPaginada";
+import { funcaoDe } from "../../lib/perfis";
+
+/** Time de Marketing não tem a tela Início: o relatório do agente dele nasce em Marketing. */
+const areaPadraoDaFuncao = (): "inicio" | "marketing" => { try { return funcaoDe(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.perfil) === "marketing" ? "marketing" : "inicio"; } catch { return "inicio"; } };
 
 export default function AgentesRobo({ email }: { email: string }) {
   const [agentes, setAgentes] = useState<Agente[]>([]);
@@ -48,7 +52,7 @@ export default function AgentesRobo({ email }: { email: string }) {
       {form ? (
         <div className="space-y-2">
           <p className="font-black text-white text-sm">{emEdicao ? "Editar agente" : "Novo agente"}</p>
-          <AgenteForm inicial={emEdicao} podeMarketing={marketing} onSalvar={(d) => salvar(d, emEdicao?.id)} onCancelar={() => setForm(null)} />
+          <AgenteForm inicial={emEdicao} podeMarketing={marketing} areaPadrao={marketing ? areaPadraoDaFuncao() : "inicio"} onSalvar={(d) => salvar(d, emEdicao?.id)} onCancelar={() => setForm(null)} />
         </div>
       ) : (
         <>
@@ -56,7 +60,7 @@ export default function AgentesRobo({ email }: { email: string }) {
             <p>Crie um agente com um prompt do que ele deve fazer todo dia (e links de Instagram, marketplace ou anúncio). Ele roda às 07:30 e o relatório aparece na aba <b>Início › 🤖 Agentes</b> (análises dos seus canais){marketing ? <> ou em <b>Marketing › Redes Sociais › Agentes</b> (agentes de Marketing, com sugestões para as postagens)</> : null}.</p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" data-agente-novo disabled={!admin && agentes.length >= limite} onClick={() => { setForm("novo"); setAviso(""); }} className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-bold cursor-pointer">+ Novo agente</button>
+            <button type="button" data-agente-novo disabled={carregando || (!admin && agentes.length >= limite)} onClick={() => { setForm("novo"); setAviso(""); }} className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-bold cursor-pointer">+ Novo agente</button>
             <span className="text-[10px] text-slate-500">{admin ? `${agentes.length} agente(s)` : `${agentes.length} de ${limite} agentes`}</span>
           </div>
           {erro && <p data-agente-erro className="text-amber-300">{erro}</p>}
