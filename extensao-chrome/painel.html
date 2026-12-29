@@ -41,6 +41,27 @@
       <div id="pag-abas" class="paginacao"></div>
     </section>
 
+    <section class="caixa" id="secao-varredura" hidden>
+      <div class="titulo-caixa"><strong>Contar anúncios sem vídeo (Mercado Livre)</strong></div>
+      <p class="nota">Você está na lista de anúncios do Mercado Livre. O robô passa as páginas sozinho, clicando só em "Seguinte", com uma pausa de alguns segundos entre elas. Ele só lê: não altera nenhum anúncio. Comece pela página 1 e deixe a aba aberta.</p>
+      <div class="linha">
+        <button id="iniciar-varredura" type="button" class="primario">Contar anúncios sem vídeo</button>
+        <button id="parar-varredura" type="button" class="link" hidden>Parar</button>
+      </div>
+      <p id="varredura-status" class="nota" role="status"></p>
+      <div id="varredura-resultado" hidden>
+        <p id="varredura-resumo" class="resumo"></p>
+        <ul id="varredura-lista" class="abas"></ul>
+        <div id="varredura-pag" class="paginacao"></div>
+        <button id="varredura-enviar" type="button" class="primario">Enviar a lista ao Hub</button>
+        <div class="tarefa-linha">
+          <label>Prazo da tarefa<input id="varredura-data" type="date"></label>
+          <button id="varredura-tarefa" type="button" class="primario">Criar tarefa para a equipe</button>
+        </div>
+        <p id="varredura-retorno" class="nota" role="status"></p>
+      </div>
+    </section>
+
     <section id="conversa" class="conversa" aria-live="polite"></section>
 
     <section class="sugestoes" id="sugestoes">
@@ -62,6 +83,7 @@
   </main>
 
   <script src="config.js"></script>
+  <script src="leitor-ml.js"></script>
   <script src="painel.js"></script>
 </body>
 </html>

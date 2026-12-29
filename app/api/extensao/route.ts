@@ -17,7 +17,7 @@ import type { EscopoRobo } from "../../../lib/roboDados";
 import { emailDaSessao } from "../../../lib/authServidor";
 import { agoraSP } from "../../../lib/tarefas";
 import { linhaDaTarefaPropria, type FormTarefaPropria } from "../../../lib/tarefasPessoais";
-import { blocoPaginas, chaveDaCaixa, limparCaixa, limparPaginas, sanearConcorrente, sanearTarefa, MAX_ITENS_CAIXA, type ItemCaixa } from "../../../lib/extensao";
+import { blocoPaginas, chaveDaCaixa, limparCaixa, limparPaginas, sanearConcorrente, sanearTarefa, sanearVarredura, MAX_ITENS_CAIXA, type ItemCaixa } from "../../../lib/extensao";
 import { gravarChave, lerChave, paraJson } from "../../../lib/adsImportDb";
 
 export const runtime = "nodejs";
@@ -86,6 +86,16 @@ export async function POST(req: Request) {
         const erro = await gravarCaixa(u.email, [item, ...(await lerCaixa(u.email))]);
         if (erro) return resp({ erro: "Não consegui enviar ao app agora." }, 500);
         return resp({ ok: true, mensagem: "Enviado ao app. No robô do Hub, o link espera na caixa da extensão para abrir o Monitor de concorrentes." });
+      }
+      if (c.tipo === "salvar_varredura") {
+        const v = sanearVarredura(c.dados); if (!v.ok) return resp({ erro: v.erro }, 400);
+        const d = v.dados;
+        const item: ItemCaixa = { id: crypto.randomUUID().slice(0, 12), tipo: "varredura", titulo: `${d.rotulo}: ${d.itens.length}`, dados: d, em: Date.now() };
+        // só a varredura mais recente de cada tipo fica na caixa (a lista é grande e a anterior fica velha)
+        const resto = (await lerCaixa(u.email)).filter((x) => !(x.tipo === "varredura" && x.dados?.fonte === d.fonte));
+        const erro = await gravarCaixa(u.email, [item, ...resto]);
+        if (erro) return resp({ erro: "Não consegui enviar ao app agora." }, 500);
+        return resp({ ok: true, mensagem: `Lista enviada ao app (${d.itens.length} anúncios). Abra o robô no Hub: ela está na caixa da extensão.` });
       }
       return resp({ erro: "Ação desconhecida." }, 400);
     }

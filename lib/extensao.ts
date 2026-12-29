@@ -88,13 +88,38 @@ export const FERRAMENTAS_EXTENSAO = [
 ] as const;
 
 // ---------------- caixa de entrada (entrega ao app) ----------------
-export interface ItemCaixa { id: string; tipo: "post" | "concorrente"; titulo: string; dados: any; em: number }
+export interface ItemCaixa { id: string; tipo: "post" | "concorrente" | "varredura"; titulo: string; dados: any; em: number }
 
 export function limparCaixa(bruto: any): ItemCaixa[] {
   const lista = Array.isArray(bruto) ? bruto : [];
-  return lista.filter((x) => x && typeof x.id === "string" && (x.tipo === "post" || x.tipo === "concorrente") && x.dados && typeof x.dados === "object")
+  return lista.filter((x) => x && typeof x.id === "string" && (x.tipo === "post" || x.tipo === "concorrente" || x.tipo === "varredura") && x.dados && typeof x.dados === "object")
     .map((x) => ({ id: String(x.id).slice(0, 40), tipo: x.tipo, titulo: limpo(x.titulo, 140), dados: x.dados, em: Number(x.em) || 0 }))
     .sort((a, b) => b.em - a.em).slice(0, MAX_ITENS_CAIXA);
 }
 
 export const chaveDaCaixa = (email: string) => CAMPO_CAIXA + String(email || "").trim().toLowerCase();
+
+// ---------------- varredura de lista (a extensão passa as páginas da lista de anúncios e manda só o resultado) ----------------
+export const MAX_ITENS_VARREDURA = 1500;
+export const FONTES_VARREDURA = { ml_sem_video: "Mercado Livre: anúncios sem vídeo" } as const;
+export type FonteVarredura = keyof typeof FONTES_VARREDURA;
+export interface ResultadoVarredura { fonte: FonteVarredura; rotulo: string; lidos: number; total: number; paginas: number; itens: { id: string; titulo: string }[] }
+
+const inteiro = (v: any, max: number) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : 0; };
+
+/** Confere o que a extensão mandou: fonte conhecida, códigos só com dígitos, textos curtos, sem repetidos. O rótulo vem daqui, nunca da extensão. */
+export function sanearVarredura(i: any): { ok: true; dados: ResultadoVarredura } | { ok: false; erro: string } {
+  const o = i && typeof i === "object" ? i : {};
+  if (!Object.prototype.hasOwnProperty.call(FONTES_VARREDURA, String(o.fonte))) return { ok: false, erro: "Tipo de varredura desconhecido." };
+  const fonte = o.fonte as FonteVarredura;
+  const vistos = new Set<string>(), itens: { id: string; titulo: string }[] = [];
+  for (const x of Array.isArray(o.itens) ? o.itens : []) {
+    const id = String(x?.id ?? "").trim();
+    if (!/^\d{6,20}$/.test(id) || vistos.has(id)) continue;
+    vistos.add(id); itens.push({ id, titulo: limpo(x?.titulo, 100) });
+    if (itens.length >= MAX_ITENS_VARREDURA) break;
+  }
+  const lidos = inteiro(o.lidos, 100000);
+  if (!lidos) return { ok: false, erro: "A varredura não leu nenhum anúncio." };
+  return { ok: true, dados: { fonte, rotulo: FONTES_VARREDURA[fonte], lidos, total: Math.max(lidos, inteiro(o.total, 100000)), paginas: inteiro(o.paginas, 1000), itens } };
+}

@@ -65,6 +65,7 @@
     marcadas = new Set([...marcadas].filter((id) => vivas.has(id)));
     if (!marcadas.size) { const ativa = abas.find((t) => t.active && !ehSensivel(t.url, t.title)); if (ativa) marcadas.add(ativa.id); }
     await conferirPermissao();
+    atualizarVarredura();
     desenharAbas();
   }
   async function conferirPermissao() {
@@ -122,6 +123,132 @@
     rs.forEach((r, i) => { const v = r.status === "fulfilled" && r.value && r.value[0] && r.value[0].result; if (v && v.url && !v.sensivel) paginas.push(v); else falhas.push(ids[i]); });
     return { paginas, falhas };
   }
+
+  // ---------------- varredura: anúncios sem vídeo no Mercado Livre ----------------
+  // Só aparece quando a aba ativa é a lista de anúncios do ML. O único clique é o "Seguinte" da paginação (ver leitor-ml.js);
+  // antes de cada passo confere que a aba continua na lista, e a pessoa pode parar a qualquer momento.
+  const ML_LISTA = /^https:\/\/vendedores\.mercadolivre\.com\.br\/anuncios(?:[\/?#]|$)/;
+  const MAX_PAGINAS_VARREDURA = 80;
+  let varrendo = false, pararVarredura = false;
+  let resultado = null;                 // { itens, lidos, total, paginas, parcial, url }
+  let pagRes = { pagina: 1, tamanho: 10 };
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+  const executar1 = async (tabId, func) => { const r = await chrome.scripting.executeScript({ target: { tabId }, func }); return r && r[0] ? r[0].result : null; };
+  const abaDaLista = () => abas.find((t) => t.active && ML_LISTA.test(t.url || "")) || abas.find((t) => ML_LISTA.test(t.url || ""));
+  async function atualizarVarredura() {
+    let tem = false;
+    try { tem = await chrome.permissions.contains({ origins: ORIGENS_TODAS }); } catch { tem = false; }
+    $("secao-varredura").hidden = !(abaDaLista() && tem) && !varrendo && !resultado;
+  }
+  const statusVarredura = (t) => { $("varredura-status").textContent = t; };
+  // lê a página até ela "assentar": as etiquetas (como "Sem vídeo") podem chegar um instante depois das linhas
+  async function lerEstavel(tabId) {
+    const L = self.LEITOR_ML;
+    let a = await executar1(tabId, L.lerListaML);
+    for (let n = 0; n < 4 && a; n++) {
+      await dormir(1000);
+      const b = await executar1(tabId, L.lerListaML);
+      if (!b) return a;
+      const marca = (x) => x.assinatura + "|" + x.itens.length + "|" + x.itens.filter((i) => i.semVideo).length;
+      if (marca(a) === marca(b)) return b;
+      a = b;
+    }
+    return a;
+  }
+  async function pausaCancelavel(ms) { const fim = Date.now() + ms; while (Date.now() < fim && !pararVarredura) await dormir(250); }
+
+  async function iniciarVarredura() {
+    const aba = abaDaLista();
+    if (!aba || varrendo) return;
+    varrendo = true; pararVarredura = false; resultado = null; $("varredura-resultado").hidden = true; $("varredura-retorno").textContent = "";
+    $("iniciar-varredura").hidden = true; $("parar-varredura").hidden = false;
+    const L = self.LEITOR_ML;
+    const vistos = new Set(), semVideo = [];
+    let lidos = 0, paginasLidas = 0, total = 1, totalAnuncios = null, aviso = "", parcial = false;
+    try {
+      let est = await lerEstavel(aba.id);
+      if (!est || !est.itens.length) throw new Error("Não achei anúncios nesta tela. Espere a lista carregar e tente de novo.");
+      if (est.atual !== 1) throw new Error("Vá para a página 1 da lista antes de começar, para eu contar tudo.");
+      for (;;) {
+        for (const i of est.itens) if (!vistos.has(i.id)) { vistos.add(i.id); lidos++; if (i.semVideo) semVideo.push({ id: i.id, titulo: i.titulo }); }
+        paginasLidas++; total = est.total; if (est.totalAnuncios) totalAnuncios = est.totalAnuncios;
+        statusVarredura(`Lendo a página ${est.atual} de ${est.total} · ${lidos} anúncios lidos · ${semVideo.length} sem vídeo`);
+        if (pararVarredura) { parcial = true; aviso = "Você parou a varredura: a contagem é parcial."; break; }
+        if (!est.temProxima) break;
+        if (paginasLidas >= MAX_PAGINAS_VARREDURA) { parcial = true; aviso = `Parei em ${MAX_PAGINAS_VARREDURA} páginas (limite de segurança): a contagem é parcial.`; break; }
+        await pausaCancelavel(2500 + Math.random() * 2000);
+        if (pararVarredura) { parcial = true; aviso = "Você parou a varredura: a contagem é parcial."; break; }
+        const agora = await chrome.tabs.get(aba.id);
+        if (!ML_LISTA.test(agora.url || "")) { parcial = true; aviso = "A aba saiu da lista de anúncios, então parei: a contagem é parcial."; break; }
+        const antes = est.assinatura;
+        const clicou = await executar1(aba.id, L.irParaProxima);
+        if (!clicou) { parcial = true; aviso = "Não achei o botão Seguinte, então parei: a contagem é parcial."; break; }
+        let novo = null; const limite = Date.now() + 25000;
+        while (Date.now() < limite && !pararVarredura) {
+          await dormir(800);
+          const lido = await executar1(aba.id, L.lerListaML);
+          if (lido && lido.itens.length && lido.assinatura !== antes) { novo = lido; break; }
+        }
+        if (!novo) { parcial = true; aviso = pararVarredura ? "Você parou a varredura: a contagem é parcial." : "A próxima página não carregou, então parei: a contagem é parcial."; break; }
+        est = (await lerEstavel(aba.id)) || novo;
+      }
+      resultado = { itens: semVideo, lidos, total: totalAnuncios || lidos, paginas: paginasLidas, parcial, url: aba.url };
+      statusVarredura(aviso || `Pronto: ${paginasLidas} páginas lidas.`);
+      pagRes = { pagina: 1, tamanho: 10 }; desenharResultado();
+    } catch (e) {
+      statusVarredura(e && e.message ? e.message : "Não consegui ler a lista. Confira a permissão de leitura das abas.");
+      if (lidos) { resultado = { itens: semVideo, lidos, total: totalAnuncios || lidos, paginas: paginasLidas, parcial: true, url: aba.url }; pagRes = { pagina: 1, tamanho: 10 }; desenharResultado(); }
+    }
+    varrendo = false; $("iniciar-varredura").hidden = false; $("parar-varredura").hidden = true;
+    atualizarVarredura();
+  }
+
+  function desenharResultado() {
+    const r = resultado; if (!r) return;
+    $("varredura-resultado").hidden = false;
+    const pct = r.lidos ? Math.round((r.itens.length / r.lidos) * 100) : 0;
+    $("varredura-resumo").textContent = `${r.itens.length} de ${r.lidos} anúncios lidos estão sem vídeo (${pct}%)${r.parcial ? " · contagem parcial" : ""}. Vale para os filtros que estavam na tela.`;
+    const ul = $("varredura-lista"); ul.textContent = "";
+    const total = r.itens.length, tam = pagRes.tamanho === 0 ? Math.max(total, 1) : pagRes.tamanho, paginas = Math.max(1, Math.ceil(total / tam));
+    if (pagRes.pagina > paginas) pagRes.pagina = paginas;
+    const inicio = (pagRes.pagina - 1) * tam;
+    if (!total) { const li = document.createElement("li"); li.className = "nota"; li.textContent = "Nenhum anúncio sem vídeo nas páginas lidas."; ul.appendChild(li); }
+    for (const i of r.itens.slice(inicio, inicio + tam)) {
+      const li = document.createElement("li"); const bloco = document.createElement("span");
+      const a = document.createElement("span"); a.className = "t"; a.textContent = i.titulo || "(sem título)";
+      const b = document.createElement("span"); b.className = "u"; b.textContent = "#" + i.id;
+      bloco.append(a, b); li.appendChild(bloco); ul.appendChild(li);
+    }
+    const p = $("varredura-pag"); p.textContent = "";
+    const info = document.createElement("span"); info.textContent = total ? `${inicio + 1}–${Math.min(inicio + tam, total)} de ${total} anúncios` : "";
+    const sel = document.createElement("select"); sel.setAttribute("aria-label", "Anúncios por página");
+    for (const [v, rot] of [[10, "10"], [20, "20"], [50, "50"], [0, "Todos"]]) { const o = document.createElement("option"); o.value = String(v); o.textContent = rot; if (v === pagRes.tamanho) o.selected = true; sel.appendChild(o); }
+    sel.addEventListener("change", () => { pagRes.tamanho = Number(sel.value); pagRes.pagina = 1; desenharResultado(); });
+    const ant = document.createElement("button"); ant.type = "button"; ant.textContent = "‹"; ant.disabled = pagRes.pagina <= 1; ant.addEventListener("click", () => { pagRes.pagina--; desenharResultado(); });
+    const prox = document.createElement("button"); prox.type = "button"; prox.textContent = "›"; prox.disabled = pagRes.pagina >= paginas; prox.addEventListener("click", () => { pagRes.pagina++; desenharResultado(); });
+    p.append(info, sel, ant, prox);
+    const dt = $("varredura-data"); if (!dt.value) { const d = new Date(Date.now() + 7 * 86400000 - 3 * 3600000); dt.value = d.toISOString().slice(0, 10); }
+    $("varredura-enviar").disabled = !total; $("varredura-tarefa").disabled = !total;
+  }
+
+  async function enviarAoHub(tipo, dados, botao) {
+    botao.disabled = true; const out = $("varredura-retorno"); out.textContent = "Enviando…";
+    try {
+      const x = await api("/api/extensao", { method: "POST", body: JSON.stringify({ acao: "executar", tipo, dados }) });
+      out.textContent = x.ok ? "✔ " + (x.dados.mensagem || "Feito.") : (x.dados.erro || "Não consegui agora."); out.dataset.estado = x.ok ? "ok" : "erro";
+      if (!x.ok) botao.disabled = false;
+    } catch (e) { if (e.message !== "sem-sessao") { out.textContent = "Sem conexão. Tente de novo."; out.dataset.estado = "erro"; botao.disabled = false; } }
+  }
+  $("iniciar-varredura").addEventListener("click", iniciarVarredura);
+  $("parar-varredura").addEventListener("click", () => { pararVarredura = true; statusVarredura("Parando…"); });
+  $("varredura-enviar").addEventListener("click", () => resultado && enviarAoHub("salvar_varredura", { fonte: "ml_sem_video", lidos: resultado.lidos, total: resultado.total, paginas: resultado.paginas, itens: resultado.itens }, $("varredura-enviar")));
+  $("varredura-tarefa").addEventListener("click", () => {
+    if (!resultado) return;
+    const data = $("varredura-data").value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { $("varredura-retorno").textContent = "Escolha o prazo da tarefa."; return; }
+    const n = resultado.itens.length;
+    enviarAoHub("criar_tarefa", { titulo: `Adicionar vídeo em ${n} anúncios do Mercado Livre`, descricao: "Lista dos anúncios sem vídeo: use o botão Enviar a lista ao Hub na extensão e abra o robô do Hub (caixa da extensão).", data_entrega: data, prioridade: "Média", origem: resultado.url }, $("varredura-tarefa"));
+  });
 
   // ---------------- conversa ----------------
   function cartaoAcao(a, tipoApi, dados, titulo, detalhe, rotulo) {
@@ -202,7 +329,7 @@
   $("pergunta").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar($("pergunta").value); } });
   $("nova-conversa").addEventListener("click", () => { historico = []; $("conversa").textContent = ""; });
   $("atualizar-abas").addEventListener("click", carregarAbas);
-  $("dar-permissao").addEventListener("click", async () => { try { await chrome.permissions.request({ origins: ORIGENS_TODAS }); } catch { /* a pessoa recusou */ } await conferirPermissao(); });
+  $("dar-permissao").addEventListener("click", async () => { try { await chrome.permissions.request({ origins: ORIGENS_TODAS }); } catch { /* a pessoa recusou */ } await conferirPermissao(); atualizarVarredura(); });
   document.querySelectorAll("[data-sugestao]").forEach((b) => b.addEventListener("click", () => enviar(b.dataset.sugestao)));
 
   let t0;

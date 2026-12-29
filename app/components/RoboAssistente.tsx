@@ -193,7 +193,7 @@ export default function RoboAssistente() {
   const [renomeando, setRenomeando] = useState<{ id: string; titulo: string } | null>(null);
   const [excluindo, setExcluindo] = useState<string | null>(null);
   const [copiado, setCopiado] = useState("");
-  const [caixa, setCaixa] = useState<{ id: string; tipo: "post" | "concorrente"; titulo: string; dados: any; em: number }[]>([]);   // enviado pela extensão do Chrome
+  const [caixa, setCaixa] = useState<{ id: string; tipo: "post" | "concorrente" | "varredura"; titulo: string; dados: any; em: number }[]>([]);   // enviado pela extensão do Chrome
   const [resumo, setResumo] = useState<string | null>(null);
   const avatarAtual = useAvatarRobo();
   const [trocandoAvatar, setTrocandoAvatar] = useState(false);   // parabéns da semana ainda não lido
@@ -459,6 +459,18 @@ export default function RoboAssistente() {
                     <div data-robo-caixa-item="post" className="space-y-1">
                       <CartaoPost p={it.dados as PostProposto} email={email} copiado={copiado === `cx-${it.id}`} onCopiar={() => copiarLegenda(it.dados as PostProposto, `cx-${it.id}`)} />
                       <button type="button" data-robo-caixa-dispensar onClick={() => dispensarCaixa(it.id)} className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer">Dispensar</button>
+                    </div>
+                  ) : it.tipo === "varredura" ? (
+                    <div data-robo-caixa-item="varredura" className="rounded-lg border border-slate-700 bg-slate-900 p-2 space-y-1.5">
+                      <p className="text-[11px] font-bold text-white">{it.dados?.rotulo || "Varredura"}</p>
+                      <p className="text-[10px] text-slate-300">{(it.dados?.itens || []).length} de {it.dados?.lidos} anúncios lidos · {new Date(it.em).toLocaleDateString("pt-BR")}</p>
+                      <ListaPaginada itens={(it.dados?.itens || []) as { id: string; titulo: string }[]} id="robo_caixa_varredura" padrao={10} rotulo="anúncios">
+                        {(x) => <p data-robo-varredura-linha className="text-[10px] text-slate-200 break-words"><span className="text-cyan-300 font-mono">#{x.id}</span> {x.titulo}</p>}
+                      </ListaPaginada>
+                      <div className="flex gap-2">
+                        <button type="button" data-robo-varredura-copiar onClick={() => navigator.clipboard?.writeText(((it.dados?.itens || []) as { id: string; titulo: string }[]).map((x) => `${x.id}\t${x.titulo}`).join("\n")).then(() => setCopiado(`vr-${it.id}`)).catch(() => { /* sem permissão da área de transferência */ })} className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer">{copiado === `vr-${it.id}` ? "Copiado!" : "Copiar lista (código e título)"}</button>
+                        <button type="button" data-robo-caixa-dispensar onClick={() => dispensarCaixa(it.id)} className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer">Dispensar</button>
+                      </div>
                     </div>
                   ) : (
                     <div data-robo-caixa-item="concorrente" className="rounded-lg border border-slate-700 bg-slate-900 p-2 space-y-1.5">

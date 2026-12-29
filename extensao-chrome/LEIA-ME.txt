@@ -7,6 +7,12 @@ O que faz
 - Posts e links de concorrentes chegam na "📥 Caixa da extensão" do robô dentro do app.
 - Páginas de login, banco, e-mail e pagamento nunca são lidas.
 
+Contar anúncios sem vídeo (Mercado Livre)
+- Abra a lista de anúncios (vendedores.mercadolivre.com.br/anuncios) na PÁGINA 1. No painel aparece o bloco "Contar anúncios sem vídeo".
+- O robô passa as páginas sozinho, clicando só em "Seguinte", com pausa de alguns segundos entre elas. Só lê: não altera nenhum anúncio.
+- Dá para parar a qualquer momento (a contagem fica parcial). O resultado vale para os filtros que estavam na tela.
+- No fim: "Enviar a lista ao Hub" (vai para a caixa do robô no app) e "Criar tarefa para a equipe" (com prazo).
+
 Instalar (uso interno, fora da Chrome Web Store)
 1. Descompacte a pasta em um lugar fixo (não apague depois).
 2. No Chrome abra chrome://extensions e ligue o "Modo do desenvolvedor".
