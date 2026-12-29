@@ -9,6 +9,7 @@ import "./globals.css";
 import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
 import BloqueioTarefaVencida from "./components/BloqueioTarefaVencida";
 import RoboTarefas from "./components/RoboTarefas";
+import RoboAssistente from "./components/RoboAssistente";
 import AvisoConstrucao from "./components/AvisoConstrucao";
 import AvisoNovosCadastros from "./components/AvisoNovosCadastros";
 import BaixarPlanilhaGlobal from "./components/BaixarPlanilhaGlobal";
@@ -47,6 +48,7 @@ export default function RootLayout({
         <SessaoSync />
         <BloqueioTarefaVencida />
         <RoboTarefas />
+        <RoboAssistente />
         <AvisoNovosCadastros />
         <BaixarPlanilhaGlobal />
       </body>

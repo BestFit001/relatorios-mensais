@@ -3,22 +3,26 @@
 // e um botão para ver o robô agora. Grava em config_regras_tiny (campos robo_tarefas_ativo e robo_tarefas_intervalo).
 import React, { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { CAMPO_ROBO_ATIVO, CAMPO_ROBO_INTERVALO, EVENTO_ROBO_TESTAR, INTERVALO_PADRAO_MIN, RoboSvg } from "./RoboTarefas";
+import { CAMPO_ROBO_ATIVO, CAMPO_ROBO_IA, CAMPO_ROBO_INTERVALO, EVENTO_ROBO_TESTAR, INTERVALO_PADRAO_MIN, RoboSvg } from "./RoboTarefas";
 
 const OPCOES = [15, 30, 45, 60, 90, 120];
 
 export default function RoboTarefasConfig() {
   const [ativo, setAtivo] = useState(true);
   const [intervalo, setIntervalo] = useState(INTERVALO_PADRAO_MIN);
+  const [iaAtiva, setIaAtiva] = useState(true);
+  const [iaConfigurada, setIaConfigurada] = useState<boolean | null>(null);
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    supabase.from("config_regras_tiny").select("campo, coluna").in("campo", [CAMPO_ROBO_ATIVO, CAMPO_ROBO_INTERVALO]).then(({ data }) => {
+    supabase.from("config_regras_tiny").select("campo, coluna").in("campo", [CAMPO_ROBO_ATIVO, CAMPO_ROBO_INTERVALO, CAMPO_ROBO_IA]).then(({ data }) => {
       (data || []).forEach((r: any) => {
         if (r.campo === CAMPO_ROBO_ATIVO) setAtivo(String(r.coluna) !== "0");
         if (r.campo === CAMPO_ROBO_INTERVALO && Number(r.coluna) >= 5) setIntervalo(Number(r.coluna));
+        if (r.campo === CAMPO_ROBO_IA) setIaAtiva(String(r.coluna) !== "0");
       });
     });
+    fetch("/api/ia-status").then((r) => r.json()).then((j) => setIaConfigurada(!!j?.configurada)).catch(() => setIaConfigurada(null));
   }, []);
 
   const salvar = async (campo: string, valor: string) => {
@@ -55,6 +59,16 @@ export default function RoboTarefasConfig() {
             <button type="button" data-robo-testar onClick={() => window.dispatchEvent(new Event(EVENTO_ROBO_TESTAR))}
               className="rounded-lg border border-cyan-700 text-cyan-300 hover:text-white text-[11px] font-bold px-3 py-1.5 cursor-pointer">Ver o robô agora</button>
             {msg && <span data-robo-msg className="text-[11px] text-slate-400">{msg}</span>}
+          </div>
+          <div className="mt-3 pt-3 border-t border-slate-800/70">
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input data-robo-ia-ativa type="checkbox" checked={iaAtiva} onChange={(e) => { setIaAtiva(e.target.checked); salvar(CAMPO_ROBO_IA, e.target.checked ? "1" : "0"); }} />
+              Assistente com IA ligado (botão do robô acima do chat)
+            </label>
+            <p className="text-[10px] text-slate-500 mt-1">
+              Cada analista pergunta sobre os números dos próprios canais (faturamento, crescimento, itens que mais venderam, tarefas e cadastros) e recebe uma vez por semana uma mensagem de parabéns com o que fez. Quem tem acesso total consulta todos os canais.
+            </p>
+            {iaConfigurada === false && <p data-robo-ia-sem-chave className="text-[11px] text-amber-300 mt-1">A chave da IA ainda não está configurada no servidor (variável ANTHROPIC_API_KEY no Vercel), então o assistente não responde.</p>}
           </div>
           <p className="text-[10px] text-slate-600 mt-2">Quando o analista clica em “Mais tarde”, o robô só volta depois de 1h30. O botão acima mostra o robô com as suas próprias tarefas.</p>
         </div>

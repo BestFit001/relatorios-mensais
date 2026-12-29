@@ -45,13 +45,24 @@ export default function BaixarPlanilhaGlobal() {
     }
   };
 
+  // Ícone redondo na coluna de botões da direita (chat embaixo, robô no meio, planilha em cima). O texto aparece ao passar o mouse.
   return (
-    <div className="fixed bottom-5 right-24 z-[8900] flex flex-col items-end gap-2 print:hidden" data-sem-planilha data-baixar-planilha-global>
-      {aviso && <p data-baixar-planilha-aviso className="text-[11px] font-semibold bg-slate-900 text-slate-100 border border-slate-700 rounded-lg px-3 py-1.5 shadow-xl">{aviso}</p>}
+    <div className="fixed bottom-[148px] right-6 z-[8900] flex items-center gap-2 print:hidden" data-sem-planilha data-baixar-planilha-global>
+      {aviso && <p data-baixar-planilha-aviso className="text-[11px] font-semibold bg-slate-900 text-slate-100 border border-slate-700 rounded-lg px-3 py-1.5 shadow-xl max-w-[260px]">{aviso}</p>}
       <button type="button" data-baixar-planilha onClick={baixar} disabled={baixando}
-        title="Baixa em planilha (.xlsx) os dados desta tela: cada tabela vira uma aba, com todas as páginas das listas"
-        className="h-11 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold shadow-xl cursor-pointer flex items-center gap-2">
-        <span aria-hidden>⬇</span>{baixando ? "Gerando…" : "Baixar planilha"}
+        aria-label="Baixar planilha desta tela" title="Baixar planilha: exporta em .xlsx os dados desta tela (cada tabela vira uma aba, com todas as páginas das listas)"
+        className="group relative w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white shadow-xl shadow-emerald-900/40 cursor-pointer flex items-center justify-center">
+        {baixando ? (
+          <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" aria-hidden />
+        ) : (
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+            <path d="M14 3v5h5" />
+            <path d="M8.5 11.5h7M8.5 14h3" opacity="0.5" />
+            <path d="M14.5 15v4m0 0-1.8-1.8m1.8 1.8 1.8-1.8" />
+          </svg>
+        )}
+        <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] font-bold text-slate-100 opacity-0 group-hover:opacity-100 transition-opacity">Baixar planilha</span>
       </button>
     </div>
   );

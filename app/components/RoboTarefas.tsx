@@ -12,9 +12,12 @@ import { falaDoRobo, humorDe, tarefasPendentes, type TarefaPendente } from "../.
 import { nomeDeExibicao } from "../../lib/nomesBase";
 
 export const CAMPO_ROBO_ATIVO = "robo_tarefas_ativo";          // config_regras_tiny: coluna "1" (ligado) ou "0"
+export const CAMPO_ROBO_IA = "robo_ia_ativo";                 // config_regras_tiny: "0" desliga o assistente com IA
 export const CAMPO_ROBO_INTERVALO = "robo_tarefas_intervalo";  // minutos entre uma aparição e outra
 export const INTERVALO_PADRAO_MIN = 45;
 export const EVENTO_ROBO_TESTAR = "bestfit-robo-testar";
+export const EVENTO_ROBO_ABRIR = "bestfit-robo-abrir";
+export const EVENTO_ROBO_PAINEL = "bestfit-robo-painel-aberto";   // o painel de conversa abriu: o lembrete automático sai da frente
 const VERIFICA_MS = 30000;          // de quanto em quanto tempo olha se já é hora de aparecer
 const PRIMEIRA_VEZ_MS = 15000;      // depois de abrir o app, espera um pouco antes da 1ª aparição
 const FALA_MS = 22000;              // quanto tempo o robô fica na tela
@@ -98,7 +101,29 @@ export function RoboSvg({ humor = "feliz", acenando = true, largura = 96 }: { hu
   );
 }
 
-const ESTILO = `
+/** Só a cabeça do robô (ícone do botão do assistente). */
+export function RoboCabeca({ humor = "feliz", tamanho = 32 }: { humor?: HumorRobo; tamanho?: number }) {
+  const c = CORES[humor];
+  return (
+    <svg viewBox="14 0 92 80" width={tamanho} height={(tamanho * 80) / 92} aria-hidden>
+      <line x1="60" y1="22" x2="60" y2="10" stroke="#cbd5e1" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="60" cy="8" r="5.5" fill={c.brilho} className="robo-antena" />
+      <rect x="17" y="40" width="7" height="16" rx="3.5" fill="#cbd5e1" />
+      <rect x="96" y="40" width="7" height="16" rx="3.5" fill="#cbd5e1" />
+      <rect x="24" y="22" width="72" height="54" rx="22" fill="#f8fafc" />
+      <rect x="32" y="32" width="56" height="34" rx="15" fill="#0f172a" />
+      <g className="robo-olhos">
+        <ellipse cx="48" cy="48" rx="6.5" ry="8" fill={c.olho} />
+        <ellipse cx="72" cy="48" rx="6.5" ry="8" fill={c.olho} />
+        <circle cx="49.5" cy="46" r="2.4" fill={c.corpo} />
+        <circle cx="73.5" cy="46" r="2.4" fill={c.corpo} />
+      </g>
+      <path d="M52 58 Q60 66 68 58" fill="none" stroke={c.olho} strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export const ESTILO_ROBO = `
 @keyframes robo-flutua { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-6px) } }
 @keyframes robo-acena { 0%,100% { transform: rotate(0deg) } 25% { transform: rotate(-28deg) } 50% { transform: rotate(8deg) } 75% { transform: rotate(-24deg) } }
 @keyframes robo-pisca { 0%,92%,100% { transform: scaleY(1) } 95% { transform: scaleY(0.08) } }
@@ -149,6 +174,7 @@ export default function RoboTarefas() {
     const email = lerEmail();
     if (!email || pathRef.current === "/login") return;
     if (!forcar && document.visibilityState !== "visible") return;
+    if (!forcar && document.querySelector("[data-robo-assistente-painel]")) return;   // a conversa está aberta: não interrompe
     if (document.querySelector("[data-popup-alerta], [data-bloqueio-tarefa-vencida]")) return;   // não atropela o pop-up de alerta nem a trava de tarefa vencida
     emCursoRef.current = true;
     try {
@@ -199,14 +225,16 @@ export default function RoboTarefas() {
     const i = setInterval(() => { tentar(); }, VERIFICA_MS);
     const teste = () => { tentar(true); };
     window.addEventListener(EVENTO_ROBO_TESTAR, teste);
-    return () => { clearTimeout(primeira); clearInterval(i); window.removeEventListener(EVENTO_ROBO_TESTAR, teste); if (timerFechar.current) clearTimeout(timerFechar.current); };
-  }, [tentar]);
+    const painel = () => { if (emCursoRef.current) fechar(); };
+    window.addEventListener(EVENTO_ROBO_PAINEL, painel);
+    return () => { clearTimeout(primeira); clearInterval(i); window.removeEventListener(EVENTO_ROBO_TESTAR, teste); window.removeEventListener(EVENTO_ROBO_PAINEL, painel); if (timerFechar.current) clearTimeout(timerFechar.current); };
+  }, [tentar, fechar]);
 
   if (!visivel || pathname === "/login") return null;
   const c = CORES[humor];
   return (
     <>
-      <style>{ESTILO}</style>
+      <style>{ESTILO_ROBO}</style>
       <div data-robo-tarefas data-humor={humor} role="status" aria-live="polite"
         className={`fixed bottom-3 right-24 z-[9500] flex items-end gap-1 pointer-events-none ${saindo ? "opacity-0 translate-x-24 transition-all duration-300" : "robo-entra"}`}>
         <div data-robo-balao className="robo-balao pointer-events-auto relative mb-16 max-w-[260px] rounded-2xl rounded-br-sm border bg-slate-900 p-3 shadow-2xl"
@@ -215,11 +243,13 @@ export default function RoboTarefas() {
             {c.rotulo}
           </div>
           <p data-robo-fala className="text-xs text-slate-100 leading-snug">{fala}</p>
-          <div className="mt-2.5 flex gap-1.5">
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
             {qtd > 0 && (
               <button type="button" data-robo-ver onClick={() => { fechar(); router.push("/inicio"); }}
                 className="flex-1 rounded-lg text-[11px] font-bold py-1.5 text-slate-950 cursor-pointer" style={{ background: c.corpo }}>Ver tarefas</button>
             )}
+            <button type="button" data-robo-conversar onClick={() => { fechar(); window.dispatchEvent(new Event(EVENTO_ROBO_ABRIR)); }}
+              className="rounded-lg border border-slate-700 text-slate-300 hover:text-white text-[11px] px-2.5 py-1.5 cursor-pointer">Conversar</button>
             <button type="button" data-robo-depois onClick={() => fechar(90)}
               className="rounded-lg border border-slate-700 text-slate-400 hover:text-white text-[11px] px-2.5 py-1.5 cursor-pointer">Mais tarde</button>
           </div>
