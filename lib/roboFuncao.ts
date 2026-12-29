@@ -8,7 +8,9 @@ import type { Funcao } from "./perfis";
 import type { ItemQuadro, Quadro } from "./quadro";
 import { marcasEmTemporada, mesesAteTemporada, type MarcaSazonal } from "./sazonalidade";
 import type { DataComercial } from "./datasComerciais";
-import { diasEntre } from "./datasComerciais";
+// Não importar valores de ./datasComerciais aqui: esse módulo carrega o pacote xlsx, que não existe no servidor publicado (derruba as rotas do robô e dos agentes).
+const utcDia = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+const diasEntre = (de: string, ate: string) => Math.round((utcDia(ate) - utcDia(de)) / 86400000);
 
 const num = (n: any, c = 2) => { const f = 10 ** c; return Math.round((Number.isFinite(Number(n)) ? Number(n) : 0) * f) / f; };
 
