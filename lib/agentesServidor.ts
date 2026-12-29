@@ -1,7 +1,7 @@
 // Agentes do robozinho (somente servidor): guarda agentes e relatórios em config_regras_tiny (sem migração), lê os links,
 // junta postagens do Marketing + dados dos canais e pede à IA o relatório do dia (ferramenta entregar_relatorio).
 import { supabase } from "./supabase";
-import { acessoTotal } from "./perfis";
+import { robVeTudo } from "./perfis";
 import { nomeDeExibicao } from "./nomesBase";
 import { gravarChave, lerChave, paraJson } from "./adsImportDb";
 import { agoraSP } from "./tarefas";
@@ -113,7 +113,7 @@ async function usuarioEEscopo(email: string): Promise<{ escopo: EscopoRobo; nome
   const { data: u } = await supabase.from("usuarios_permissoes").select("email, perfil").ilike("email", email).maybeSingle();
   if (!u) return null;
   let canais: string[] | null = null;
-  if (!acessoTotal((u as any).perfil)) {
+  if (!robVeTudo((u as any).perfil)) {
     const { data: map } = await supabase.from("home_responsaveis_canais").select("email, canal").ilike("email", email);
     canais = ((map as any[]) || []).map((m) => String(m.canal || "").trim()).filter(Boolean);
   }

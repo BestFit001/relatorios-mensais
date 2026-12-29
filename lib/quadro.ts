@@ -82,13 +82,26 @@ export interface Quadro {
 }
 
 const r2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
-const normSku = (v: any): string => {
+export const normSku = (v: any): string => {
   if (v === null || v === undefined) return "";
   let s = String(v).trim().replace(/^['"]/, "").replace(/['"]$/, "").trim();
   if (s.endsWith(".0")) s = s.substring(0, s.length - 2);
   return s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 };
 const LIMITE_LEITURA_H = 14;
+
+
+/** Marca e nome de cada SKU pelo cadastro de custos (tabela_custos_skus); marcas escritas de formas diferentes viram uma só. Usado no Quadro e no robô. */
+export function criarCadastroMarcas(db: { tabela_custos_skus?: any[] }): { cadastro: Map<string, { marca: string; produto: string }>; marcaDe: (skuNormalizado: string) => string } {
+  const cadastro = new Map<string, { marca: string; produto: string }>();
+  for (const c of (db.tabela_custos_skus || [])) { const k = normSku(c.sku); if (k && !cadastro.has(k)) cadastro.set(k, { marca: String(c.marca || "").trim(), produto: String(c.produto || "").trim() }); }
+  const nomeMarca = new Map<string, string>();
+  const marcaDe = (k: string) => {
+    const m = cadastro.get(k)?.marca; if (!m) return "Sem marca";
+    const ch = chaveDaMarca(m); if (!nomeMarca.has(ch)) nomeMarca.set(ch, m); return nomeMarca.get(ch)!;
+  };
+  return { cadastro, marcaDe };
+}
 
 interface Venda { produto: string; canais: Set<string>; qtd: number; gmv: number }
 /** Vendas por SKU numa janela de dias terminando em `hoje` (inclusive). */
@@ -135,13 +148,7 @@ export function calcularQuadro(db: BancoDash, estoque: LinhaEstoque[], afiliados
   const horas = lidoEm ? (agora.getTime() - new Date(lidoEm).getTime()) / 3600e3 : null;
 
   // marca e nome pelo cadastro de custos
-  const cadastro = new Map<string, { marca: string; produto: string }>();
-  for (const c of (db.tabela_custos_skus || [])) { const k = normSku(c.sku); if (k && !cadastro.has(k)) cadastro.set(k, { marca: String(c.marca || "").trim(), produto: String(c.produto || "").trim() }); }
-  const nomeMarca = new Map<string, string>();   // marcas escritas de formas diferentes viram uma só
-  const marcaDe = (k: string) => {
-    const m = cadastro.get(k)?.marca; if (!m) return "Sem marca";
-    const ch = chaveDaMarca(m); if (!nomeMarca.has(ch)) nomeMarca.set(ch, m); return nomeMarca.get(ch)!;
-  };
+  const { cadastro, marcaDe } = criarCadastroMarcas(db);
 
   const afil = new Map<string, { unidades: number; receita: number }>();
   for (const a of afiliados) { const k = normSku(a.sku); if (!k) continue; const x = afil.get(k) || { unidades: 0, receita: 0 }; x.unidades += Number(a.unidades) || 0; x.receita += Number(a.receita) || 0; afil.set(k, x); }

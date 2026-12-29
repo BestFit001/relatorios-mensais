@@ -5,7 +5,11 @@ import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import { MAX_NOME, nomeDoEmailPadrao, nomePersonalizado, salvarNome, useNomes } from "../../lib/nomes";
 import { ROTAS_DISPONIVEIS, SECOES_MENU, ROTA_INICIO, nomeDaRota } from "../../lib/rotasMenu";
-import { NIVEIS, acessoTotal, nomeDoNivel } from "../../lib/perfis";
+import { FUNCOES, acessoTotal, funcaoDe, nomeDaFuncao, perfilDaFuncao, type Funcao } from "../../lib/perfis";
+import { FUNCOES_EDITAVEIS, diferencaDoPadrao, paginasDeFabrica, resumoPersonalizacao, type ConfigFuncoes, type FuncaoEditavel } from "../../lib/funcoes";
+import Paginacao from "../components/Paginacao";
+import { usePaginacao } from "../components/usePaginacao";
+import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { AGENDAS, agendasDoUsuario, nomeDaAgenda, redefinirSenha } from "../../lib/agendaAcesso";
 
 const rotasDisponiveis = ROTAS_DISPONIVEIS;
@@ -143,28 +147,47 @@ function Secao({ id, titulo, descricao, iniciaAberta = true, children }: { id: s
 
 const COR_NIVEL: Record<string, string> = {
   admin: "bg-indigo-950/60 text-indigo-300 border border-indigo-900/50",
-  admin_area: "bg-sky-950/60 text-sky-300 border border-sky-900/50",
+  admin_area: "bg-indigo-950/60 text-indigo-300 border border-indigo-900/50",
   analista: "bg-emerald-950/50 text-emerald-300 border border-emerald-900/50",
+  marketing: "bg-fuchsia-950/50 text-fuchsia-300 border border-fuchsia-900/50",
+  consultivo: "bg-sky-950/60 text-sky-300 border border-sky-900/50",
   geral: "bg-slate-800 text-slate-300 border border-slate-700",
 };
+const APELIDO_FUNCAO = (perfil: string) => nomeDaFuncao(perfil) + (perfil === "admin" ? " Geral" : perfil === "geral" || perfil === "compras" ? " (antigo)" : "");
 
-/** Nível + agendas + áreas: usado ao criar e ao editar (lápis) um usuário. */
-function PainelNivel({ perfil, onPerfil, agendas, onAgendas, paginas, onPaginas }: { perfil: string; onPerfil: (v: string) => void; agendas: string[]; onAgendas: (v: string[]) => void; paginas: string[]; onPaginas: (v: string[]) => void }) {
+type Padroes = Record<FuncaoEditavel, string[]>;
+const PADROES_FABRICA: Padroes = { analista: paginasDeFabrica("analista"), marketing: paginasDeFabrica("marketing"), consultivo: paginasDeFabrica("consultivo") };
+
+/** Função + agendas + áreas: usado ao criar e ao editar (lápis) um usuário. */
+function PainelNivel({ perfil, onPerfil, agendas, onAgendas, paginas, onPaginas, padroes, antigo }: { perfil: string; onPerfil: (v: string) => void; agendas: string[]; onAgendas: (v: string[]) => void; paginas: string[]; onPaginas: (v: string[]) => void; padroes: Padroes; antigo?: boolean }) {
   const total = acessoTotal(perfil);
   const geral = perfil === "admin";
-  const nivel = NIVEIS.find((n) => n.valor === perfil);
+  const funcao = funcaoDe(perfil);
+  const info = FUNCOES.find((f) => f.valor === funcao);
+  const padrao = funcao === "admin" ? [] : padroes[funcao as FuncaoEditavel];
+  const dif = funcao === "admin" ? { extras: [], removidos: [] } : diferencaDoPadrao(padrao, paginas.filter((id) => id !== "/agenda" && id !== "/admin"));
   const alternarAgenda = (c: string) => onAgendas(agendas.includes(c) ? agendas.filter((x) => x !== c) : [...agendas, c]);
   const alternarPagina = (id: string) => onPaginas(paginas.includes(id) ? paginas.filter((x) => x !== id) : [...paginas, id]);
   return (
     <div className="space-y-4" data-painel-nivel>
       <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-4 items-start">
-        <label className="block text-[11px] font-semibold text-slate-400">Nível de acesso
-          <select data-nivel value={perfil} onChange={(e) => onPerfil(e.target.value)} className="mt-1 w-full border border-slate-600 rounded-lg p-2 bg-slate-950 text-white text-xs outline-none cursor-pointer focus:border-indigo-500">
-            {perfil === "compras" && <option value="compras">Operacional (antigo)</option>}
-            {NIVEIS.map((n) => <option key={n.valor} value={n.valor}>{n.nome}</option>)}
-          </select>
-        </label>
-        <p className="text-[11px] text-slate-500 md:pt-6">{nivel?.descricao || "Nível antigo: acessa somente as áreas designadas."}</p>
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-400">Função
+            <select data-nivel value={funcao} onChange={(e) => onPerfil(perfilDaFuncao(e.target.value as Funcao, false))} className="mt-1 w-full border border-slate-600 rounded-lg p-2 bg-slate-950 text-white text-xs outline-none cursor-pointer focus:border-indigo-500">
+              {FUNCOES.map((f) => <option key={f.valor} value={f.valor}>{f.nome}</option>)}
+            </select>
+          </label>
+          {funcao === "admin" && (
+            <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer" data-admin-geral>
+              <input type="checkbox" checked={geral} onChange={(e) => onPerfil(e.target.checked ? "admin" : "admin_area")} className="accent-indigo-600 mt-0.5" />
+              <span>Admin Geral<span className="block text-[10px] text-slate-500">Painel Admin, custo da colaboradora e painel geral das agendas.</span></span>
+            </label>
+          )}
+        </div>
+        <div className="text-[11px] text-slate-500 md:pt-6 space-y-1">
+          <p>{info?.descricao}</p>
+          {antigo && <p className="text-amber-300" data-perfil-antigo>Este usuário ainda está com o perfil antigo. Ao salvar, ele passa a ser Consultivo.</p>}
+        </div>
       </div>
 
       <div data-agendas-usuario>
@@ -187,6 +210,12 @@ function PainelNivel({ perfil, onPerfil, agendas, onAgendas, paginas, onPaginas 
       ) : (
         <div>
           <p className="text-[10px] font-black text-indigo-300 uppercase tracking-wider mb-1.5">Áreas permitidas</p>
+          <p data-personalizacao className="text-[11px] mb-2 text-slate-400">
+            <span className={dif.extras.length || dif.removidos.length ? "text-amber-300 font-bold" : "text-emerald-300 font-bold"}>{resumoPersonalizacao(dif)}</span>
+            {dif.extras.length > 0 && <> · a mais: {dif.extras.map(nomeDaRota).join(", ")}</>}
+            {dif.removidos.length > 0 && <> · a menos: {dif.removidos.map(nomeDaRota).join(", ")}</>}
+            {(dif.extras.length > 0 || dif.removidos.length > 0) && <button type="button" data-voltar-padrao onClick={() => onPaginas(padrao)} className="ml-2 text-indigo-400 hover:text-indigo-300 font-bold cursor-pointer">Voltar ao padrão da função</button>}
+          </p>
           <GradePermissoes compacto selecionadas={paginas} onToggle={alternarPagina} ocultas={["/agenda", "/admin"]} />
           <div className="flex gap-3 mt-2">
             <button type="button" onClick={() => onPaginas(["/", ...ROTAS_DISPONIVEIS.map((r) => r.id).filter((id) => id !== "/admin" && id !== "/agenda" && id !== "/")])} className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold uppercase cursor-pointer">Marcar todas</button>
@@ -207,18 +236,64 @@ function paginasDoNivel(perfil: string, marcadas: string[], agendas: string[]): 
   return agendas.length > 0 ? [...base, "/agenda"] : base;
 }
 
+
+/** Abas padrão de cada função (Analista, Marketing, Consultivo). Salvar recalcula as abas de quem está nessa função, mantendo o que cada um tem a mais ou a menos. */
+function PadroesFuncoes({ emailAdmin, padroes, usuarios, aoSalvar }: { emailAdmin: string; padroes: Padroes; usuarios: any[]; aoSalvar: () => void }) {
+  const [rascunho, setRascunho] = useState<Padroes>(padroes);
+  const [msg, setMsg] = useState<Record<string, string>>({});
+  const [salvando, setSalvando] = useState("");
+  useEffect(() => { setRascunho(padroes); }, [padroes]);
+  const alternar = (f: FuncaoEditavel, id: string) => setRascunho((r) => ({ ...r, [f]: r[f].includes(id) ? r[f].filter((x) => x !== id) : [...r[f], id] }));
+  const salvar = async (f: FuncaoEditavel) => {
+    setSalvando(f);
+    try {
+      const r = await fetch("/api/funcoes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: emailAdmin, acao: "padrao", funcao: f, paginas: rascunho[f] }) });
+      const j = await r.json().catch(() => ({}));
+      setMsg((m) => ({ ...m, [f]: r.ok ? `✅ Padrão salvo. ${j.atualizados ?? 0} usuário(s) atualizado(s).${j.aviso ? " " + j.aviso : ""}` : "❌ " + (j.erro || "Não consegui salvar.") }));
+      if (r.ok) aoSalvar();
+    } catch { setMsg((m) => ({ ...m, [f]: "❌ Sem conexão. Tente de novo." })); }
+    setSalvando("");
+  };
+  return (
+    <div className="space-y-6" data-padroes-funcoes>
+      {FUNCOES_EDITAVEIS.map((f) => {
+        const info = FUNCOES.find((x) => x.valor === f)!;
+        const qtd = usuarios.filter((u) => u.perfil === f).length;
+        const mudou = JSON.stringify([...rascunho[f]].sort()) !== JSON.stringify([...padroes[f]].sort());
+        return (
+          <div key={f} data-padrao-funcao={f} className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><p className="text-sm font-black text-white">{info.nome}</p><p className="text-[11px] text-slate-400">{info.descricao} · {qtd} usuário(s) nesta função</p></div>
+              <button type="button" data-salvar-padrao={f} disabled={salvando === f || !mudou || rascunho[f].length === 0} onClick={() => salvar(f)}
+                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white px-4 py-2 rounded-lg font-bold text-[11px] uppercase cursor-pointer">{salvando === f ? "Salvando…" : "Salvar padrão"}</button>
+            </div>
+            <GradePermissoes compacto selecionadas={rascunho[f]} onToggle={(id) => alternar(f, id)} ocultas={["/agenda", "/admin"]} />
+            {msg[f] && <p data-padrao-msg={f} className="text-[11px] font-bold text-slate-200">{msg[f]}</p>}
+          </div>
+        );
+      })}
+      <p className="text-[10px] text-slate-500">Ao salvar, quem está nesta função passa a ter exatamente estas abas, e quem tem abas a mais ou a menos (marcado no lápis de cada usuário) mantém essa diferença. O Admin sempre tem todas as abas.</p>
+    </div>
+  );
+}
+
 export default function AdminPage() {
   useNomes();
   const router = useRouter();
   const [liberado, setLiberado] = useState(false);
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
-  const [perfil, setPerfil] = useState("geral");
+  const [perfil, setPerfil] = useState("consultivo");
+  const [padroes, setPadroes] = useState<Padroes>(PADROES_FABRICA);
+  const [cfgFuncoes, setCfgFuncoes] = useState<ConfigFuncoes | null>(null);
+  const [emailAdmin, setEmailAdmin] = useState("");
+  const [perfilOriginal, setPerfilOriginal] = useState("");
   const [agendasNovo, setAgendasNovo] = useState<string[]>([]);
   const [paginasSelecionadas, setPaginasSelecionadas] = useState<string[]>(["/"]);
 
   const [usuarios, setUsuarios] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const pagUsuarios = usePaginacao("admin_usuarios", 10);
 
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [novoPerfil, setNovoPerfil] = useState("");
@@ -250,12 +325,43 @@ export default function AdminPage() {
     if (!u?.email) { router.push("/login"); return; }
     if (u.perfil !== "admin") { router.push("/inicio"); return; }
     setLiberado(true);
+    setEmailAdmin(String(u.email).trim().toLowerCase());
     carregarUsuariosEStatus();
+    carregarFuncoes(String(u.email).trim().toLowerCase());
   }, [router]);
 
+  const carregarFuncoes = async (e: string) => {
+    try {
+      const r = await fetch(`/api/funcoes?email=${encodeURIComponent(e)}`, { cache: "no-store" });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j?.padroes) setPadroes({ analista: j.padroes.analista || PADROES_FABRICA.analista, marketing: j.padroes.marketing || PADROES_FABRICA.marketing, consultivo: j.padroes.consultivo || PADROES_FABRICA.consultivo });
+      if (j?.config) setCfgFuncoes(j.config);
+    } catch { /* fica com o padrão de fábrica */ }
+  };
+  const gravarPersonalizacao = async (alvo: string, perfilGravado: string, paginas: string[]): Promise<string> => {
+    try {
+      const r = await fetch("/api/funcoes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: emailAdmin, acao: "usuario", alvo, perfil: perfilGravado, paginas }) });
+      if (!r.ok) return ((await r.json().catch(() => ({})))?.erro as string) || "erro ao guardar a personalização";
+      await carregarFuncoes(emailAdmin);
+      return "";
+    } catch { return "sem conexão ao guardar a personalização"; }
+  };
+
+  /** Trocou a função: as abas passam a ser as do padrão da nova função (o Admin ajusta a partir daí). */
+  const abasAoTrocar = (atual: string, valor: string, abasAtuais: string[]): string[] => {
+    const f = funcaoDe(valor);
+    if (f === funcaoDe(atual) || f === "admin") return abasAtuais.length ? abasAtuais : ["/"];
+    const p = padroes[f as FuncaoEditavel];
+    return p.length ? p : ["/"];
+  };
   const handlePerfilChange = (valor: string) => {
+    setPaginasSelecionadas((p) => abasAoTrocar(perfil, valor, p));
     setPerfil(valor);
-    if (!acessoTotal(valor)) setPaginasSelecionadas((p) => (p.length ? p : ["/"]));
+  };
+  const trocarPerfilEdicao = (valor: string) => {
+    setEditandoPaginas((p) => abasAoTrocar(novoPerfil, valor, p));
+    setNovoPerfil(valor);
   };
 
   const cadastrarUsuario = async (e: React.FormEvent) => {
@@ -279,12 +385,13 @@ export default function AdminPage() {
     if (dbError) {
       alert("Erro ao cadastrar utilizador: " + dbError.message);
     } else {
-      alert("✅ Utilizador cadastrado com sucesso!");
+      const falhaPers = await gravarPersonalizacao(email.trim().toLowerCase(), perfil, paginas);
+      alert("✅ Utilizador cadastrado com sucesso!" + (falhaPers ? "\n(Não consegui guardar o que ele tem a mais ou a menos que a função: " + falhaPers + ")" : ""));
       setEmail("");
       setSenha("");
       setPaginasSelecionadas(["/"]);
       setAgendasNovo([]);
-      setPerfil("geral");
+      setPerfil("consultivo");
       carregarUsuariosEStatus();
     }
     setLoading(false);
@@ -304,7 +411,8 @@ export default function AdminPage() {
   const iniciarEdicao = (u: any) => {
     setEditandoId(u.id);
     setNovoNome(nomePersonalizado(u.email) || "");
-    setNovoPerfil(u.perfil || "geral");
+    setPerfilOriginal(u.perfil || "");
+    setNovoPerfil(u.perfil === "geral" || u.perfil === "compras" || !u.perfil ? "consultivo" : u.perfil);
     setEditandoPaginas(u.paginas_permitidas || []);
     setEditandoAgendas(Array.isArray(u.agendas) ? u.agendas : []);
     setAvisoSenha("");
@@ -324,7 +432,8 @@ export default function AdminPage() {
     else {
       const emailEditado = usuarios.find((u) => u.id === id)?.email || "";
       const erroNome = emailEditado ? await salvarNome(emailEditado, novoNome) : null;
-      alert(erroNome ? "✅ Permissões atualizadas, mas não consegui salvar o nome: " + erroNome : "✅ Usuário atualizado com sucesso!");
+      const falhaPers = emailEditado ? await gravarPersonalizacao(emailEditado.trim().toLowerCase(), novoPerfil, paginas) : "";
+      alert(erroNome ? "✅ Permissões atualizadas, mas não consegui salvar o nome: " + erroNome : "✅ Usuário atualizado com sucesso!" + (falhaPers ? "\n(Não consegui guardar o que ele tem a mais ou a menos que a função: " + falhaPers + ")" : ""));
 
       const logado = JSON.parse(localStorage.getItem("usuario_logado") || "{}");
       if (logado.id === id || logado.email === usuarios.find(u => u.id === id)?.email) {
@@ -408,7 +517,7 @@ export default function AdminPage() {
             />
 
             <div className="md:col-span-2 bg-slate-950 p-5 rounded-xl border border-slate-800">
-              <PainelNivel perfil={perfil} onPerfil={handlePerfilChange} agendas={agendasNovo} onAgendas={setAgendasNovo} paginas={paginasSelecionadas} onPaginas={setPaginasSelecionadas} />
+              <PainelNivel perfil={perfil} onPerfil={handlePerfilChange} agendas={agendasNovo} onAgendas={setAgendasNovo} paginas={paginasSelecionadas} onPaginas={setPaginasSelecionadas} padroes={padroes} />
             </div>
 
             <div className="md:col-span-2 flex justify-end mt-2">
@@ -430,7 +539,7 @@ export default function AdminPage() {
               <thead className="border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="p-4">Usuário</th>
-                  <th className="p-4 w-40">Nível</th>
+                  <th className="p-4 w-48">Função</th>
                   <th className="p-4">Agendas</th>
                   <th className="p-4 text-center w-36">Ações</th>
                 </tr>
@@ -441,7 +550,7 @@ export default function AdminPage() {
                     <td colSpan={4} className="p-6 text-center text-slate-500 italic">Nenhum utilizador registado.</td>
                   </tr>
                 ) : (
-                  usuarios.map((u) => {
+                  usuarios.slice(paginar(usuarios.length, pagUsuarios.pagina, pagUsuarios.tamanho).inicio, paginar(usuarios.length, pagUsuarios.pagina, pagUsuarios.tamanho).fim).map((u) => {
                     const isEditing = editandoId === u.id;
 
                     return (
@@ -453,8 +562,9 @@ export default function AdminPage() {
                           </td>
                           <td className="p-4 align-top">
                             <span data-nivel-usuario className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap ${COR_NIVEL[u.perfil] || COR_NIVEL.geral}`}>
-                              {nomeDoNivel(u.perfil)}
+                              {APELIDO_FUNCAO(u.perfil)}
                             </span>
+                            {funcaoDe(u.perfil) !== "admin" && <p data-personalizacao-usuario className="text-[10px] text-slate-500 mt-1">{resumoPersonalizacao(cfgFuncoes?.personalizados?.[String(u.email || "").toLowerCase()])}</p>}
                           </td>
                           <td className="p-4 align-top text-slate-300" data-agendas-resumo>{resumoAgendas(u)}</td>
                           <td className="p-4 text-center align-top">
@@ -482,7 +592,7 @@ export default function AdminPage() {
                                     className="mt-1 w-full border border-slate-600 rounded-lg p-1.5 bg-slate-950 text-white text-xs font-normal outline-none focus:border-indigo-500" />
                                   <span className="block text-[10px] text-slate-500 font-normal mt-1">Aparece no chat, no Início, no Ranking e nas tarefas. Em branco, usa o nome do e-mail ({u.email}).</span>
                                 </label>
-                                <PainelNivel perfil={novoPerfil} onPerfil={setNovoPerfil} agendas={editandoAgendas} onAgendas={setEditandoAgendas} paginas={editandoPaginas} onPaginas={setEditandoPaginas} />
+                                <PainelNivel perfil={novoPerfil} onPerfil={trocarPerfilEdicao} agendas={editandoAgendas} onAgendas={setEditandoAgendas} paginas={editandoPaginas} onPaginas={setEditandoPaginas} padroes={padroes} antigo={perfilOriginal === "geral" || perfilOriginal === "compras"} />
                                 {novoPerfil !== "admin" && editandoAgendas.length > 0 && (
                                   <div className="flex flex-wrap items-center gap-3 text-[11px]">
                                     <button type="button" data-redefinir-senha-agenda onClick={() => redefinirSenhaAgenda(u.email)} className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer">Redefinir senha da agenda</button>
@@ -505,6 +615,13 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+          <Paginacao total={usuarios.length} pagina={pagUsuarios.pagina} tamanho={pagUsuarios.tamanho} onPagina={pagUsuarios.setPagina} onTamanho={pagUsuarios.mudarTamanho} opcoes={OPCOES_PAGINA} rotulo="usuários" />
+        </Secao>
+
+        {/* PADRÃO DE ABAS POR FUNÇÃO */}
+        <Secao id="funcoes" titulo="Funções e abas padrão" iniciaAberta={false}
+          descricao="Defina o que cada função enxerga. No lápis de cada usuário dá para liberar abas a mais ou tirar abas, e o robô de cada pessoa se comporta conforme a função dela.">
+          <PadroesFuncoes emailAdmin={emailAdmin} padroes={padroes} usuarios={usuarios} aoSalvar={() => { carregarFuncoes(emailAdmin); carregarUsuariosEStatus(); }} />
         </Secao>
 
       </div>

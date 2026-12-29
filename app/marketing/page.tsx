@@ -42,7 +42,7 @@ export default function MarketingPage() {
       router.push("/login");
       return;
     }
-    try { const q = new URLSearchParams(window.location.search); if (q.get("aba") === "agentes") { setSubAba("agentes"); setAgenteInicial(String(q.get("agente") || "").replace(/[^a-z0-9]/gi, "").slice(0, 30)); } } catch { /* sem query */ }
+    try { const q = new URLSearchParams(window.location.search); if (q.get("aba") === "ia") setSubAba("ia"); if (q.get("aba") === "agentes") { setSubAba("agentes"); setAgenteInicial(String(q.get("agente") || "").replace(/[^a-z0-9]/gi, "").slice(0, 30)); } } catch { /* sem query */ }
     try { setEmailUsuario(String(JSON.parse(usuarioLogado).email || "").trim().toLowerCase()); } catch { /* sessão antiga */ }
   }, []);
 

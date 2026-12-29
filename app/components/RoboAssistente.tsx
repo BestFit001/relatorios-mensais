@@ -7,11 +7,15 @@ import { usePathname } from "next/navigation";
 import { nomeDeExibicao } from "../../lib/nomesBase";
 import { agoraSP, addDias, diaDaSemana } from "../../lib/tarefas";
 import AgentesRobo from "./AgentesRobo";
+import ListaPaginada from "./ListaPaginada";
+import { funcaoDe, type Funcao } from "../../lib/perfis";
+import type { PostProposto } from "../../lib/roboFuncao";
+import type { MetaConversa } from "../../lib/roboConversas";
 import { ESTILO_ROBO, EVENTO_ROBO_ABRIR, EVENTO_ROBO_PAINEL, RoboCabeca, RoboSvg } from "./RoboTarefas";
 
 interface ArquivoMsg { nome: string; slides: number; roteiro: string; base64?: string }   // base64 só existe na memória: não vai para o sessionStorage
-interface Msg { role: "user" | "assistant"; content: string; erro?: boolean; arquivos?: ArquivoMsg[] }
-const SUGESTOES = [
+interface Msg { role: "user" | "assistant"; content: string; erro?: boolean; arquivos?: ArquivoMsg[]; posts?: PostProposto[] }
+const SUGESTOES_ANALISTA = [
   "Como foi o faturamento dos meus canais essa semana?",
   "Quanto cresci da semana passada para essa?",
   "Quais itens mais venderam neste mês?",
@@ -19,6 +23,46 @@ const SUGESTOES = [
   "Como foi a minha semana?",
   "Monte uma apresentação com o resultado dos meus canais neste mês",
 ];
+const SUGESTOES_POR_FUNCAO: Record<Funcao, string[]> = {
+  analista: SUGESTOES_ANALISTA,
+  consultivo: [
+    "Como foi o faturamento do negócio todo esta semana?",
+    "Qual canal mais cresceu em relação à semana passada?",
+    "Qual marca vendeu mais neste mês?",
+    "Quais produtos estão com estoque acabando e vendendo bem?",
+    "Quais produtos estão parados?",
+    "Monte uma apresentação com o resultado do mês",
+  ],
+  marketing: [
+    "Quais são os 10 itens mais vendidos do mês e quais têm estoque para divulgar?",
+    "Qual marca está vendendo mais neste mês?",
+    "Quais produtos têm maior giro?",
+    "O que está em alta no Instagram para moda fitness e praia agora?",
+    "Crie um carrossel com os produtos mais vendidos que têm estoque",
+    "Quais datas comerciais vêm aí e que posts eu posso fazer?",
+  ],
+  admin: [
+    "Como foi o faturamento do negócio todo esta semana?",
+    "Qual marca vendeu mais neste mês?",
+    "Quais produtos estão com estoque acabando e vendendo bem?",
+    "Quanto cresci da semana passada para essa?",
+    "Monte uma apresentação com o resultado do mês",
+    "O que eu tenho para entregar?",
+  ],
+};
+const APRESENTACAO_POR_FUNCAO: Record<Funcao, string> = {
+  analista: "Eu busco os números dos seus canais para você: faturamento, crescimento, itens que mais venderam, tarefas e cadastros, e também monto apresentações em PowerPoint. É só pedir.",
+  consultivo: "Eu busco os números do negócio todo para você: faturamento por canal, marcas, itens que mais venderam, estoque e giro, e também monto apresentações em PowerPoint. É só pedir.",
+  marketing: "Eu cruzo vendas, estoque do Tiny, giro, marcas e datas comerciais com o que está em alta na internet para sugerir posts, carrosséis e vídeos com legenda pronta. A imagem sai no IA Posts, já preenchida. É só pedir.",
+  admin: "Eu busco os números do negócio todo (canais, marcas, estoque e giro), monto apresentações em PowerPoint e também sugiro ideias de posts com tendências da internet. É só pedir.",
+};
+const SUBTITULO_POR_FUNCAO: Record<Funcao, string> = {
+  analista: "Pergunte sobre vendas, tarefas e cadastros dos seus canais",
+  consultivo: "Pergunte sobre o negócio todo: vendas, estoque e marcas",
+  marketing: "Dados de vendas e estoque + tendências para criar posts",
+  admin: "Pergunte sobre o negócio todo ou peça ideias de posts",
+};
+const lerFuncao = (): Funcao => { try { return funcaoDe(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.perfil); } catch { return "analista"; } };
 const MAX = 6000;
 const PEDE_APRESENTACAO = /apresenta|slide|powerpoint|power point|\bppt/i;
 
@@ -56,6 +100,46 @@ function Texto({ t }: { t: string }) {
   );
 }
 
+const ROTULO_TIPO: Record<string, string> = { imagem: "Imagem", carrossel: "Carrossel", video: "Vídeo", reels: "Reels", story: "Story" };
+const ROTULO_ROTEIRO: Record<string, string> = { carrossel: "Slide", video: "Cena", reels: "Cena", story: "Cena", imagem: "Item" };
+const legendaCompleta = (p: PostProposto) => [p.legenda, p.hashtags.length ? p.hashtags.map((h) => "#" + h).join(" ") : ""].filter(Boolean).join("\n\n");
+
+/** Leva a ideia para o IA Posts (Marketing), que gera a imagem pelo Canva já com ideia, frase, legenda e formato preenchidos. */
+function abrirNoIaPosts(p: PostProposto) {
+  try { localStorage.setItem("ia_posts_preenchido", JSON.stringify({ ideia: p.ideia, frase: p.frase, legenda: legendaCompleta(p), formato: p.formato, produtos: p.produtos, em: Date.now() })); } catch { /* sem armazenamento: abre vazio */ }
+  window.location.assign("/marketing?aba=ia");
+}
+
+function CartaoPost({ p, copiado, onCopiar }: { p: PostProposto; copiado: boolean; onCopiar: () => void }) {
+  return (
+    <div data-robo-post className="mt-2 rounded-xl border border-fuchsia-800/60 bg-slate-950 p-2.5 space-y-2">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 rounded-md bg-fuchsia-700 px-1.5 py-0.5 text-[9px] font-black text-white">{ROTULO_TIPO[p.tipo] || p.tipo}</span>
+        <p className="min-w-0 flex-1 truncate text-[11px] font-bold text-white" title={p.titulo}>{p.titulo}</p>
+      </div>
+      {p.motivo && <p className="text-[10px] leading-snug text-cyan-200/90"><strong className="text-cyan-100">Por quê:</strong> {p.motivo}</p>}
+      <p className="text-[10px] leading-snug text-slate-300"><strong className="text-slate-100">Imagem:</strong> {p.ideia}</p>
+      {p.frase && <p className="text-[10px] text-slate-300"><strong className="text-slate-100">Texto na arte:</strong> “{p.frase}”</p>}
+      {p.roteiro.length > 0 && (
+        <ol className="space-y-0.5 text-[10px] text-slate-300">
+          {p.roteiro.map((r, i) => <li key={i}><strong className="text-slate-100">{ROTULO_ROTEIRO[p.tipo] || "Item"} {i + 1}: {r.titulo}</strong>{r.descricao ? ` — ${r.descricao}` : ""}</li>)}
+        </ol>
+      )}
+      {p.legenda && <p className="whitespace-pre-line rounded-lg bg-slate-900 px-2 py-1.5 text-[10px] leading-snug text-slate-200"><strong className="text-slate-100">Legenda:</strong> {legendaCompleta(p)}</p>}
+      {p.referencias.length > 0 && (
+        <p className="text-[10px] text-slate-400">Inspirações: {p.referencias.map((r, i) => r.url ? <a key={i} href={r.url} target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{r.titulo}</a> : <span key={i}>{r.titulo}</span>).reduce<React.ReactNode[]>((a, x, i) => (i ? [...a, ", ", x] : [x]), [])}</p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" data-robo-post-ia onClick={() => abrirNoIaPosts(p)} className="rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer">Criar imagem no IA Posts</button>
+        <button type="button" data-robo-post-copiar onClick={onCopiar} className="rounded-lg border border-slate-600 hover:border-slate-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-200 cursor-pointer">{copiado ? "Copiado ✓" : "Copiar legenda"}</button>
+      </div>
+    </div>
+  );
+}
+
+const quando = (iso: string) => { try { return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }); } catch { return ""; } };
+const paraSalvar = (m: Msg) => ({ role: m.role, content: m.content, ...(m.erro ? { erro: true } : {}), ...(m.arquivos ? { arquivos: m.arquivos.map(({ base64: _b, ...r }) => r) } : {}), ...(m.posts ? { posts: m.posts } : {}) });
+
 export default function RoboAssistente() {
   const pathname = usePathname();
   const [email, setEmail] = useState("");
@@ -63,20 +147,36 @@ export default function RoboAssistente() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
-  const [modo, setModo] = useState<"chat" | "agentes">("chat");
+  const [modo, setModo] = useState<"chat" | "agentes" | "historico">("chat");
+  const [funcao, setFuncao] = useState<Funcao>("analista");
+  const [conversaId, setConversaId] = useState<string | null>(null);
+  const [historico, setHistorico] = useState<MetaConversa[] | null>(null);
+  const [erroHistorico, setErroHistorico] = useState("");
+  const [renomeando, setRenomeando] = useState<{ id: string; titulo: string } | null>(null);
+  const [excluindo, setExcluindo] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState("");
   const [resumo, setResumo] = useState<string | null>(null);   // parabéns da semana ainda não lido
   const fim = useRef<HTMLDivElement>(null);
   const abortar = useRef<AbortController | null>(null);
+  const filaSalvar = useRef<Promise<void>>(Promise.resolve());   // os salvamentos saem um de cada vez, na ordem das perguntas
+  const idsPorGeracao = useRef<Record<number, string | null>>({});   // id da conversa de cada "geração" (a 1ª pergunta ainda não tem id quando a 2ª sai)
+  const descartadas = useRef<Set<number>>(new Set());   // conversas excluídas: salvamentos que ainda estavam na fila não podem recriá-las
+  const geracao = useRef(0);   // sobe ao abrir outra conversa: respostas que chegarem atrasadas da conversa anterior são ignoradas
   const chaveConversa = (e: string) => `robo_chat_${e}`;
   const nome = email ? (nomeDeExibicao(email) || "").split(" ")[0] : "";
 
-  useEffect(() => { setEmail(lerEmail()); }, [pathname]);
+  useEffect(() => { setEmail(lerEmail()); setFuncao(lerFuncao()); }, [pathname]);
 
   // conversa guardada só nesta aba (some ao fechar o navegador)
   useEffect(() => {
     if (!email) { setMsgs([]); return; }
     try { const j = JSON.parse(sessionStorage.getItem(chaveConversa(email)) || "[]"); if (Array.isArray(j)) setMsgs(j.slice(-30)); } catch { /* ignora */ }
+    try { const g = sessionStorage.getItem(chaveConversa(email) + "_id") || null; idsPorGeracao.current[geracao.current] = g; setConversaId(g); } catch { /* ignora */ }
   }, [email]);
+  useEffect(() => {
+    if (!email) return;
+    try { if (conversaId) sessionStorage.setItem(chaveConversa(email) + "_id", conversaId); else sessionStorage.removeItem(chaveConversa(email) + "_id"); } catch { /* ignora */ }
+  }, [conversaId, email]);
   useEffect(() => {
     if (!email) return;
     try { sessionStorage.setItem(chaveConversa(email), JSON.stringify(msgs.slice(-30).map((m) => m.arquivos ? { ...m, arquivos: m.arquivos.map(({ base64: _b, ...resto }) => resto) } : m))); } catch { /* ignora */ }
@@ -126,12 +226,62 @@ export default function RoboAssistente() {
     return () => window.removeEventListener("keydown", esc);
   }, [aberto]);
 
+  const guardar = (lista: Msg[], gen: number) => {
+    const corpo = lista.filter((m) => !m.erro).map(paraSalvar);
+    filaSalvar.current = filaSalvar.current.then(async () => {
+      if (descartadas.current.has(gen)) return;
+      try {
+        const r = await fetch("/api/robo-conversas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, acao: "salvar", id: idsPorGeracao.current[gen] ?? null, msgs: corpo }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j?.id) { idsPorGeracao.current[gen] = String(j.id); if (gen === geracao.current) setConversaId(String(j.id)); }
+      } catch { /* o histórico é um extra: a conversa continua na tela */ }
+    });
+  };
+  const novaConversa = () => { geracao.current++; idsPorGeracao.current[geracao.current] = null; setMsgs([]); setConversaId(null); setModo("chat"); setEnviando(false); abortar.current?.abort(); };
+  const abrirHistorico = async () => {
+    setModo("historico"); setErroHistorico(""); setRenomeando(null); setExcluindo(null);
+    try {
+      const r = await fetch(`/api/robo-conversas?email=${encodeURIComponent(email)}`, { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { setErroHistorico(String(j?.erro || "Não consegui carregar o histórico.")); setHistorico([]); return; }
+      setHistorico(Array.isArray(j.conversas) ? j.conversas : []);
+    } catch { setErroHistorico("Sem conexão para carregar o histórico."); setHistorico([]); }
+  };
+  const abrirConversa = async (id: string) => {
+    try {
+      const r = await fetch(`/api/robo-conversas?email=${encodeURIComponent(email)}&id=${id}`, { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.conversa) { setErroHistorico(String(j?.erro || "Não consegui abrir a conversa.")); return; }
+      geracao.current++; idsPorGeracao.current[geracao.current] = id; abortar.current?.abort(); setEnviando(false);
+      setMsgs(j.conversa.msgs as Msg[]); setConversaId(id); setModo("chat");
+    } catch { setErroHistorico("Sem conexão para abrir a conversa."); }
+  };
+  const renomearConversa = async () => {
+    if (!renomeando) return;
+    const r = await fetch("/api/robo-conversas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, acao: "renomear", id: renomeando.id, titulo: renomeando.titulo }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setErroHistorico(String(j?.erro || "Não consegui renomear.")); return; }
+    setHistorico((l) => (l || []).map((m) => (m.id === renomeando.id ? { ...m, titulo: renomeando.titulo.trim().slice(0, 70) } : m))); setRenomeando(null);
+  };
+  const excluirConversa = async (id: string) => {
+    const r = await fetch("/api/robo-conversas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, acao: "excluir", id }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setErroHistorico(String(j?.erro || "Não consegui excluir.")); return; }
+    setHistorico((l) => (l || []).filter((m) => m.id !== id)); setExcluindo(null);
+    Object.entries(idsPorGeracao.current).forEach(([g, v]) => { if (v === id) descartadas.current.add(Number(g)); });
+    if (id === conversaId) { geracao.current++; idsPorGeracao.current[geracao.current] = null; setMsgs([]); setConversaId(null); }
+  };
+  const copiarLegenda = async (p: PostProposto, chave: string) => {
+    try { await navigator.clipboard.writeText(legendaCompleta(p)); setCopiado(chave); setTimeout(() => setCopiado((c) => (c === chave ? "" : c)), 2000); } catch { /* sem permissão da área de transferência */ }
+  };
+
   const enviar = async (pergunta?: string) => {
     const q = (pergunta ?? texto).trim().slice(0, MAX);
     if (!q || enviando || !email) return;
     const novas: Msg[] = [...msgs.filter((m) => !m.erro), { role: "user", content: q }];
     setMsgs(novas); setTexto(""); setEnviando(true);
     const ctrl = new AbortController(); abortar.current = ctrl;
+    const gen = geracao.current;
     const limite = setTimeout(() => ctrl.abort(), 59000);
     try {
       const r = await fetch("/api/robo", {
@@ -139,12 +289,17 @@ export default function RoboAssistente() {
         body: JSON.stringify({ email, acao: "perguntar", mensagens: novas.slice(-10).map(paraServidor) }),
       });
       const j = await r.json().catch(() => ({}));
+      if (gen !== geracao.current) return;   // a pessoa abriu outra conversa enquanto esta respondia
       if (!r.ok || !j?.resposta) setMsgs([...novas, { role: "assistant", content: String(j?.erro || "Não consegui responder agora. Tente de novo."), erro: true }]);
       else {
         const arquivos: ArquivoMsg[] = Array.isArray(j.arquivos) ? j.arquivos.filter((a: any) => a && typeof a.nome === "string" && typeof a.base64 === "string").slice(0, 3).map((a: any) => ({ nome: String(a.nome), slides: Number(a.slides) || 0, roteiro: String(a.roteiro || "").slice(0, 4600), base64: a.base64 })) : [];
-        setMsgs([...novas, { role: "assistant", content: String(j.resposta), ...(arquivos.length ? { arquivos } : {}) }]);
+        const posts: PostProposto[] = Array.isArray(j.posts) ? j.posts.slice(0, 6) : [];
+        const final: Msg[] = [...novas, { role: "assistant", content: String(j.resposta), ...(arquivos.length ? { arquivos } : {}), ...(posts.length ? { posts } : {}) }];
+        setMsgs(final);
+        guardar(final, gen);
       }
     } catch (e: any) {
+      if (gen !== geracao.current) return;
       setMsgs([...novas, { role: "assistant", content: e?.name === "AbortError" ? "Demorei demais para responder. Tente de novo." : "Sem conexão com o assistente. Tente de novo.", erro: true }]);
     } finally { clearTimeout(limite); setEnviando(false); }
   };
@@ -166,23 +321,62 @@ export default function RoboAssistente() {
           <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-slate-800 bg-slate-950 shrink-0">
             <RoboSvg humor="feliz" acenando={false} largura={34} />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-black text-white leading-tight">Assistente Best Fit</p>
-              <p className="text-[10px] text-slate-500 leading-tight">Pergunte sobre vendas, tarefas e cadastros dos seus canais</p>
+              <p className="text-sm font-black text-white leading-tight whitespace-nowrap">Assistente Best Fit</p>
+              <p className="text-[10px] text-slate-500 leading-tight">{SUBTITULO_POR_FUNCAO[funcao]}</p>
             </div>
-            <button type="button" data-robo-agentes-aba onClick={() => setModo((m) => (m === "agentes" ? "chat" : "agentes"))} title="Agentes diários" className={`text-[10px] border rounded-md px-2 py-1 cursor-pointer ${modo === "agentes" ? "bg-cyan-700 border-cyan-600 text-white" : "text-slate-400 hover:text-white border-slate-700"}`}>🤖 Agentes</button>
-            {modo === "chat" && msgs.length > 0 && <button type="button" data-robo-limpar onClick={() => setMsgs([])} title="Começar uma conversa nova" className="text-[10px] text-slate-400 hover:text-white border border-slate-700 rounded-md px-2 py-1 cursor-pointer">Limpar</button>}
+            <button type="button" data-robo-agentes-aba onClick={() => setModo((m) => (m === "agentes" ? "chat" : "agentes"))} title="Agentes diários" aria-label="Agentes diários" className={`text-[10px] border rounded-md px-2 py-1 cursor-pointer ${modo === "agentes" ? "bg-cyan-700 border-cyan-600 text-white" : "text-slate-400 hover:text-white border-slate-700"}`}>🤖</button>
+            <button type="button" data-robo-historico onClick={() => (modo === "historico" ? setModo("chat") : abrirHistorico())} title="Conversas anteriores" aria-label="Histórico de conversas" className={`text-[10px] border rounded-md px-2 py-1 cursor-pointer ${modo === "historico" ? "bg-cyan-700 border-cyan-600 text-white" : "text-slate-400 hover:text-white border-slate-700"}`}>🕘</button>
+            {(msgs.length > 0 || modo !== "chat") && <button type="button" data-robo-limpar onClick={novaConversa} title="Começar uma conversa nova (a atual fica no histórico)" className="text-[10px] text-slate-400 hover:text-white border border-slate-700 rounded-md px-2 py-1 cursor-pointer">Nova</button>}
             <button type="button" data-robo-assistente-fechar onClick={() => setAberto(false)} aria-label="Fechar" className="text-slate-400 hover:text-white text-base px-1.5 cursor-pointer">✕</button>
           </div>
 
-          {modo === "agentes" ? <AgentesRobo email={email} /> : <>
+          {modo === "agentes" ? <AgentesRobo email={email} /> : modo === "historico" ? (
+          <div className="flex-1 overflow-y-auto px-3 py-3 text-xs text-slate-200" data-robo-historico-painel>
+            <p className="mb-2 text-[10px] text-slate-500">Suas conversas ficam guardadas aqui. Abra uma para continuar de onde parou.</p>
+            {erroHistorico && <p data-robo-historico-erro className="mb-2 rounded-lg border border-amber-900/60 bg-slate-800 px-2.5 py-1.5 text-amber-200">{erroHistorico}</p>}
+            {historico === null ? <p className="text-slate-500">Carregando…</p> : (
+              <ListaPaginada itens={historico} id="robo_historico" padrao={10} rotulo="conversas" vazio={<p data-robo-historico-vazio className="rounded-xl bg-slate-800 px-3 py-2.5 text-slate-300">Nenhuma conversa guardada ainda. Faça uma pergunta e ela aparece aqui.</p>}>
+                {(c) => (
+                  <div data-robo-conversa={c.id} className={`rounded-xl border px-2.5 py-2 ${c.id === conversaId ? "border-cyan-600 bg-cyan-950/30" : "border-slate-800 bg-slate-950"}`}>
+                    {renomeando?.id === c.id ? (
+                      <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); renomearConversa(); }}>
+                        <input data-robo-renomear-campo autoFocus value={renomeando.titulo} maxLength={70} onChange={(e) => setRenomeando({ id: c.id, titulo: e.target.value })} className="min-w-0 flex-1 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-[11px] text-white outline-none focus:border-cyan-500" />
+                        <button type="submit" data-robo-renomear-salvar className="rounded-lg bg-emerald-600 px-2 text-[10px] font-bold text-white cursor-pointer">Salvar</button>
+                        <button type="button" onClick={() => setRenomeando(null)} className="rounded-lg border border-slate-700 px-2 text-[10px] text-slate-300 cursor-pointer">Cancelar</button>
+                      </form>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <button type="button" data-robo-abrir-conversa onClick={() => abrirConversa(c.id)} className="min-w-0 flex-1 text-left cursor-pointer">
+                          <p className="truncate text-[11px] font-bold text-white" title={c.titulo}>{c.titulo}</p>
+                          <p className="text-[10px] text-slate-500">{quando(c.atualizadaEm)} · {c.qtd} mensagens</p>
+                        </button>
+                        {excluindo === c.id ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[10px]">
+                            <button type="button" data-robo-excluir-confirmar onClick={() => excluirConversa(c.id)} className="rounded-md bg-rose-700 px-1.5 py-1 font-bold text-white cursor-pointer">Excluir</button>
+                            <button type="button" onClick={() => setExcluindo(null)} className="rounded-md border border-slate-700 px-1.5 py-1 text-slate-300 cursor-pointer">Não</button>
+                          </span>
+                        ) : (
+                          <span className="flex shrink-0 gap-1">
+                            <button type="button" data-robo-renomear title="Renomear" onClick={() => setRenomeando({ id: c.id, titulo: c.titulo })} className="rounded-md border border-slate-700 px-1.5 py-1 text-[10px] text-slate-300 hover:text-white cursor-pointer">✏️</button>
+                            <button type="button" data-robo-excluir title="Excluir conversa" onClick={() => setExcluindo(c.id)} className="rounded-md border border-slate-700 px-1.5 py-1 text-[10px] text-slate-300 hover:text-rose-300 cursor-pointer">🗑️</button>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </ListaPaginada>
+            )}
+          </div>
+        ) : <>
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5 text-xs text-slate-200" data-robo-mensagens>
             {!msgs.length && (
               <div className="space-y-3">
                 <div className="rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-2.5">
-                  <p>Oi{nome ? `, ${nome}` : ""}! 👋 Eu busco os números dos seus canais para você: faturamento, crescimento, itens que mais venderam, tarefas e cadastros, e também monto apresentações em PowerPoint. É só pedir.</p>
+                  <p>Oi{nome ? `, ${nome}` : ""}! 👋 {APRESENTACAO_POR_FUNCAO[funcao]}</p>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  {SUGESTOES.map((s) => (
+                  {SUGESTOES_POR_FUNCAO[funcao].map((s) => (
                     <button key={s} type="button" data-robo-sugestao onClick={() => enviar(s)} className="text-left rounded-xl border border-cyan-900/70 hover:border-cyan-500 bg-slate-950 px-3 py-2 text-[11px] text-cyan-200 hover:text-white cursor-pointer">{s}</button>
                   ))}
                 </div>
@@ -192,6 +386,7 @@ export default function RoboAssistente() {
               <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
                 <div data-robo-msg={m.role} className={`max-w-[88%] rounded-2xl px-3 py-2 leading-snug ${m.role === "user" ? "rounded-tr-sm bg-cyan-700 text-white" : m.erro ? "rounded-tl-sm bg-slate-800 text-amber-200 border border-amber-900/60" : "rounded-tl-sm bg-slate-800"}`}>
                   {m.role === "assistant" ? <Texto t={m.content} /> : m.content}
+                  {m.posts?.map((p, k) => <CartaoPost key={k} p={p} copiado={copiado === `${i}-${k}`} onCopiar={() => copiarLegenda(p, `${i}-${k}`)} />)}
                   {m.arquivos?.map((a) => (
                     <div key={a.nome} data-robo-arquivo className="mt-2 flex items-center gap-2.5 rounded-xl border border-cyan-800/70 bg-slate-950 px-2.5 py-2">
                       <span aria-hidden className="w-8 h-8 shrink-0 rounded-lg bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">PPT</span>
@@ -209,7 +404,7 @@ export default function RoboAssistente() {
             ))}
             {enviando && (
               <div className="flex justify-start"><div data-robo-pensando className="rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-2 text-slate-400 flex items-center gap-1.5">
-                {PEDE_APRESENTACAO.test([...msgs].reverse().find((m) => m.role === "user")?.content || "") ? "Montando a apresentação" : "Consultando os dados"}<span className="robo-pensa">.</span><span className="robo-pensa robo-pensa2">.</span><span className="robo-pensa robo-pensa3">.</span>
+                {PEDE_APRESENTACAO.test([...msgs].reverse().find((m) => m.role === "user")?.content || "") ? "Montando a apresentação" : funcao === "marketing" ? "Cruzando dados e tendências" : "Consultando os dados"}<span className="robo-pensa">.</span><span className="robo-pensa robo-pensa2">.</span><span className="robo-pensa robo-pensa3">.</span>
               </div></div>
             )}
             <div ref={fim} />

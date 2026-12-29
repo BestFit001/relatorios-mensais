@@ -65,6 +65,21 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
     fetch("/api/gerar-cena-ia").then((r) => r.json()).then((s) => setAdaptadorOk(!!s.configurado)).catch(() => setAdaptadorOk(false));
   }, []);
 
+  // ideia vinda do robô de Marketing (cartão de post): preenche ideia, frase, legenda e formato uma única vez
+  useEffect(() => {
+    try {
+      const bruto = localStorage.getItem("ia_posts_preenchido");
+      if (!bruto) return;
+      localStorage.removeItem("ia_posts_preenchido");
+      const d = JSON.parse(bruto);
+      if (!d || typeof d !== "object" || !(Date.now() - Number(d.em) < 10 * 60000)) return;
+      setIdeia(String(d.ideia || "").slice(0, 1200)); setFrase(String(d.frase || "").slice(0, MAX_FRASE)); setLegenda(String(d.legenda || "").slice(0, 2200));
+      if (["feed", "quadrado", "vertical"].includes(d.formato)) setFormatoId(d.formato);
+      const skus = Array.isArray(d.produtos) ? d.produtos.map((x: any) => String(x).slice(0, 40)).filter(Boolean).slice(0, 4) : [];
+      setMsg({ tipo: "info", texto: "Ideia trazida pelo robô, já preenchida abaixo. Revise, anexe as fotos dos produtos" + (skus.length ? ` (${skus.join(", ")})` : "") + " e clique em gerar." });
+    } catch { /* sem ideia guardada */ }
+  }, []);
+
   const formato = formatoPorId(formatoId);
   const podeGerar = canva?.conectado || adaptadorOk;
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabase } from "../../../lib/supabase";
 import { carregarBanco } from "../../../lib/roboBanco";
-import { acessoTotal } from "../../../lib/perfis";
+import { acessoTotal, funcaoDe, robVeTudo } from "../../../lib/perfis";
 import { nomeDeExibicao } from "../../../lib/nomesBase";
 import { conversar, limparMensagens, promptDoSistema } from "../../../lib/roboIA";
 import { mensagemSemanal, type EscopoRobo } from "../../../lib/roboDados";
@@ -47,9 +47,12 @@ export async function POST(req: Request) {
   const { data: cfg } = await supabase.from("config_regras_tiny").select("campo, coluna").eq("campo", "robo_ia_ativo").maybeSingle();
   if (cfg && String(cfg.coluna) === "0") return resp({ erro: "O assistente está desligado no momento." }, 403);
 
-  const total = acessoTotal((usuario as any).perfil);
+  const perfil = String((usuario as any).perfil || "");
+  const total = acessoTotal(perfil);
+  const funcao = funcaoDe(perfil);
+  // Admin, Marketing e Consultivo enxergam o negócio todo; Analista (e os perfis antigos "geral" e "compras") só os canais vinculados ao e-mail
   let canais: string[] | null = null;
-  if (!total) {
+  if (!robVeTudo(perfil)) {
     const { data: map } = await supabase.from("home_responsaveis_canais").select("email, canal").ilike("email", email);
     canais = ((map as any[]) || []).map((m) => String(m.canal || "").trim()).filter(Boolean);
   }
@@ -58,6 +61,8 @@ export async function POST(req: Request) {
 
   try {
     if (corpo?.acao === "resumo") {
+      // a mensagem de parabéns da semana fala dos canais da própria pessoa: Marketing e Consultivo não têm canais próprios
+      if (funcao === "marketing" || funcao === "consultivo") return resp({ mensagem: null });
       const db = await carregarBanco();
       return resp({ mensagem: mensagemSemanal(db, escopo, nome) });
     }
@@ -70,8 +75,8 @@ export async function POST(req: Request) {
 
     const agora = new Date();
     const [db, logo] = await Promise.all([carregarBanco(), carregarLogo(req)]);
-    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora }), mensagens, contexto: { db, escopo, agora, logo } });
-    return resp({ resposta: r.texto, ...(r.arquivos.length ? { arquivos: r.arquivos } : {}) });
+    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora, funcao }), mensagens, contexto: { db, escopo, agora, logo, funcao } });
+    return resp({ resposta: r.texto, funcao, ...(r.arquivos.length ? { arquivos: r.arquivos } : {}), ...(r.posts.length ? { posts: r.posts } : {}), ...(r.semWeb ? { semWeb: true } : {}) });
   } catch (e: any) {
     // quem não é administrador recebe uma frase simples; o detalhe técnico (chave, saldo, modelo) fica para o administrador
     console.error("Erro em /api/robo:", String(e?.message || e).slice(0, 200));

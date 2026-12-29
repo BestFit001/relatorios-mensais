@@ -6,6 +6,8 @@ import { chaveCanal, diaSP } from "./ranking";
 import { agoraSP, addDias, hhmm, type Conclusao } from "./tarefas";
 import { comPrazoDe, type Adiamento } from "./tarefasVencidas";
 import { tarefasPendentes } from "./roboTarefas";
+import { criarCadastroMarcas, normSku } from "./quadro";
+import { chaveDaMarca } from "./vendasLinhas";
 
 export interface EscopoRobo { email: string; /** null = todos os canais */ canais: string[] | null }
 export interface BancoRobo extends BancoDash {
@@ -109,15 +111,46 @@ export function compararPeriodos(db: BancoRobo, escopo: EscopoRobo, antes: Perio
   };
 }
 
-/** Itens que mais venderam no período (por faturamento). */
-export function topProdutosPeriodo(db: BancoRobo, escopo: EscopoRobo, p: Periodo, canal?: string, topN = 10) {
+/** Itens que mais venderam no período, por faturamento (padrão) ou por unidades; opcionalmente só de uma marca. Cada item traz a marca do cadastro. */
+export function topProdutosPeriodo(db: BancoRobo, escopo: EscopoRobo, p: Periodo, canal?: string, topN = 10, ordenarPor: "faturamento" | "unidades" = "faturamento", marca?: string) {
   const lista = canaisVisiveis(resumoBruto(db, p, 2000), escopo, canal);
-  const m = new Map<string, { sku: string; produto: string; unidades: number; faturamento: number }>();
+  const { marcaDe } = criarCadastroMarcas(db as any);
+  const alvo = marca ? chaveDaMarca(marca) : null;
+  const m = new Map<string, { sku: string; produto: string; marca: string; unidades: number; faturamento: number }>();
   lista.forEach((r) => r.topProdutos.forEach((t) => {
-    const k = String(t.sku).trim().toLowerCase(); const x = m.get(k) || { sku: String(t.sku), produto: String(t.produto || "").slice(0, 80), unidades: 0, faturamento: 0 };
+    const k = String(t.sku).trim().toLowerCase(); const x = m.get(k) || { sku: String(t.sku), produto: String(t.produto || "").slice(0, 80), marca: marcaDe(normSku(t.sku)), unidades: 0, faturamento: 0 };
     x.unidades += t.qtd; x.faturamento += t.faturamento; m.set(k, x);
   }));
-  return { periodo: p, itens: Array.from(m.values()).map((x) => ({ ...x, faturamento: arred(x.faturamento) })).sort((a, b) => b.faturamento - a.faturamento).slice(0, topN) };
+  const itens = Array.from(m.values()).filter((x) => !alvo || chaveDaMarca(x.marca) === alvo).map((x) => ({ ...x, faturamento: arred(x.faturamento) }));
+  itens.sort((a, b) => (ordenarPor === "unidades" ? b.unidades - a.unidades || b.faturamento - a.faturamento : b.faturamento - a.faturamento));
+  return { periodo: p, ordenadoPor: ordenarPor, ...(marca ? { marca } : {}), itens: itens.slice(0, topN) };
+}
+
+export interface LinhaMarca { marca: string; unidades: number; faturamento: number; participacaoPct: number | null; skusVendidos: number; itemLider: { sku: string; produto: string; unidades: number } | null }
+/** Marcas que mais venderam no período (unidades e faturamento), somando os SKUs pelo cadastro de custos. */
+export function rankingMarcasPeriodo(db: BancoRobo, escopo: EscopoRobo, p: Periodo, canal?: string, topN = 10, ordenarPor: "faturamento" | "unidades" = "faturamento") {
+  const lista = canaisVisiveis(resumoBruto(db, p, 100000), escopo, canal);
+  const { marcaDe } = criarCadastroMarcas(db as any);
+  const porSku = new Map<string, { sku: string; produto: string; marca: string; unidades: number; faturamento: number }>();
+  lista.forEach((r) => r.topProdutos.forEach((t) => {
+    const k = normSku(t.sku); if (!k) return;
+    const x = porSku.get(k) || { sku: String(t.sku), produto: String(t.produto || "").slice(0, 80), marca: marcaDe(k), unidades: 0, faturamento: 0 };
+    x.unidades += t.qtd; x.faturamento += t.faturamento; porSku.set(k, x);
+  }));
+  const marcas = new Map<string, LinhaMarca & { _melhor: number }>();
+  let totalFat = 0, totalUn = 0;
+  for (const x of porSku.values()) {
+    totalFat += x.faturamento; totalUn += x.unidades;
+    const m = marcas.get(x.marca) || { marca: x.marca, unidades: 0, faturamento: 0, participacaoPct: null, skusVendidos: 0, itemLider: null, _melhor: -1 };
+    m.unidades += x.unidades; m.faturamento += x.faturamento; m.skusVendidos++;
+    const forca = ordenarPor === "unidades" ? x.unidades : x.faturamento;
+    if (forca > m._melhor) { m._melhor = forca; m.itemLider = { sku: x.sku, produto: x.produto, unidades: x.unidades }; }
+    marcas.set(x.marca, m);
+  }
+  const base = ordenarPor === "unidades" ? totalUn : totalFat;
+  const ordenadas = Array.from(marcas.values()).map(({ _melhor, ...m }) => ({ ...m, faturamento: arred(m.faturamento), participacaoPct: base > 0 ? arred(((ordenarPor === "unidades" ? m.unidades : m.faturamento) / base) * 100, 1) : null }))
+    .sort((a, b) => (ordenarPor === "unidades" ? b.unidades - a.unidades : b.faturamento - a.faturamento));
+  return { periodo: p, ordenadoPor: ordenarPor, totalUnidades: totalUn, totalFaturamento: arred(totalFat), marcas: ordenadas.slice(0, topN) };
 }
 
 // ---------------------------------------------------------------- produtividade (só da própria pessoa)
