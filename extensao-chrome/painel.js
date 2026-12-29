@@ -277,9 +277,25 @@
     for (const p of resp.posts || []) cartaoAcao(p, "enviar_post", p, p.titulo, `${p.tipo} · ${p.formato}\nIdeia: ${p.ideia}${p.legenda ? "\nLegenda: " + p.legenda.slice(0, 200) : ""}`, "Enviar post ao Hub");
   }
 
+  // pedido por chat ("confira quantos anúncios estão sem vídeo") com a lista de anúncios do ML aberta: faz a varredura em vez de perguntar à IA
+  const PEDIDO_SEM_VIDEO = /(sem|falta|quantos|contar|conte|confer\w*|confira|levant\w*).*v[ií]deo|v[ií]deo.*(sem|falta)/i;
+  async function pedidoDeVarredura(texto) {
+    if (!PEDIDO_SEM_VIDEO.test(texto) || !abaDaLista()) return false;
+    addMsg("eu", texto); $("pergunta").value = "";
+    if (varrendo) { addMsg("robo", "A contagem já está rodando: acompanhe no bloco \"Contar anúncios sem vídeo\"."); return true; }
+    let tem = false;
+    try { tem = await chrome.permissions.contains({ origins: ORIGENS_TODAS }); } catch { tem = false; }
+    if (!tem) { addMsg("robo falha", "Para ler a lista de anúncios, clique em \"Permitir leitura das abas\" no topo do painel e peça de novo."); return true; }
+    addMsg("robo", "Vou passar as páginas da lista do Mercado Livre e contar os anúncios sem vídeo. Só leio e clico em \"Seguinte\", com pausas, e não altero nada. Dá para parar no botão Parar.");
+    await atualizarVarredura(); $("secao-varredura").scrollIntoView({ block: "start" });
+    iniciarVarredura();
+    return true;
+  }
+
   async function enviar(texto) {
     texto = String(texto || "").trim();
     if (!texto || ocupado) return;
+    if (await pedidoDeVarredura(texto)) return;
     ocupado = true; $("enviar").disabled = true;
     addMsg("eu", texto);
     $("pergunta").value = "";
