@@ -44,6 +44,14 @@ function passouDoLimite(email: string): boolean {
   return false;
 }
 
+async function carregarLogo(req: Request): Promise<string | undefined> {
+  try {
+    const r = await fetch(new URL("/bestfit-logo.png", req.url), { cache: "force-cache" });
+    if (r.ok && (r.headers.get("content-type") || "").startsWith("image/")) return "data:image/png;base64," + Buffer.from(await r.arrayBuffer()).toString("base64");
+  } catch { /* segue sem o logo */ }
+  return undefined;
+}
+
 const resp = (corpo: any, status = 200) => NextResponse.json(corpo, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function POST(req: Request) {
@@ -80,9 +88,9 @@ export async function POST(req: Request) {
     if (passouDoLimite(email)) return resp({ erro: "Você fez muitas perguntas seguidas. Espere alguns minutos e tente de novo." }, 429);
 
     const agora = new Date();
-    const db = await carregarBanco();
-    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora }), mensagens, contexto: { db, escopo, agora } });
-    return resp({ resposta: r.texto });
+    const [db, logo] = await Promise.all([carregarBanco(), carregarLogo(req)]);
+    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora }), mensagens, contexto: { db, escopo, agora, logo } });
+    return resp({ resposta: r.texto, ...(r.arquivos.length ? { arquivos: r.arquivos } : {}) });
   } catch (e: any) {
     // quem não é administrador recebe uma frase simples; o detalhe técnico (chave, saldo, modelo) fica para o administrador
     console.error("Erro em /api/robo:", String(e?.message || e).slice(0, 200));
