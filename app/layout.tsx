@@ -10,6 +10,7 @@ import AlertaTarefasGlobal from "./components/AlertaTarefasGlobal";
 import BloqueioTarefaVencida from "./components/BloqueioTarefaVencida";
 import RoboTarefas from "./components/RoboTarefas";
 import RoboAssistente from "./components/RoboAssistente";
+import RoboQuadro from "./components/RoboQuadro";
 import AvisoConstrucao from "./components/AvisoConstrucao";
 import AvisoNovosCadastros from "./components/AvisoNovosCadastros";
 import BaixarPlanilhaGlobal from "./components/BaixarPlanilhaGlobal";
@@ -49,6 +50,7 @@ export default function RootLayout({
         <BloqueioTarefaVencida />
         <RoboTarefas />
         <RoboAssistente />
+        <RoboQuadro />
         <AvisoNovosCadastros />
         <BaixarPlanilhaGlobal />
       </body>

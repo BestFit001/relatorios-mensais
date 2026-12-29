@@ -27,7 +27,7 @@ const lerEmail = (): string => {
   try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; }
 };
 
-const CORES = {
+export const CORES = {
   feliz: { corpo: "#06b6d4", brilho: "#a5f3fc", olho: "#ecfeff", rotulo: "Lembrete" },
   pensativo: { corpo: "#8b5cf6", brilho: "#ddd6fe", olho: "#f5f3ff", rotulo: "Lembrete" },
 } as const;

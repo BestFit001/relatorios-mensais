@@ -13,14 +13,14 @@ import { EVENTO_PEDIR_ATUALIZACAO, EVENTO_SESSAO_ATUALIZADA } from "@/lib/sessao
 import Avatar from "./Avatar";
 import { abrirEscolhaDeAvatar } from "./EscolherAvatar";
 import {
-  BarChart3, CalendarDays, ChevronDown, Circle, Compass, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
-  Lightbulb, RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
+  BarChart3, CalendarDays, ChevronDown, Circle, Home, LayoutDashboard, LogOut, Megaphone, Moon, PanelLeftClose, PanelLeftOpen,
+  Lightbulb, Presentation, RefreshCw, Settings, ShoppingCart, Sun, Tag, Truck, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 
 /** Ícone de cada seção do menu (o texto vem de lib/rotasMenu.ts). */
 const ICONES_SECAO: Record<string, LucideIcon> = {
   Dashboard: LayoutDashboard, Relatórios: BarChart3, Promoções: Tag, Ferramentas: Wrench, Expedição: Truck,
-  Marketing: Megaphone, Financeiro: Wallet, Compras: ShoppingCart, Gestão: CalendarDays, Configurações: Settings,
+  Marketing: Megaphone, Financeiro: Wallet, Compras: ShoppingCart, Gestão: CalendarDays, "Informações gerenciais": Presentation, Configurações: Settings,
 };
 
 /** Sub-abas da Agenda no menu: "Painel geral" (só o Admin Geral) + uma por agenda que a pessoa pode abrir. */
@@ -261,14 +261,6 @@ export default function Navbar() {
             <button onClick={toggleSidebar} className="hub-item" title="Expandir menu" aria-label="Expandir menu" style={{ marginBottom: 4 }}><PanelLeftOpen size={18} /></button>
           )}
 
-          {/* ÁREA DO GESTOR: 1ª aba do menu, só para administradores (acesso total) */}
-          {acessoTotal(perfilUsuario) && (
-            <Link href="/area-gestor" title="Área do gestor" className="hub-item" data-ativo={pathname === "/area-gestor"} data-menu-area-gestor>
-              <Compass size={18} />
-              {sidebarAberta && <span className="hub-rotulo">Área do gestor</span>}
-            </Link>
-          )}
-
           {/* INÍCIO (tela principal: canais, notificações e tarefas) — liberado para todos os usuários logados */}
           <Link href="/inicio" title="Início" className="hub-item" data-ativo={pathname === "/inicio"}>
             <Home size={18} />
@@ -277,7 +269,7 @@ export default function Navbar() {
 
           {/* SEÇÕES (geradas a partir de lib/rotasMenu.ts: mesma lista do Painel Admin) */}
           {SECOES_MENU.map((secao) => {
-            const visiveis = secao.rotas.filter((r) => !r.oculta && temPermissao(r.id));
+            const visiveis = secao.rotas.filter((r) => !r.oculta && (r.somenteAdmin ? acessoTotal(perfilUsuario) : temPermissao(r.id)));
             if (visiveis.length === 0) return null;
             const ativa = secao.rotas.some((r) => !r.oculta && (r.id === "/" ? pathname === "/" : pathname === r.id || (!!r.porCanal && !!pathname?.startsWith(r.id + "/"))));
             const Icone = ICONES_SECAO[secao.titulo] || Circle;
@@ -324,7 +316,7 @@ export default function Navbar() {
                         )}
                       </div>
                     ) : (
-                      <Link key={r.id} href={r.id} className="hub-subitem" data-ativo={pathname === r.id}>
+                      <Link key={r.id} href={r.id} className="hub-subitem" data-ativo={pathname === r.id} data-menu-area-gestor={r.id === "/area-gestor" ? "" : undefined}>
                         {r.prefixo ? `${r.prefixo} ` : ""}{r.rotulo || r.nome}
                       </Link>
                     ))}

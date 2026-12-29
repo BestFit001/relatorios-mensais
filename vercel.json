@@ -1,6 +1,10 @@
 {
   "crons": [
     {
+      "path": "/api/cron/quadro",
+      "schedule": "10 13 * * *"
+    },
+    {
       "path": "/api/cron/daily-scraper",
       "schedule": "0 9 * * *"
     },

@@ -18,10 +18,12 @@ export interface RotaMenu {
   porAgenda?: boolean;
   /** nome do 1º item do grupo, que abre a própria rota (padrão: "Análise global") */
   primeiroItem?: string;
+  /** true = só administradores (acesso total) veem e abrem; não é uma permissão marcada no Painel Admin (ex.: Área do gestor) */
+  somenteAdmin?: boolean;
 }
 export interface SecaoMenu { titulo: string; icone: string; /** false = a aba fica solta no menu, sem submenu */ submenu: boolean; rotas: RotaMenu[] }
 
-/** A Área do gestor (/area-gestor) é a 1ª aba do menu e só abre para administradores (perfis de acesso total); não é uma permissão que se marca no Painel Admin. */
+/** A Área do gestor (/area-gestor) é a 1ª sub-aba de Gestão e só abre para administradores (perfis de acesso total); não é uma permissão que se marca no Painel Admin. */
 export const ROTA_AREA_GESTOR: RotaMenu = { id: "/area-gestor", nome: "Área do gestor" };
 
 /** O Início (/inicio) aparece para qualquer usuário logado; não depende de permissão. */
@@ -76,7 +78,13 @@ export const SECOES_MENU: SecaoMenu[] = [
     { id: "/checagem-cancelados", nome: "Checagem de Cancelados" },
   ] },
   { titulo: "Compras", icone: "🛒", submenu: false, rotas: [{ id: "/compras", nome: "Compras" }] },
+  { titulo: "Informações gerenciais", icone: "📌", submenu: true, rotas: [
+    { id: "/informacoes/quadro", nome: "Quadro" },
+    { id: "/informacoes/calendarios", nome: "Calendários" },
+    { id: "/informacoes/sazonalidades", nome: "Sazonalidades" },
+  ] },
   { titulo: "Gestão", icone: "📅", submenu: true, rotas: [
+    { id: ROTA_AREA_GESTOR.id, nome: ROTA_AREA_GESTOR.nome, somenteAdmin: true },
     { id: "/agenda", nome: "Agenda", porAgenda: true },
     { id: "/kpi", nome: "KPIs e variável" },
   ] },
@@ -99,7 +107,7 @@ export function secaoDoCaminho(caminho: string): string | null {
 
 /** Todas as rotas que dependem de permissão, com o nome completo ("Relatórios › Curva ABC"). */
 export const ROTAS_DISPONIVEIS: RotaMenu[] = SECOES_MENU.flatMap((s) =>
-  s.rotas.map((r) => ({ id: r.id, nome: s.submenu ? `${s.titulo} › ${r.nome}` : r.nome }))
+  s.rotas.filter((r) => !r.somenteAdmin).map((r) => ({ id: r.id, nome: s.submenu ? `${s.titulo} › ${r.nome}` : r.nome }))
 );
 
 /** Nome de uma rota gravada nas permissões; caminhos que não existem mais viram "<caminho> (acesso antigo)". */

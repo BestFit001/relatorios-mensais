@@ -15,7 +15,7 @@ function GradePermissoes({ selecionadas, onToggle, compacto = false, ocultas = [
   const soltas = SECOES_MENU.filter((s) => !s.submenu).flatMap((s) => s.rotas).filter((r) => !ocultas.includes(r.id));
   const grupos = [
     { titulo: "Geral", itens: soltas },
-    ...SECOES_MENU.filter((s) => s.submenu).map((s) => ({ titulo: s.titulo, itens: s.rotas.filter((r) => !ocultas.includes(r.id)) })).filter((g) => g.itens.length > 0),
+    ...SECOES_MENU.filter((s) => s.submenu).map((s) => ({ titulo: s.titulo, itens: s.rotas.filter((r) => !ocultas.includes(r.id) && !r.somenteAdmin) })).filter((g) => g.itens.length > 0),
   ];
   const conhecidas = new Set<string>([ROTA_INICIO.id, ...ROTAS_DISPONIVEIS.map((r) => r.id)]);
   const antigas = selecionadas.filter((id) => !conhecidas.has(id) && !ocultas.includes(id));   // acessos gravados no passado que não existem mais
@@ -86,7 +86,7 @@ function ConfigAbasConstrucao() {
     setSalvando(null);
   };
 
-  const grupos = SECOES_MENU.map((s) => ({ titulo: s.titulo, itens: s.rotas.filter((r) => r.id !== "/admin" && r.id !== "/analise-mercado") })).filter((g) => g.itens.length > 0);
+  const grupos = SECOES_MENU.map((s) => ({ titulo: s.titulo, itens: s.rotas.filter((r) => r.id !== "/admin" && r.id !== "/analise-mercado" && !r.somenteAdmin) })).filter((g) => g.itens.length > 0);
   return (
     <div data-config-construcao>
       {erro && <p className="text-xs text-rose-300 mb-3">{erro}</p>}
