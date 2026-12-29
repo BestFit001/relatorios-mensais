@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { mesmaOrigem } from "../../../lib/concorrentes/servidor";
 import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/iaProvedores";
+import { textoDoTreino } from "../../../lib/mktTreinoServidor";
 import { lerAnalise, lerLegenda, pedidoAnaliseInspiracao, pedidoLegenda } from "../../../lib/iaPosts";
 
 export const runtime = "nodejs";
@@ -42,7 +43,7 @@ export async function POST(req: Request) {
     const resumoEstilo = String(corpo?.resumoEstilo || "").slice(0, 400);
     const imagens = (Array.isArray(corpo?.imagens) ? corpo.imagens : []).slice(0, 2).map((i: any) => lerImagem(i, MAX_B64_PRODUTO)).filter(Boolean) as { base64: string; mimeType: string }[];
     if (!ideia.trim() && !frase.trim() && imagens.length === 0) return NextResponse.json({ erro: "descreva a ideia ou envie uma foto para a IA escrever a legenda" }, { status: 400 });
-    const res = await gerarTexto(provedores, pedidoLegenda({ ideia, frase, resumoEstilo }), { json: true, maxTokens: 2000, prazoFinal: Date.now() + 40_000, imagens, aceitar: (t) => lerLegenda(t) !== null });
+    const res = await gerarTexto(provedores, pedidoLegenda({ ideia, frase, resumoEstilo, treino: await textoDoTreino({ so: "texto", exemplos: 5, evitar: 4, limite: 4500 }) }), { json: true, maxTokens: 2000, prazoFinal: Date.now() + 40_000, imagens, aceitar: (t) => lerLegenda(t) !== null });
     const legenda = res.texto ? lerLegenda(res.texto) : null;
     if (!legenda) return NextResponse.json({ erro: "Não consegui escrever a legenda: " + (resumirFalhas(res.falhas) || "sem resposta da IA") }, { status: 502 });
     return NextResponse.json({ legenda }, { headers: { "Cache-Control": "no-store" } });

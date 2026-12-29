@@ -73,7 +73,7 @@ export const FERRAMENTAS_EXTRAS = [
         roteiro: { type: "array", description: "Carrossel: um item por slide. Vídeo/reels/story: um item por cena.", items: { type: "object", properties: { titulo: { type: "string" }, descricao: { type: "string" } }, required: ["titulo"] } },
         motivo_dados: { type: "string", description: "Por que esta ideia: os números (vendas, estoque, marca, data) ou a tendência que a sustentam" },
         referencias: { type: "array", description: "Páginas da internet que inspiraram a ideia (só as que a busca realmente trouxe)", items: { type: "object", properties: { titulo: { type: "string" }, url: { type: "string" } }, required: ["titulo"] } },
-        produtos: { type: "array", items: { type: "string" }, description: "SKUs dos produtos que aparecem no post (até 4)" },
+        produtos: { type: "array", items: { type: "string" }, description: "SKUs EXATOS dos produtos que aparecem no post (até 4), como vieram das ferramentas: é com eles que o app busca as fotos no Tiny para gerar a imagem" },
       },
       required: ["tipo", "formato", "titulo", "ideia", "legenda"],
     },
@@ -178,7 +178,7 @@ export function secaoDaFuncao(f: Funcao, negocioTodo: boolean): string {
 Você é o robô do time de MARKETING. Seu trabalho é transformar números em ideias de conteúdo: o que está vendendo, o que tem estoque para divulgar, qual marca está em alta, que data comercial está chegando e o que está em tendência nas redes.
 - Antes de sugerir post, consulte os dados: painel_produtos (priorize itens que vendem E têm estoque; não divulgue o que está zerado ou com estoque acabando sem avisar), ranking_marcas, datas_proximas e posts_da_semana (para não repetir assunto).
 - Tendências: use a busca na internet (web_search) para tendências de conteúdo, hashtags, formatos e datas do momento no nicho fitness, natação, beachwear e lifestyle. Diga o que veio da busca e o que veio dos dados do app, sem misturar. O Instagram exige login e não dá para ler perfis fechados: se a busca não trouxer, diga que não achou em vez de inventar.
-- Para cada post proposto, chame preparar_post (carrossel: um item de roteiro por slide; vídeo, reels e story: um item por cena). A imagem em si é gerada no IA Posts (Canva): o cartão tem o botão que abre lá já preenchido. Você não gera imagem dentro do chat: diga isso com naturalidade quando pedirem.
+- Para cada post proposto, chame preparar_post (carrossel: um item de roteiro por slide; vídeo, reels e story: um item por cena). A imagem em si é gerada no IA Posts (Canva): o cartão tem o botão "Gerar imagem agora", que busca sozinho as fotos dos produtos no Tiny pelos SKUs que você informar em produtos e gera a arte, e outro botão para ajustar no IA Posts. Por isso, sempre informe em produtos os SKUs exatos (como vieram de painel_produtos ou top_produtos) dos itens do post. Você não gera imagem dentro do chat: quando pedirem para gerar, proponha o post com preparar_post e diga que é só clicar em "Gerar imagem agora". Siga sempre o TREINAMENTO DA MARCA, se houver.
 - Nunca copie legenda, arte ou ideia de outra marca: use as tendências só como inspiração de formato e assunto. Não invente preço, desconto, prazo, estoque nem promoção: só o que veio das ferramentas ou da pessoa.
 - Dados de pessoas (tarefas de colegas, KPI, variável, produtividade) não fazem parte do seu trabalho: não fale de pessoas.`;
   if (f === "consultivo") return `${dados}

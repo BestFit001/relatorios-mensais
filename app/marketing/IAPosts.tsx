@@ -9,7 +9,7 @@ import { dataDoDiaNaSemana, DIAS_SEMANA_MKT, type SemanaTipo } from "../../lib/m
 import { FORMATOS_POST, MAX_FRASE, MAX_PRODUTOS_POST, formatoPorId, modoLegenda, montarPromptPost, type FormatoPost } from "../../lib/iaPosts";
 
 interface Imagem { base64: string; mime: string; url: string; nome: string }
-interface Resultado { id: number; url: string; blob: Blob; legenda: string; semLegenda: boolean; prompt: string; formato: FormatoPost; aviso?: string; enviado?: string }
+interface Resultado { id: number; url: string; blob: Blob; legenda: string; semLegenda: boolean; prompt: string; formato: FormatoPost; aviso?: string; enviado?: string; ideia?: string; treino?: "aprovado" | "evitar" }
 
 const campo = "w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white outline-none";
 const rotulo = "block text-[10px] font-bold text-slate-400 uppercase mb-1";
@@ -59,11 +59,23 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [destino, setDestino] = useState<{ tabela: "marketing_postagens" | "marketing_ideias"; dia: string; semana: SemanaTipo }>({ tabela: "marketing_postagens", dia: "Segunda", semana: "atual" });
   const proximoId = useRef(1);
+  const [padroesImagem, setPadroesImagem] = useState("");   // padrões de imagem da marca (aba Treinamento): entram no pedido de imagem
+  const [buscaTiny, setBuscaTiny] = useState("");
+  const [adaptadorCarregado, setAdaptadorCarregado] = useState(false);
+  const [pendenteTiny, setPendenteTiny] = useState<{ skus: string[]; auto: boolean } | null>(null);   // vindo do robô: buscar as fotos no Tiny (e gerar)
+  const [autoGerar, setAutoGerar] = useState(false);
+  const [parecerAberto, setParecerAberto] = useState<{ id: number; tipo: "aprovado" | "evitar"; nota: string } | null>(null);
 
   useEffect(() => {
     fetch("/api/canva/status").then((r) => r.json()).then((s) => setCanva({ chaves: !!s.chaves, conectado: !!s.conectado, mensagem: String(s.mensagem || "") })).catch(() => setCanva({ chaves: false, conectado: false, mensagem: "Não consegui consultar o Canva." }));
-    fetch("/api/gerar-cena-ia").then((r) => r.json()).then((s) => setAdaptadorOk(!!s.configurado)).catch(() => setAdaptadorOk(false));
+    fetch("/api/gerar-cena-ia").then((r) => r.json()).then((s) => setAdaptadorOk(!!s.configurado)).catch(() => setAdaptadorOk(false)).finally(() => setAdaptadorCarregado(true));
   }, []);
+
+  // padrões de imagem do treinamento da marca (só Marketing e Admin leem; para os demais a resposta é recusada e fica sem padrão)
+  useEffect(() => {
+    if (!emailUsuario) return;
+    fetch(`/api/mkt-treino?email=${encodeURIComponent(emailUsuario)}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setPadroesImagem(String(j.blocoImagem || "")); }).catch(() => { /* sem treinamento */ });
+  }, [emailUsuario]);
 
   // ideia vinda do robô de Marketing (cartão de post): preenche ideia, frase, legenda e formato uma única vez
   useEffect(() => {
@@ -76,7 +88,12 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
       setIdeia(String(d.ideia || "").slice(0, 1200)); setFrase(String(d.frase || "").slice(0, MAX_FRASE)); setLegenda(String(d.legenda || "").slice(0, 2200));
       if (["feed", "quadrado", "vertical"].includes(d.formato)) setFormatoId(d.formato);
       const skus = Array.isArray(d.produtos) ? d.produtos.map((x: any) => String(x).slice(0, 40)).filter(Boolean).slice(0, 4) : [];
-      setMsg({ tipo: "info", texto: "Ideia trazida pelo robô, já preenchida abaixo. Revise, anexe as fotos dos produtos" + (skus.length ? ` (${skus.join(", ")})` : "") + " e clique em gerar." });
+      if (skus.length) {
+        setPendenteTiny({ skus, auto: d.autogerar === true });
+        setMsg({ tipo: "info", texto: `Ideia trazida pelo robô. Buscando as fotos no Tiny (${skus.join(", ")})…` });
+      } else {
+        setMsg({ tipo: "info", texto: "Ideia trazida pelo robô, já preenchida abaixo. O post não trouxe SKUs: busque as fotos no Tiny (campo abaixo) ou anexe as suas e clique em gerar." });
+      }
     } catch { /* sem ideia guardada */ }
   }, []);
 
@@ -90,6 +107,58 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
     try { setInspiracao(await reduzir(arq, 1280, 2_800_000, arq.name)); setEstilo(""); setResumo(""); setMsg(null); }
     catch (err: any) { setMsg({ tipo: "erro", texto: "Não consegui abrir a imagem: " + (err?.message || err) }); }
   }
+
+  /** Busca no Tiny as fotos dos produtos (por SKU ou nome) e coloca na lista de fotos de referência. Devolve quantas entraram. */
+  async function buscarFotosTiny(skus: string[], busca: string, porSku: number): Promise<number> {
+    const j = await postarJson("/api/tiny-fotos-produto", { email: emailUsuario, skus, busca, porSku });
+    const livres = MAX_PRODUTOS_POST - produtos.length;
+    const novas: Imagem[] = [];
+    for (const f of (j.fotos || []).slice(0, Math.max(0, livres))) {
+      const bin = atob(f.base64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      novas.push(await reduzir(new Blob([bytes], { type: f.mime }), 1280, 1_000_000, `${f.sku || f.termo} (Tiny)`));
+    }
+    if (novas.length) setProdutos((l) => [...l, ...novas].slice(0, MAX_PRODUTOS_POST));
+    const sem: string[] = j.semFoto || [];
+    if (sem.length) setMsg({ tipo: "info", texto: `Sem foto no Tiny para: ${sem.join(", ")}. Anexe a foto desse produto manualmente.` });
+    else if (j.avisos?.length) setMsg({ tipo: "info", texto: String(j.avisos[0]) });
+    return novas.length;
+  }
+
+  async function botaoBuscarTiny() {
+    const termo = buscaTiny.trim();
+    if (!termo) { setMsg({ tipo: "erro", texto: "Digite o SKU ou parte do nome do produto." }); return; }
+    if (produtos.length >= MAX_PRODUTOS_POST) { setMsg({ tipo: "info", texto: `Máximo de ${MAX_PRODUTOS_POST} fotos de produto. Remova alguma para buscar outra.` }); return; }
+    setMsg(null); setOcupado("Buscando as fotos no Tiny…");
+    try {
+      const ehSku = /^[A-Za-z0-9._-]{3,30}$/.test(termo) && /\d/.test(termo);
+      const n = await buscarFotosTiny(ehSku ? [termo] : [], ehSku ? "" : termo, 3);
+      if (n) setMsg({ tipo: "ok", texto: `${n} foto(s) do Tiny adicionada(s). Remova as que não quiser (✕).` });
+      else setMsg((m) => m ?? { tipo: "erro", texto: "Não achei fotos desse produto no Tiny." });
+    } catch (err: any) { setMsg({ tipo: "erro", texto: String(err?.message || err) }); }
+    setOcupado("");
+  }
+
+  // vindo do robô: busca as fotos dos SKUs no Tiny; se foi o botão "Gerar imagem agora", gera em seguida
+  useEffect(() => {
+    if (!pendenteTiny || !emailUsuario) return;
+    const { skus, auto } = pendenteTiny; setPendenteTiny(null);
+    (async () => {
+      setOcupado("Buscando as fotos no Tiny…");
+      try {
+        const n = await buscarFotosTiny(skus, "", 2);
+        if (n) { setMsg({ tipo: "ok", texto: auto ? "Fotos do Tiny prontas. Gerando a imagem…" : "Fotos do Tiny adicionadas. Revise a ideia e clique em gerar." }); if (auto) setAutoGerar(true); }
+        else setMsg((m) => m ?? { tipo: "erro", texto: "Não achei fotos desses produtos no Tiny. Anexe as fotos manualmente e clique em gerar." });
+      } catch (err: any) { setMsg({ tipo: "erro", texto: String(err?.message || err) + " Você pode anexar as fotos manualmente." }); }
+      setOcupado("");
+    })();
+  }, [pendenteTiny, emailUsuario]);
+
+  // gera sozinho quando o robô pediu e as fotos já chegaram
+  useEffect(() => {
+    if (!autoGerar || ocupado || produtos.length === 0 || canva === null || !adaptadorCarregado) return;
+    setAutoGerar(false);
+    gerar();
+  }, [autoGerar, ocupado, produtos.length, canva, adaptadorCarregado]);
 
   async function escolherProdutos(e: React.ChangeEvent<HTMLInputElement>) {
     const arqs = Array.from(e.target.files || []).filter((a) => /^image\/(jpeg|png|webp)$/.test(a.type)); e.target.value = "";
@@ -162,11 +231,27 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
         try { legendaFinal = (await postarJson("/api/ia-posts", { acao: "legenda", ideia, frase, resumoEstilo: resumo, imagens: produtos.slice(0, 2).map((p) => ({ base64: p.base64, mime: p.mime })) })).legenda; }
         catch (e: any) { aviso = "A legenda não foi escrita: " + (e?.message || e) + ". Escreva abaixo ou gere de novo."; }
       }
-      const prompt = montarPromptPost({ estilo: direcao, ideia, frase, qtdProdutos: produtos.length, formato: f });
+      const prompt = montarPromptPost({ estilo: direcao, ideia, frase, qtdProdutos: produtos.length, formato: f, padroes: padroesImagem });
       const blob = await imagemDaIA(prompt, f);
-      setResultados((l) => [{ id: proximoId.current++, url: URL.createObjectURL(blob), blob, legenda: legendaFinal, semLegenda: modo === "sem", prompt, formato: f, aviso }, ...l]);
+      setResultados((l) => [{ id: proximoId.current++, url: URL.createObjectURL(blob), blob, legenda: legendaFinal, semLegenda: modo === "sem", prompt, formato: f, aviso, ideia }, ...l]);
       setMsg({ tipo: "ok", texto: "Imagem gerada. Confira abaixo, ajuste a legenda e envie para as postagens." });
     } catch (err: any) { setMsg({ tipo: "erro", texto: String(err?.message || err) }); }
+    setOcupado("");
+  }
+
+  /** Guarda a imagem (e a legenda) na biblioteca de treinamento como aprovada, ou como "evitar" com o motivo. */
+  async function darParecer(r: Resultado, parecer: "aprovado" | "evitar", nota: string) {
+    setOcupado(parecer === "aprovado" ? "Guardando no treinamento da IA…" : "Registrando para a IA evitar…");
+    try {
+      const caminho = `treino/ia_${Date.now()}_${Math.random().toString(36).substring(2)}.jpg`;
+      const { error: up } = await supabase.storage.from("anexos").upload(caminho, r.blob, { upsert: true, contentType: "image/jpeg" });
+      if (up) throw up;
+      const hashtags = (r.legenda.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1));
+      const j = await postarJson("/api/mkt-treino", { email: emailUsuario, acao: "adicionar", item: { tipo: "post", parecer, titulo: (r.ideia || "Post do IA Posts").slice(0, 80), texto: r.semLegenda ? "" : r.legenda, hashtags, formato: r.formato.id, nota, caminho } });
+      setResultados((l) => l.map((x) => (x.id === r.id ? { ...x, treino: parecer } : x)));
+      setParecerAberto(null);
+      setMsg({ tipo: "ok", texto: parecer === "aprovado" ? "Guardado no treinamento: a IA vai usar este post como exemplo." + (j.estiloLido ? "" : " (O estilo da imagem não pôde ser lido agora; o texto e o seu comentário valem.)") : "Registrado: a IA vai evitar repetir este tipo de post." });
+    } catch (err: any) { setMsg({ tipo: "erro", texto: "Não consegui guardar no treinamento: " + (err?.message || err) }); }
     setOcupado("");
   }
 
@@ -234,6 +319,12 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
           <label className={rotulo}>2 · Fotos dos seus produtos (até {MAX_PRODUTOS_POST})</label>
           <input data-ia-produtos type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={escolherProdutos}
             className="w-full bg-slate-950 border border-slate-700 file:border-0 file:bg-purple-600 file:text-white file:text-xs file:font-bold file:py-2 file:px-4 file:rounded-lg file:mr-3 file:cursor-pointer rounded-xl p-1.5 text-xs text-slate-300 cursor-pointer" />
+          <div className="flex gap-2 flex-wrap items-center" data-ia-tiny>
+            <input data-ia-tiny-busca value={buscaTiny} onChange={(e) => setBuscaTiny(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") botaoBuscarTiny(); }}
+              placeholder="Ou busque no Tiny: SKU ou nome do produto" className={campo + " flex-1 min-w-[200px] !p-2.5"} />
+            <button data-ia-tiny-buscar type="button" onClick={botaoBuscarTiny} disabled={!!ocupado}
+              className="px-3 py-2.5 rounded-lg text-xs font-bold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer disabled:opacity-50">Buscar fotos no Tiny</button>
+          </div>
           {produtos.length > 0 && (
             <div className="flex gap-2 flex-wrap" data-ia-produtos-lista>
               {produtos.map((p, i) => (
@@ -306,6 +397,25 @@ export default function IAPosts({ emailUsuario }: { emailUsuario: string }) {
                 <button type="button" onClick={() => baixar(r)} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer">⬇ Baixar</button>
                 <button type="button" onClick={gerar} disabled={!!ocupado} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white cursor-pointer disabled:opacity-50" title="Gera outra imagem com os mesmos dados (usa créditos)">🔁 Gerar outra</button>
                 <button type="button" onClick={() => setResultados((l) => l.filter((x) => x.id !== r.id))} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-900 text-slate-300 cursor-pointer">Descartar</button>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2" data-ia-treino>
+                <p className={rotulo + " mb-0"}>Ensinar a IA</p>
+                {r.treino ? <p data-ia-treino-ok className="text-[11px] text-emerald-300">{r.treino === "aprovado" ? "✔ Guardado como exemplo aprovado." : "✔ Registrado como algo a evitar."}</p> : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <button data-ia-aprovar type="button" disabled={!!ocupado} onClick={() => setParecerAberto({ id: r.id, tipo: "aprovado", nota: "" })} className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-800 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50">👍 Aprovar para o treinamento</button>
+                      <button data-ia-reprovar type="button" disabled={!!ocupado} onClick={() => setParecerAberto({ id: r.id, tipo: "evitar", nota: "" })} className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-rose-900 text-slate-200 cursor-pointer disabled:opacity-50">👎 Não gostei</button>
+                    </div>
+                    {parecerAberto?.id === r.id && (
+                      <div className="flex gap-2 flex-wrap items-center" data-ia-parecer>
+                        <input data-ia-parecer-nota value={parecerAberto.nota} onChange={(e) => setParecerAberto({ ...parecerAberto, nota: e.target.value })} maxLength={400}
+                          placeholder={parecerAberto.tipo === "aprovado" ? "Por que ficou bom? (opcional)" : "O que não ficou bom? (opcional)"} className={campo + " flex-1 min-w-[200px] !p-2.5"} />
+                        <button data-ia-parecer-ok type="button" disabled={!!ocupado} onClick={() => darParecer(r, parecerAberto.tipo, parecerAberto.nota)} className="px-3 py-2 rounded-lg text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white cursor-pointer disabled:opacity-50">Guardar</button>
+                        <button type="button" onClick={() => setParecerAberto(null)} className="px-2 py-2 text-xs text-slate-400 cursor-pointer">Cancelar</button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
                 <p className={rotulo + " mb-0"}>Enviar para o calendário</p>

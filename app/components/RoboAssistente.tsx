@@ -105,12 +105,28 @@ const ROTULO_ROTEIRO: Record<string, string> = { carrossel: "Slide", video: "Cen
 const legendaCompleta = (p: PostProposto) => [p.legenda, p.hashtags.length ? p.hashtags.map((h) => "#" + h).join(" ") : ""].filter(Boolean).join("\n\n");
 
 /** Leva a ideia para o IA Posts (Marketing), que gera a imagem pelo Canva já com ideia, frase, legenda e formato preenchidos. */
-function abrirNoIaPosts(p: PostProposto) {
-  try { localStorage.setItem("ia_posts_preenchido", JSON.stringify({ ideia: p.ideia, frase: p.frase, legenda: legendaCompleta(p), formato: p.formato, produtos: p.produtos, em: Date.now() })); } catch { /* sem armazenamento: abre vazio */ }
+function abrirNoIaPosts(p: PostProposto, gerarAgora = false) {
+  try { localStorage.setItem("ia_posts_preenchido", JSON.stringify({ ideia: p.ideia, frase: p.frase, legenda: legendaCompleta(p), formato: p.formato, produtos: p.produtos, autogerar: gerarAgora, em: Date.now() })); } catch { /* sem armazenamento: abre vazio */ }
   window.location.assign("/marketing?aba=ia");
 }
 
-function CartaoPost({ p, copiado, onCopiar }: { p: PostProposto; copiado: boolean; onCopiar: () => void }) {
+function CartaoPost({ p, email, copiado, onCopiar }: { p: PostProposto; email: string; copiado: boolean; onCopiar: () => void }) {
+  const [parecer, setParecer] = useState<{ tipo: "aprovado" | "evitar"; nota: string } | null>(null);
+  const [guardado, setGuardado] = useState<"" | "aprovado" | "evitar">("");
+  const [salvando, setSalvando] = useState(false);
+  const [erroTreino, setErroTreino] = useState("");
+  async function guardar() {
+    if (!parecer) return;
+    setSalvando(true); setErroTreino("");
+    try {
+      const r = await fetch("/api/mkt-treino", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, acao: "adicionar", item: {
+        tipo: "post", parecer: parecer.tipo, titulo: p.titulo, texto: [p.legenda, p.ideia ? `(Ideia da imagem: ${p.ideia})` : ""].filter(Boolean).join("\n\n"), hashtags: p.hashtags, formato: p.formato, nota: parecer.nota } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(String(j?.erro || `erro ${r.status}`));
+      setGuardado(parecer.tipo); setParecer(null);
+    } catch (e: any) { setErroTreino(String(e?.message || e)); }
+    setSalvando(false);
+  }
   return (
     <div data-robo-post className="mt-2 rounded-xl border border-fuchsia-800/60 bg-slate-950 p-2.5 space-y-2">
       <div className="flex items-center gap-2">
@@ -130,8 +146,28 @@ function CartaoPost({ p, copiado, onCopiar }: { p: PostProposto; copiado: boolea
         <p className="text-[10px] text-slate-400">Inspirações: {p.referencias.map((r, i) => r.url ? <a key={i} href={r.url} target="_blank" rel="noopener noreferrer" className="text-cyan-300 underline">{r.titulo}</a> : <span key={i}>{r.titulo}</span>).reduce<React.ReactNode[]>((a, x, i) => (i ? [...a, ", ", x] : [x]), [])}</p>
       )}
       <div className="flex flex-wrap gap-1.5">
-        <button type="button" data-robo-post-ia onClick={() => abrirNoIaPosts(p)} className="rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer">Criar imagem no IA Posts</button>
+        <button type="button" data-robo-post-gerar onClick={() => abrirNoIaPosts(p, true)} title="Busca as fotos dos produtos no Tiny pelos SKUs e gera a imagem no IA Posts (Canva)" className="rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-2.5 py-1.5 text-[10px] font-bold text-white cursor-pointer">🎨 Gerar imagem agora</button>
+        <button type="button" data-robo-post-ia onClick={() => abrirNoIaPosts(p)} className="rounded-lg border border-fuchsia-700 hover:border-fuchsia-500 px-2.5 py-1.5 text-[10px] font-bold text-fuchsia-100 cursor-pointer">Ajustar no IA Posts</button>
         <button type="button" data-robo-post-copiar onClick={onCopiar} className="rounded-lg border border-slate-600 hover:border-slate-400 px-2.5 py-1.5 text-[10px] font-bold text-slate-200 cursor-pointer">{copiado ? "Copiado ✓" : "Copiar legenda"}</button>
+      </div>
+      <div data-robo-treino className="border-t border-slate-800 pt-1.5 space-y-1.5">
+        {guardado ? <p data-robo-treino-ok className="text-[10px] text-emerald-300">{guardado === "aprovado" ? "✔ Guardado: a IA vai usar este post como exemplo." : "✔ Registrado: a IA vai evitar repetir."}</p> : (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-slate-400">Ensinar a IA:</span>
+              <button type="button" data-robo-aprovar onClick={() => setParecer({ tipo: "aprovado", nota: "" })} className="rounded-lg bg-emerald-800 hover:bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white cursor-pointer">👍 Aprovar</button>
+              <button type="button" data-robo-reprovar onClick={() => setParecer({ tipo: "evitar", nota: "" })} className="rounded-lg bg-slate-800 hover:bg-rose-900 px-2 py-1 text-[10px] font-bold text-slate-200 cursor-pointer">👎 Não gostei</button>
+            </div>
+            {parecer && (
+              <div className="flex gap-1.5">
+                <input data-robo-treino-nota value={parecer.nota} onChange={(e) => setParecer({ ...parecer, nota: e.target.value })} maxLength={400} placeholder={parecer.tipo === "aprovado" ? "Por que ficou bom? (opcional)" : "O que não ficou bom? (opcional)"}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-white outline-none" />
+                <button type="button" data-robo-treino-ok-btn disabled={salvando} onClick={guardar} className="rounded-lg bg-purple-600 hover:bg-purple-500 px-2 py-1 text-[10px] font-bold text-white cursor-pointer disabled:opacity-50">Guardar</button>
+              </div>
+            )}
+            {erroTreino && <p className="text-[10px] text-amber-300">{erroTreino}</p>}
+          </>
+        )}
       </div>
     </div>
   );
@@ -386,7 +422,7 @@ export default function RoboAssistente() {
               <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
                 <div data-robo-msg={m.role} className={`max-w-[88%] rounded-2xl px-3 py-2 leading-snug ${m.role === "user" ? "rounded-tr-sm bg-cyan-700 text-white" : m.erro ? "rounded-tl-sm bg-slate-800 text-amber-200 border border-amber-900/60" : "rounded-tl-sm bg-slate-800"}`}>
                   {m.role === "assistant" ? <Texto t={m.content} /> : m.content}
-                  {m.posts?.map((p, k) => <CartaoPost key={k} p={p} copiado={copiado === `${i}-${k}`} onCopiar={() => copiarLegenda(p, `${i}-${k}`)} />)}
+                  {m.posts?.map((p, k) => <CartaoPost key={k} p={p} email={email} copiado={copiado === `${i}-${k}`} onCopiar={() => copiarLegenda(p, `${i}-${k}`)} />)}
                   {m.arquivos?.map((a) => (
                     <div key={a.nome} data-robo-arquivo className="mt-2 flex items-center gap-2.5 rounded-xl border border-cyan-800/70 bg-slate-950 px-2.5 py-2">
                       <span aria-hidden className="w-8 h-8 shrink-0 rounded-lg bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">PPT</span>

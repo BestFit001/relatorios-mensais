@@ -6,15 +6,18 @@ import Navbar from "../components/Navbar";
 import PostagensSemana from "./PostagensSemana";
 import CalendarioMarketing from "./CalendarioMarketing";
 import IAPosts from "./IAPosts";
+import TreinamentoIA from "./TreinamentoIA";
+import { funcaoDe } from "../../lib/perfis";
 import AgentesRelatorios from "../components/AgentesRelatorios";
 
 // Tabelas que guardam arquivos no Storage (postagens da semana e ideias para postagens)
 const TABELAS_COM_ARQUIVO = ["marketing_postagens", "marketing_ideias"] as const;
-type SubAba = "postagens" | "ideias" | "ia" | "agentes" | "calendario" | "gerencia";
+type SubAba = "postagens" | "ideias" | "ia" | "treino" | "agentes" | "calendario" | "gerencia";
 const SUB_ABAS: { id: SubAba; nome: string }[] = [
   { id: "postagens", nome: "📅 Postagens da Semana" },
   { id: "ideias", nome: "💡 Ideias para postagens" },
   { id: "ia", nome: "✨ IA Posts" },
+  { id: "treino", nome: "🎓 Treinamento IA" },
   { id: "agentes", nome: "🤖 Agentes" },
   { id: "calendario", nome: "🗓️ Calendário" },
   { id: "gerencia", nome: "🧹 Gerência" },
@@ -26,6 +29,7 @@ export default function MarketingPage() {
   const [subAba, setSubAba] = useState<SubAba>("postagens");
   const [emailUsuario, setEmailUsuario] = useState("");
   const [agenteInicial, setAgenteInicial] = useState("");
+  const [podeTreinar, setPodeTreinar] = useState(false);   // só Admin e Marketing treinam a IA
 
   // Estados da Gerência e Armazenamento
   const [dataInicioLimpeza, setDataInicioLimpeza] = useState("");
@@ -42,8 +46,8 @@ export default function MarketingPage() {
       router.push("/login");
       return;
     }
-    try { const q = new URLSearchParams(window.location.search); if (q.get("aba") === "ia") setSubAba("ia"); if (q.get("aba") === "agentes") { setSubAba("agentes"); setAgenteInicial(String(q.get("agente") || "").replace(/[^a-z0-9]/gi, "").slice(0, 30)); } } catch { /* sem query */ }
-    try { setEmailUsuario(String(JSON.parse(usuarioLogado).email || "").trim().toLowerCase()); } catch { /* sessão antiga */ }
+    try { const q = new URLSearchParams(window.location.search); if (q.get("aba") === "ia") setSubAba("ia"); if (q.get("aba") === "treino") setSubAba("treino"); if (q.get("aba") === "agentes") { setSubAba("agentes"); setAgenteInicial(String(q.get("agente") || "").replace(/[^a-z0-9]/gi, "").slice(0, 30)); } } catch { /* sem query */ }
+    try { const u = JSON.parse(usuarioLogado); setEmailUsuario(String(u.email || "").trim().toLowerCase()); const f = funcaoDe(u.perfil); setPodeTreinar(f === "admin" || f === "marketing"); } catch { /* sessão antiga */ }
   }, []);
 
   // Contagem de arquivos e uso do Storage (aba Gerência)
@@ -164,7 +168,7 @@ export default function MarketingPage() {
         </div>
 
         <div className="flex gap-3 flex-wrap bg-slate-900 p-3 rounded-2xl border border-slate-800" data-subabas-marketing>
-          {SUB_ABAS.map((a) => (
+          {SUB_ABAS.filter((a) => a.id !== "treino" || podeTreinar).map((a) => (
             <button
               key={a.id}
               data-subaba={a.id}
@@ -181,6 +185,7 @@ export default function MarketingPage() {
         {subAba === "postagens" && <PostagensSemana key="postagens" tabela="marketing_postagens" emailUsuario={emailUsuario} />}
         {subAba === "ideias" && <PostagensSemana key="ideias" tabela="marketing_ideias" emailUsuario={emailUsuario} />}
         {subAba === "ia" && <IAPosts emailUsuario={emailUsuario} />}
+        {subAba === "treino" && podeTreinar && <TreinamentoIA key="treino" emailUsuario={emailUsuario} />}
         {subAba === "agentes" && emailUsuario && <AgentesRelatorios key="agentes" area="marketing" emailUsuario={emailUsuario} agenteInicial={agenteInicial} />}
         {subAba === "calendario" && <CalendarioMarketing emailUsuario={emailUsuario} />}
 

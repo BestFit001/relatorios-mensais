@@ -4,6 +4,8 @@ import { carregarBanco } from "../../../lib/roboBanco";
 import { acessoTotal, funcaoDe, robVeTudo } from "../../../lib/perfis";
 import { nomeDeExibicao } from "../../../lib/nomesBase";
 import { conversar, limparMensagens, promptDoSistema } from "../../../lib/roboIA";
+import { criaPosts } from "../../../lib/roboFuncao";
+import { textoDoTreino } from "../../../lib/mktTreinoServidor";
 import { mensagemSemanal, type EscopoRobo } from "../../../lib/roboDados";
 
 // Assistente do robô: POST { email, acao: "resumo" | "perguntar", mensagens }.
@@ -75,7 +77,7 @@ export async function POST(req: Request) {
 
     const agora = new Date();
     const [db, logo] = await Promise.all([carregarBanco(), carregarLogo(req)]);
-    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora, funcao }), mensagens, contexto: { db, escopo, agora, logo, funcao } });
+    const r = await conversar({ apiKey: chave, sistema: promptDoSistema({ nome, escopo, agora, funcao, treino: criaPosts(funcao) ? await textoDoTreino({ exemplos: 6, evitar: 5, limite: 6000 }) : "" }), mensagens, contexto: { db, escopo, agora, logo, funcao } });
     return resp({ resposta: r.texto, funcao, ...(r.arquivos.length ? { arquivos: r.arquivos } : {}), ...(r.posts.length ? { posts: r.posts } : {}), ...(r.semWeb ? { semWeb: true } : {}) });
   } catch (e: any) {
     // quem não é administrador recebe uma frase simples; o detalhe técnico (chave, saldo, modelo) fica para o administrador
