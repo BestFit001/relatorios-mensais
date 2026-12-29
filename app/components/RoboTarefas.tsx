@@ -8,6 +8,9 @@ import { buscarTudo } from "../../lib/buscarTudo";
 import { supabase } from "../../lib/supabase";
 import { agoraSP, type Conclusao } from "../../lib/tarefas";
 import { tarefasTravando, type Adiamento } from "../../lib/tarefasVencidas";
+import { CORES, type AvatarId, type HumorRobo } from "../../lib/roboAvatar";
+import { PersonagemCabeca, PersonagemSvg } from "./RoboAvatares";
+import { useAvatarRobo } from "./avatarRobo";
 import { falaDoRobo, humorDe, tarefasPendentes, type TarefaPendente } from "../../lib/roboTarefas";
 import { nomeDeExibicao } from "../../lib/nomesBase";
 
@@ -27,14 +30,17 @@ const lerEmail = (): string => {
   try { return String(JSON.parse(localStorage.getItem("usuario_logado") || "null")?.email || "").trim().toLowerCase(); } catch { return ""; }
 };
 
-export const CORES = {
-  feliz: { corpo: "#06b6d4", brilho: "#a5f3fc", olho: "#ecfeff", rotulo: "Lembrete" },
-  pensativo: { corpo: "#8b5cf6", brilho: "#ddd6fe", olho: "#f5f3ff", rotulo: "Lembrete" },
-} as const;
-export type HumorRobo = keyof typeof CORES;
+export { CORES };
+export type { HumorRobo };
 
 /** O robô: cabeça redonda, antena que brilha, olhos que piscam. Feliz: sorri e acena. Pensativo: olha para cima, boca de lado e balõezinhos de pensamento. */
-export function RoboSvg({ humor = "feliz", acenando = true, largura = 96 }: { humor?: HumorRobo; acenando?: boolean; largura?: number }) {
+export function RoboSvg({ humor = "feliz", acenando = true, largura = 96, avatar }: { humor?: HumorRobo; acenando?: boolean; largura?: number; avatar?: AvatarId }) {
+  const escolhido = useAvatarRobo(), qual = avatar ?? escolhido;
+  if (qual !== "robo") return <PersonagemSvg avatar={qual} humor={humor} acenando={acenando} largura={largura} />;
+  return <RoboClassico humor={humor} acenando={acenando} largura={largura} />;
+}
+
+function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando: boolean; largura: number }) {
   const c = CORES[humor];
   const pensa = humor === "pensativo";
   return (
@@ -102,7 +108,9 @@ export function RoboSvg({ humor = "feliz", acenando = true, largura = 96 }: { hu
 }
 
 /** Só a cabeça do robô (ícone do botão do assistente). */
-export function RoboCabeca({ humor = "feliz", tamanho = 32 }: { humor?: HumorRobo; tamanho?: number }) {
+export function RoboCabeca({ humor = "feliz", tamanho = 32, avatar }: { humor?: HumorRobo; tamanho?: number; avatar?: AvatarId }) {
+  const escolhido = useAvatarRobo(), qual = avatar ?? escolhido;
+  if (qual !== "robo") return <PersonagemCabeca avatar={qual} humor={humor} tamanho={tamanho} />;
   const c = CORES[humor];
   return (
     <svg viewBox="14 0 92 80" width={tamanho} height={(tamanho * 80) / 92} aria-hidden>
@@ -134,6 +142,7 @@ export const ESTILO_ROBO = `
 @keyframes robo-sombra { 0%,100% { transform: scaleX(1); opacity:.25 } 50% { transform: scaleX(.8); opacity:.15 } }
 .robo-flutua { animation: robo-flutua 2.6s ease-in-out infinite; overflow: visible }
 .robo-braco-acena { animation: robo-acena 1.1s ease-in-out infinite }
+.robo-rabo { animation: robo-acena 1.3s ease-in-out infinite }
 .robo-olhos { transform-origin: 60px 48px; transform-box: view-box; animation: robo-pisca 4s infinite }
 .robo-antena { animation: robo-pulsa 1.2s ease-in-out infinite }
 .robo-luz { animation: robo-pulsa 1.4s ease-in-out infinite }
@@ -143,7 +152,7 @@ export const ESTILO_ROBO = `
 .robo-entra { animation: robo-entra .6s cubic-bezier(.2,1.2,.4,1) both }
 .robo-balao { animation: robo-balao .35s ease-out .5s both }
 @media (prefers-reduced-motion: reduce) {
-  .robo-flutua,.robo-braco-acena,.robo-olhos,.robo-antena,.robo-luz,.robo-pensa,.robo-sombra,.robo-entra,.robo-balao { animation: none !important }
+  .robo-flutua,.robo-braco-acena,.robo-rabo,.robo-olhos,.robo-antena,.robo-luz,.robo-pensa,.robo-sombra,.robo-entra,.robo-balao { animation: none !important }
 }`;
 
 export default function RoboTarefas() {

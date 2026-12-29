@@ -11,6 +11,8 @@ import ListaPaginada from "./ListaPaginada";
 import { funcaoDe, type Funcao } from "../../lib/perfis";
 import type { PostProposto } from "../../lib/roboFuncao";
 import type { MetaConversa } from "../../lib/roboConversas";
+import { AVATARES, type AvatarId } from "../../lib/roboAvatar";
+import { escolherAvatar, useAvatarRobo } from "./avatarRobo";
 import { ESTILO_ROBO, EVENTO_ROBO_ABRIR, EVENTO_ROBO_PAINEL, RoboCabeca, RoboSvg } from "./RoboTarefas";
 
 interface ArquivoMsg { nome: string; slides: number; roteiro: string; base64?: string }   // base64 só existe na memória: não vai para o sessionStorage
@@ -192,7 +194,9 @@ export default function RoboAssistente() {
   const [excluindo, setExcluindo] = useState<string | null>(null);
   const [copiado, setCopiado] = useState("");
   const [caixa, setCaixa] = useState<{ id: string; tipo: "post" | "concorrente"; titulo: string; dados: any; em: number }[]>([]);   // enviado pela extensão do Chrome
-  const [resumo, setResumo] = useState<string | null>(null);   // parabéns da semana ainda não lido
+  const [resumo, setResumo] = useState<string | null>(null);
+  const avatarAtual = useAvatarRobo();
+  const [trocandoAvatar, setTrocandoAvatar] = useState(false);   // parabéns da semana ainda não lido
   const fim = useRef<HTMLDivElement>(null);
   const abortar = useRef<AbortController | null>(null);
   const filaSalvar = useRef<Promise<void>>(Promise.resolve());   // os salvamentos saem um de cada vez, na ordem das perguntas
@@ -379,7 +383,7 @@ export default function RoboAssistente() {
         <div data-robo-assistente-painel role="dialog" aria-label="Assistente Best Fit"
           className="fixed bottom-5 right-24 z-[9050] w-[min(94vw,390px)] h-[min(76vh,560px)] flex flex-col rounded-2xl border border-cyan-800/60 bg-slate-900 shadow-2xl overflow-hidden print:hidden">
           <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-slate-800 bg-slate-950 shrink-0">
-            <RoboSvg humor="feliz" acenando={false} largura={34} />
+            <button type="button" data-robo-avatar-trocar onClick={() => setTrocandoAvatar((v) => !v)} title="Escolher o meu robozinho" aria-label="Escolher o avatar do robô" aria-expanded={trocandoAvatar} className="shrink-0 rounded-lg hover:bg-slate-800 p-0.5 cursor-pointer"><RoboSvg humor="feliz" acenando={false} largura={34} /></button>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-black text-white leading-tight whitespace-nowrap">Assistente Best Fit</p>
               <p className="text-[10px] text-slate-500 leading-tight">{SUBTITULO_POR_FUNCAO[funcao]}</p>
@@ -390,6 +394,23 @@ export default function RoboAssistente() {
             <button type="button" data-robo-assistente-fechar onClick={() => setAberto(false)} aria-label="Fechar" className="text-slate-400 hover:text-white text-base px-1.5 cursor-pointer">✕</button>
           </div>
 
+          {trocandoAvatar && (
+            <div data-robo-avatar-seletor role="radiogroup" aria-label="Avatar do robô" className="shrink-0 border-b border-slate-800 bg-slate-950/80 px-3 py-2.5">
+              <p className="mb-2 text-[11px] font-bold text-slate-300">Escolha o seu robozinho <span className="font-normal text-slate-500">(só muda para você)</span></p>
+              <div className="grid grid-cols-3 gap-2">
+                {AVATARES.map((a) => {
+                  const sel = a.id === avatarAtual;
+                  return (
+                    <button key={a.id} type="button" role="radio" aria-checked={sel} data-robo-avatar-opcao={a.id} onClick={() => { escolherAvatar(a.id as AvatarId); setTrocandoAvatar(false); }}
+                      className={`flex flex-col items-center gap-0.5 rounded-xl border px-1 pt-1.5 pb-1 cursor-pointer transition-colors ${sel ? "border-cyan-400 bg-cyan-950/50" : "border-slate-700 bg-slate-900 hover:border-cyan-700"}`}>
+                      <RoboSvg avatar={a.id as AvatarId} humor="feliz" acenando={false} largura={46} />
+                      <span className={`text-[10px] font-bold ${sel ? "text-cyan-200" : "text-slate-300"}`}>{a.nome}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {modo === "agentes" ? <AgentesRobo email={email} /> : modo === "historico" ? (
           <div className="flex-1 overflow-y-auto px-3 py-3 text-xs text-slate-200" data-robo-historico-painel>
             <p className="mb-2 text-[10px] text-slate-500">Suas conversas ficam guardadas aqui. Abra uma para continuar de onde parou.</p>
