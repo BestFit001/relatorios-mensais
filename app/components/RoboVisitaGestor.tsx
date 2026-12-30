@@ -1,5 +1,5 @@
 "use client";
-// Área do gestor > Entregas > "Visitar colaboradores": o gestor escolhe quem recebe a visita do robô, define o gênero
+// Área do gestor > sub-aba "Visitar colaboradores": o gestor escolhe quem recebe a visita do robô, define o gênero
 // de cada pessoa (a frase muda: masculina ou feminina) e clica no botão. O robô anda pela tela de quem estiver com o Hub aberto
 // (em até ~20 segundos) e fala a frase. As frases podem ser editadas aqui. Lista com paginação (10, 20, 50 ou todos).
 import React, { useCallback, useEffect, useMemo, useState } from "react";

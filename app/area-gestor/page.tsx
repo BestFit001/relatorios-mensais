@@ -56,10 +56,11 @@ const usuario = (): { email: string; perfil: string; paginas: string[] } | null 
 const campo = "bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500 cursor-pointer";
 const rotuloMes = (m: string) => resolverPeriodo({ tipo: "mes", mes: m, inicio: "", fim: "" }).rotulo;
 
-type AbaGestor = "entregas" | "faturamento" | "ajustes" | "saude";
+type AbaGestor = "entregas" | "faturamento" | "visita" | "ajustes" | "saude";
 const ABAS: { id: AbaGestor; rotulo: string }[] = [
   { id: "entregas", rotulo: "📋 Entregas" },
   { id: "faturamento", rotulo: "💰 Faturamento" },
+  { id: "visita", rotulo: "🚶 Visitar colaboradores" },
   { id: "ajustes", rotulo: "🛠️ Ajustes e-commerce" },
   { id: "saude", rotulo: "🩺 Saúde do Hub" },
 ];
@@ -267,7 +268,7 @@ export default function AreaGestorPage() {
             ))}
           </div>
           {/* o período vale para Entregas e Faturamento */}
-          {aba !== "ajustes" && aba !== "saude" && (
+          {aba !== "ajustes" && aba !== "saude" && aba !== "visita" && (
             <div className="flex flex-wrap items-end gap-3 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3" data-barra-periodo>
               <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Período
                 <select data-tipo-periodo value={sel.tipo} onChange={(e) => { const tipo = e.target.value as TipoPeriodo; setSel(tipo === "custom" ? { ...sel, tipo, inicio: sel.inicio || periodo.inicio, fim: sel.fim || periodo.fim } : { ...sel, tipo }); }} className={campo + " block normal-case"}>
@@ -329,12 +330,12 @@ export default function AreaGestorPage() {
             {/* ---------- entregas no prazo x atrasos ---------- */}
             <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
 
-            {/* ---------- o robô visita os colaboradores escolhidos ---------- */}
-            <div className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl"><RoboVisitaGestor /></div>
-
             {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
             <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
           </>)}
+
+          {/* ---------- o robô visita os colaboradores escolhidos ---------- */}
+          {aba === "visita" && <div className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl" data-secao="visita"><RoboVisitaGestor /></div>}
 
           {aba === "saude" && <div className="bg-slate-900/90 p-6 rounded-2xl border border-emerald-900/40 shadow-xl"><SaudeHub /></div>}
 
