@@ -34,17 +34,17 @@ export { CORES };
 export type { HumorRobo };
 
 /** O robô: cabeça redonda, antena que brilha, olhos que piscam. Feliz: sorri e acena. Pensativo: olha para cima, boca de lado e balõezinhos de pensamento. */
-export function RoboSvg({ humor = "feliz", acenando = true, largura = 96, avatar }: { humor?: HumorRobo; acenando?: boolean; largura?: number; avatar?: AvatarId }) {
+export function RoboSvg({ humor = "feliz", acenando = true, largura = 96, avatar, correndo = false }: { humor?: HumorRobo; acenando?: boolean; largura?: number; avatar?: AvatarId; correndo?: boolean }) {
   const escolhido = useAvatarRobo(), qual = avatar ?? escolhido;
-  if (qual !== "robo") return <PersonagemSvg avatar={qual} humor={humor} acenando={acenando} largura={largura} />;
-  return <RoboClassico humor={humor} acenando={acenando} largura={largura} />;
+  if (qual !== "robo") return <PersonagemSvg avatar={qual} humor={humor} acenando={acenando} largura={largura} correndo={correndo} />;
+  return <RoboClassico humor={humor} acenando={acenando} largura={largura} correndo={correndo} />;
 }
 
-function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando: boolean; largura: number }) {
+function RoboClassico({ humor, acenando, largura, correndo }: { humor: HumorRobo; acenando: boolean; largura: number; correndo?: boolean }) {
   const c = CORES[humor];
   const pensa = humor === "pensativo";
   return (
-    <svg data-robo-svg data-robo-humor={humor} viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label="Robozinho de tarefas" className="robo-flutua">
+    <svg data-robo-svg data-robo-humor={humor} viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label="Robozinho de tarefas" className={correndo ? "pers-corre" : "robo-flutua"}>
       {/* sombra no chão */}
       <ellipse cx="60" cy="144" rx="26" ry="4" fill="#000" opacity="0.25" className="robo-sombra" />
       {/* antena */}
@@ -52,8 +52,10 @@ function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando
       <circle cx="60" cy="8" r="5.5" fill={c.corpo} className="robo-antena" />
       <circle cx="60" cy="8" r="2" fill={c.brilho} />
       {/* braço parado (direita da tela) */}
-      <rect x="95" y="78" width="9" height="28" rx="4.5" fill="#cbd5e1" transform="rotate(-8 99 80)" />
-      <circle cx="102" cy="108" r="6" fill="#e2e8f0" />
+      <g className="pers-braco pers-braco-d" style={{ transformOrigin: "99px 80px", transformBox: "view-box" as any }}>
+        <rect x="95" y="78" width="9" height="28" rx="4.5" fill="#cbd5e1" transform="rotate(-8 99 80)" />
+        <circle cx="102" cy="108" r="6" fill="#e2e8f0" />
+      </g>
       {/* corpo */}
       <rect x="34" y="72" width="52" height="46" rx="14" fill="#e2e8f0" />
       <rect x="34" y="72" width="52" height="46" rx="14" fill="none" stroke="#94a3b8" strokeWidth="2" />
@@ -63,10 +65,14 @@ function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando
       <circle cx="70" cy="93" r="3" fill={c.corpo} className="robo-luz robo-luz3" />
       <rect x="48" y="108" width="24" height="3" rx="1.5" fill="#94a3b8" />
       {/* pernas */}
-      <rect x="44" y="116" width="10" height="16" rx="5" fill="#94a3b8" />
-      <rect x="66" y="116" width="10" height="16" rx="5" fill="#94a3b8" />
-      <ellipse cx="49" cy="133" rx="9" ry="5" fill="#64748b" />
-      <ellipse cx="71" cy="133" rx="9" ry="5" fill="#64748b" />
+      <g className="pers-perna pers-perna-e" style={{ transformOrigin: "49px 116px", transformBox: "view-box" as any }}>
+        <rect x="44" y="116" width="10" height="16" rx="5" fill="#94a3b8" />
+        <ellipse cx="49" cy="133" rx="9" ry="5" fill="#64748b" />
+      </g>
+      <g className="pers-perna pers-perna-d" style={{ transformOrigin: "71px 116px", transformBox: "view-box" as any }}>
+        <rect x="66" y="116" width="10" height="16" rx="5" fill="#94a3b8" />
+        <ellipse cx="71" cy="133" rx="9" ry="5" fill="#64748b" />
+      </g>
       {/* cabeça */}
       <rect x="24" y="22" width="72" height="54" rx="22" fill="#f1f5f9" stroke="#94a3b8" strokeWidth="2" />
       <rect x="32" y="32" width="56" height="34" rx="15" fill="#0f172a" />
@@ -92,7 +98,13 @@ function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando
         <circle cx="107" cy="16" r="3" className="robo-pensa robo-pensa2" />
         <circle cx="114" cy="6" r="4" className="robo-pensa robo-pensa3" />
       </g>)}
-      {/* braço que acena (só feliz; ombro em 30,82) */}
+      {/* braço que acena (só feliz; ombro em 30,82); correndo: braço solto que balança */}
+      {correndo ? (
+        <g className="pers-braco pers-braco-e" style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
+          <rect x="18" y="76" width="9" height="30" rx="4.5" fill="#cbd5e1" transform="rotate(8 22 80)" />
+          <circle cx="21" cy="108" r="6" fill="#e2e8f0" />
+        </g>
+      ) : (
       <g className={acenando && !pensa ? "robo-braco-acena" : ""} style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
         <rect x="18" y={pensa ? 76 : 52} width="9" height={pensa ? 30 : 32} rx="4.5" fill="#cbd5e1" transform={pensa ? "rotate(8 22 80)" : undefined} />
         {!pensa && (<>
@@ -102,7 +114,7 @@ function RoboClassico({ humor, acenando, largura }: { humor: HumorRobo; acenando
           <rect x="25.4" y="43" width="2.6" height="6" rx="1.3" fill="#94a3b8" />
         </>)}
         {pensa && <circle cx="21" cy="108" r="6" fill="#e2e8f0" />}
-      </g>
+      </g>)}
     </svg>
   );
 }

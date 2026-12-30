@@ -51,15 +51,17 @@ function Balões({ c }: { c: (typeof CORES)[HumorRobo] }) {
   </g>);
 }
 
-function Personagem({ p, humor, acenando, largura, avatar, cilios }: { p: Partes; humor: HumorRobo; acenando: boolean; largura: number; avatar: AvatarId; cilios?: boolean }) {
+function Personagem({ p, humor, acenando, largura, avatar, cilios, correndo }: { p: Partes; humor: HumorRobo; acenando: boolean; largura: number; avatar: AvatarId; cilios?: boolean; correndo?: boolean }) {
   const c = CORES[humor], pensa = humor === "pensativo", s = p.pele;
   return (
-    <svg data-robo-svg data-robo-avatar={avatar} data-robo-humor={humor} viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label={nomeDoAvatar(avatar)} className="robo-flutua">
+    <svg data-robo-svg data-robo-avatar={avatar} data-robo-humor={humor} viewBox="0 0 120 150" width={largura} height={(largura * 150) / 120} role="img" aria-label={nomeDoAvatar(avatar)} className={correndo ? "pers-corre" : "robo-flutua"}>
       <ellipse cx="60" cy="144" rx="26" ry="4" fill="#000" opacity="0.25" className="robo-sombra" />
       {p.atras}
-      {/* braço parado */}
-      <rect x="95" y="78" width="9" height="28" rx="4.5" fill={s.membro} transform="rotate(-8 99 80)" />
-      <circle cx="102" cy="108" r="6" fill={s.mao} />
+      {/* braço parado (na corrida balança no sentido contrário ao braço da esquerda) */}
+      <g className="pers-braco pers-braco-d" style={{ transformOrigin: "99px 80px", transformBox: "view-box" as any }}>
+        <rect x="95" y="78" width="9" height="28" rx="4.5" fill={s.membro} transform="rotate(-8 99 80)" />
+        <circle cx="102" cy="108" r="6" fill={s.mao} />
+      </g>
       {/* corpo */}
       <rect x="34" y="72" width="52" height="46" rx="14" fill={s.corpo} />
       <rect x="34" y="72" width="52" height="46" rx="14" fill="none" stroke={s.borda} strokeWidth="2" />
@@ -69,10 +71,14 @@ function Personagem({ p, humor, acenando, largura, avatar, cilios }: { p: Partes
       <circle cx="70" cy="93" r="3" fill={c.corpo} className="robo-luz robo-luz3" />
       <rect x="48" y="108" width="24" height="3" rx="1.5" fill={s.borda} />
       {/* pernas */}
-      <rect x="44" y="116" width="10" height="16" rx="5" fill={s.membro} />
-      <rect x="66" y="116" width="10" height="16" rx="5" fill={s.membro} />
-      <ellipse cx="49" cy="133" rx="9" ry="5" fill={s.pe} />
-      <ellipse cx="71" cy="133" rx="9" ry="5" fill={s.pe} />
+      <g className="pers-perna pers-perna-e" style={{ transformOrigin: "49px 116px", transformBox: "view-box" as any }}>
+        <rect x="44" y="116" width="10" height="16" rx="5" fill={s.membro} />
+        <ellipse cx="49" cy="133" rx="9" ry="5" fill={s.pe} />
+      </g>
+      <g className="pers-perna pers-perna-d" style={{ transformOrigin: "71px 116px", transformBox: "view-box" as any }}>
+        <rect x="66" y="116" width="10" height="16" rx="5" fill={s.membro} />
+        <ellipse cx="71" cy="133" rx="9" ry="5" fill={s.pe} />
+      </g>
       {/* cabeça */}
       {p.atrasCabeca}
       <rect x="24" y="22" width="72" height="54" rx="22" fill={s.cabeca} stroke={s.borda} strokeWidth="2" />
@@ -81,7 +87,13 @@ function Personagem({ p, humor, acenando, largura, avatar, cilios }: { p: Partes
       <circle cx="37" cy="58" r="3" fill={c.corpo} opacity="0.55" />
       <circle cx="83" cy="58" r="3" fill={c.corpo} opacity="0.55" />
       {pensa && <Balões c={c} />}
-      {/* braço que acena (ombro em 30,82) */}
+      {/* braço que acena (ombro em 30,82); correndo: braço solto que balança */}
+      {correndo ? (
+        <g className="pers-braco pers-braco-e" style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
+          <rect x="18" y="76" width="9" height="30" rx="4.5" fill={s.membro} transform="rotate(8 22 80)" />
+          <circle cx="21" cy="108" r="6" fill={s.mao} />
+        </g>
+      ) : (
       <g className={acenando && !pensa ? "robo-braco-acena" : ""} style={{ transformOrigin: "30px 82px", transformBox: "view-box" as any }}>
         <rect x="18" y={pensa ? 76 : 52} width="9" height={pensa ? 30 : 32} rx="4.5" fill={s.membro} transform={pensa ? "rotate(8 22 80)" : undefined} />
         {!pensa && (<>
@@ -91,7 +103,7 @@ function Personagem({ p, humor, acenando, largura, avatar, cilios }: { p: Partes
           <rect x="25.4" y="43" width="2.6" height="6" rx="1.3" fill={s.borda} />
         </>)}
         {pensa && <circle cx="21" cy="108" r="6" fill={s.mao} />}
-      </g>
+      </g>)}
     </svg>
   );
 }
@@ -119,8 +131,12 @@ const ROBOZINHA: Partes = {
 const DRAGAO: Partes = {
   pele: { cabeca: "#dcfce7", borda: "#16a34a", corpo: "#86efac", membro: "#4ade80", mao: "#bbf7d0", pe: "#16a34a" },
   atras: (<g>
-    <path d="M36 80 C20 66 8 70 6 84 C14 80 18 84 20 92 C26 86 30 88 34 96 Z" fill="#22c55e" stroke="#16a34a" strokeWidth="1.6" strokeLinejoin="round" />
-    <path d="M84 80 C100 66 112 70 114 84 C106 80 102 84 100 92 C94 86 90 88 86 96 Z" fill="#22c55e" stroke="#16a34a" strokeWidth="1.6" strokeLinejoin="round" />
+    <g className="pers-asa pers-asa-e" style={{ transformOrigin: "36px 80px", transformBox: "view-box" as any }}>
+      <path d="M36 80 C20 66 8 70 6 84 C14 80 18 84 20 92 C26 86 30 88 34 96 Z" fill="#22c55e" stroke="#16a34a" strokeWidth="1.6" strokeLinejoin="round" />
+    </g>
+    <g className="pers-asa pers-asa-d" style={{ transformOrigin: "84px 80px", transformBox: "view-box" as any }}>
+      <path d="M84 80 C100 66 112 70 114 84 C106 80 102 84 100 92 C94 86 90 88 86 96 Z" fill="#22c55e" stroke="#16a34a" strokeWidth="1.6" strokeLinejoin="round" />
+    </g>
     {rabo("M84 112 C102 116 108 126 114 118", "#4ade80", <path d="M110 112 L120 118 L110 124 Z" fill="#facc15" />)}
   </g>),
   atrasCabeca: (<g>
@@ -241,9 +257,9 @@ const PARTES: Record<Exclude<AvatarId, "robo">, { partes: Partes; cilios?: boole
 };
 
 /** Corpo inteiro de um personagem novo (o robozinho clássico continua em RoboTarefas.tsx). */
-export function PersonagemSvg({ avatar, humor = "feliz", acenando = true, largura = 96 }: { avatar: Exclude<AvatarId, "robo">; humor?: HumorRobo; acenando?: boolean; largura?: number }) {
+export function PersonagemSvg({ avatar, humor = "feliz", acenando = true, largura = 96, correndo = false }: { avatar: Exclude<AvatarId, "robo">; humor?: HumorRobo; acenando?: boolean; largura?: number; correndo?: boolean }) {
   const d = PARTES[avatar];
-  return <Personagem p={d.partes} humor={humor} acenando={acenando} largura={largura} avatar={avatar} cilios={d.cilios} />;
+  return <Personagem p={d.partes} humor={humor} acenando={acenando} largura={largura} avatar={avatar} cilios={d.cilios} correndo={correndo} />;
 }
 
 /** Só a cabeça (ícone do botão do assistente). */
@@ -255,6 +271,121 @@ export function PersonagemCabeca({ avatar, humor = "feliz", tamanho = 32 }: { av
       <rect x="24" y="22" width="72" height="54" rx="22" fill={p.pele.cabeca} stroke={p.pele.borda} strokeWidth="2" />
       {p.topo}
       <Cara p={p} c={c} pensa={pensa} cilios={d.cilios} />
+    </svg>
+  );
+}
+
+
+// ---------- Movimento: corrida (todos menos a bruxa) e voo (bruxa) ----------
+// Pernas e braços são grupos separados. Na corrida: um pé sobe enquanto o outro apoia, os braços balançam em sentido contrário,
+// o dragão bate as asas e o rabo abana mais rápido. O corpo quicando e a inclinação ficam em RoboVisita.tsx.
+export const ESTILO_PERSONAGEM = `
+.pers-corre { overflow: visible }
+@keyframes pers-perna { 0% { transform: translateY(0) rotate(0deg) } 20% { transform: translateY(-11px) rotate(-14deg) } 45% { transform: translateY(-3px) rotate(7deg) } 62%,100% { transform: translateY(0) rotate(0deg) } }
+@keyframes pers-braco-e { 0%,100% { transform: rotate(-46deg) } 50% { transform: rotate(46deg) } }
+@keyframes pers-braco-d { 0%,100% { transform: rotate(46deg) } 50% { transform: rotate(-46deg) } }
+@keyframes pers-asa-e { 0%,100% { transform: rotate(0deg) } 50% { transform: rotate(20deg) } }
+@keyframes pers-asa-d { 0%,100% { transform: rotate(0deg) } 50% { transform: rotate(-20deg) } }
+.pers-corre .pers-perna { animation: pers-perna .4s ease-in-out infinite }
+.pers-corre .pers-perna-d { animation-delay: -.2s }
+.pers-corre .pers-braco-e { animation: pers-braco-e .4s ease-in-out infinite }
+.pers-corre .pers-braco-d { animation: pers-braco-d .4s ease-in-out infinite }
+.pers-corre .pers-asa-e { animation: pers-asa-e .2s ease-in-out infinite }
+.pers-corre .pers-asa-d { animation: pers-asa-d .2s ease-in-out infinite }
+.pers-corre .robo-rabo { animation-duration: .26s }
+
+@keyframes bruxa-voo { 0%,100% { transform: translateY(0) rotate(-2.5deg) } 50% { transform: translateY(-5px) rotate(2deg) } }
+@keyframes bruxa-pairando { 0%,100% { transform: translateY(0) rotate(0deg) } 50% { transform: translateY(-4px) rotate(1deg) } }
+@keyframes bruxa-cerdas { 0%,100% { transform: rotate(-8deg) } 50% { transform: rotate(7deg) } }
+@keyframes bruxa-perna { 0%,100% { transform: rotate(-10deg) } 50% { transform: rotate(14deg) } }
+@keyframes bruxa-chapeu { 0%,100% { transform: rotate(9deg) } 50% { transform: rotate(17deg) } }
+@keyframes bruxa-braco { 0%,100% { transform: rotate(-3deg) } 50% { transform: rotate(3deg) } }
+@keyframes bruxa-acena { 0%,100% { transform: rotate(-14deg) } 50% { transform: rotate(16deg) } }
+@keyframes bruxa-brilho { 0% { opacity: 0; transform: translate(0,0) scale(.3) rotate(0deg) } 25% { opacity: 1 } 100% { opacity: 0; transform: translate(34px, var(--dy,0px)) scale(1.1) rotate(90deg) } }
+.bruxa-voando .robo-olhos { transform-box: fill-box; transform-origin: 50% 50% }
+.bruxa-voo { animation: bruxa-voo 1.5s ease-in-out infinite; transform-origin: 50% 60%; transform-box: fill-box }
+.bruxa-pairando { animation: bruxa-pairando 2.4s ease-in-out infinite; transform-origin: 50% 60%; transform-box: fill-box }
+.bruxa-cerdas { animation: bruxa-cerdas .45s ease-in-out infinite; transform-box: fill-box; transform-origin: 0% 50% }
+.bruxa-pairando .bruxa-cerdas { animation-duration: 1.4s }
+.bruxa-perna { animation: bruxa-perna .9s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 0% }
+.bruxa-perna-longe { animation-delay: -.45s }
+.bruxa-chapeu { animation: bruxa-chapeu .7s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100% }
+.bruxa-pairando .bruxa-chapeu { animation-duration: 2.2s }
+.bruxa-braco { animation: bruxa-braco .8s ease-in-out infinite; transform-box: fill-box; transform-origin: 100% 0% }
+.bruxa-acena { animation: bruxa-acena .8s ease-in-out infinite; transform-box: fill-box; transform-origin: 100% 100% }
+.bruxa-brilho { animation: bruxa-brilho 1.1s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50% }
+@media (prefers-reduced-motion: reduce) {
+  .pers-corre .pers-perna,.pers-corre .pers-braco-e,.pers-corre .pers-braco-d,.pers-corre .pers-asa-e,.pers-corre .pers-asa-d,
+  .bruxa-voo,.bruxa-pairando,.bruxa-cerdas,.bruxa-perna,.bruxa-chapeu,.bruxa-braco,.bruxa-acena,.bruxa-brilho { animation: none !important }
+}`;
+
+const Estrela = ({ x, y, r, cor, dy, atraso }: { x: number; y: number; r: number; cor: string; dy: number; atraso: number }) => (
+  <path className="bruxa-brilho" style={{ ["--dy" as any]: `${dy}px`, animationDelay: `${atraso}s` }} fill={cor}
+    d={`M${x} ${y - r} L${x + r * 0.32} ${y - r * 0.32} L${x + r} ${y} L${x + r * 0.32} ${y + r * 0.32} L${x} ${y + r} L${x - r * 0.32} ${y + r * 0.32} L${x - r} ${y} L${x - r * 0.32} ${y - r * 0.32} Z`} />
+);
+
+/** Robozinha bruxa de lado, sentada na vassoura e voando para a esquerda (cabelo/chapéu ao vento, cerdas balançando, estrelinhas). `pairando`: parada no ar, acenando. */
+export function BruxaVoando({ largura = 190, pairando = false, humor = "feliz" }: { largura?: number; pairando?: boolean; humor?: HumorRobo }) {
+  const p = BRUXA, s = p.pele, c = CORES[humor], pensa = humor === "pensativo";
+  return (
+    <svg data-robo-svg data-robo-voando={pairando ? "pairando" : "voando"} data-robo-avatar="bruxa" data-robo-humor={humor} className="bruxa-voando" viewBox="0 0 200 130" width={largura} height={(largura * 130) / 200}
+      role="img" aria-label={nomeDoAvatar("bruxa")} style={{ overflow: "visible" }}>
+      <g className={pairando ? "bruxa-pairando" : "bruxa-voo"}>
+        {/* estrelinhas que ficam para trás */}
+        <Estrela x={166} y={62} r={6} cor="#fde68a" dy={-14} atraso={0} />
+        <Estrela x={172} y={98} r={5} cor="#f9a8d4" dy={12} atraso={0.35} />
+        <Estrela x={158} y={78} r={4} cor="#c4b5fd" dy={-4} atraso={0.7} />
+        <Estrela x={176} y={80} r={3.5} cor="#fef08a" dy={6} atraso={0.2} />
+        {/* vassoura: cabo levemente inclinado para cima na frente, cerdas ao vento atrás */}
+        <g className="bruxa-cerdas">
+          <path d="M150 83 L194 66 Q201 90 194 114 L150 95 Z" fill="#fbbf24" stroke="#b45309" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M158 87 L192 78 M158 89 L196 90 M158 91 L192 103" stroke="#b45309" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </g>
+        <line x1="12" y1="79" x2="152" y2="90" stroke="#92400e" strokeWidth="5" strokeLinecap="round" />
+        <rect x="144" y="81" width="9" height="17" rx="3.5" fill="#7e22ce" stroke="#581c87" strokeWidth="1.2" transform="rotate(8 148 90)" />
+        {/* braço de trás segurando o cabo */}
+        <g>
+          <line x1="120" y1="66" x2="94" y2="85" stroke={s.membro} strokeWidth="8" strokeLinecap="round" opacity="0.85" />
+          <circle cx="92" cy="86" r="5.5" fill={s.mao} stroke={s.borda} strokeWidth="1.2" opacity="0.9" />
+        </g>
+        {/* perna de trás */}
+        <g className="bruxa-perna bruxa-perna-longe" opacity="0.85">
+          <rect x="112" y="82" width="10" height="23" rx="5" fill={s.membro} />
+          <ellipse cx="114" cy="106.5" rx="8" ry="4.6" fill={s.pe} />
+        </g>
+        {/* corpo sentado no cabo */}
+        <rect x="91" y="54" width="36" height="34" rx="11" fill={s.corpo} stroke={s.borda} strokeWidth="2" />
+        <rect x="98" y="64" width="22" height="14" rx="5" fill="#0f172a" />
+        <circle cx="104" cy="71" r="2.4" fill={c.corpo} className="robo-luz" /><circle cx="109" cy="71" r="2.4" fill={c.brilho} className="robo-luz robo-luz2" /><circle cx="114" cy="71" r="2.4" fill={c.corpo} className="robo-luz robo-luz3" />
+        {/* perna da frente balançando */}
+        <g className="bruxa-perna">
+          <rect x="102" y="82" width="10" height="23" rx="5" fill={s.membro} />
+          <ellipse cx="103" cy="106.5" rx="8" ry="4.6" fill={s.pe} />
+        </g>
+        {/* braço da frente: segura o cabo voando; parada, acena */}
+        {!pairando && (
+          <g className="bruxa-braco">
+            <line x1="100" y1="64" x2="80" y2="85" stroke={s.membro} strokeWidth="8" strokeLinecap="round" />
+            <circle cx="78" cy="86.5" r="5.8" fill={s.mao} stroke={s.borda} strokeWidth="1.3" />
+          </g>
+        )}
+        {/* cabeça (mesmo desenho dos outros bonecos, menor) com o chapéu ao vento */}
+        <g transform="translate(62 6) scale(0.78)">
+          {p.atrasCabeca}
+          <rect x="24" y="22" width="72" height="54" rx="22" fill={s.cabeca} stroke={s.borda} strokeWidth="2" />
+          <g className="bruxa-chapeu">{p.topo}</g>
+          <Cara p={p} c={c} pensa={pensa} cilios />
+          <circle cx="37" cy="58" r="3" fill={c.corpo} opacity="0.55" />
+          <circle cx="83" cy="58" r="3" fill={c.corpo} opacity="0.55" />
+        </g>
+        {/* parada no ar: o braço da frente sobe por cima da cabeça e acena */}
+        {pairando && (
+          <g className="bruxa-acena">
+            <line x1="94" y1="69" x2="66" y2="45" stroke={s.membro} strokeWidth="8" strokeLinecap="round" />
+            <circle cx="63" cy="42" r="6.5" fill={s.mao} stroke={s.borda} strokeWidth="1.3" />
+          </g>
+        )}
+      </g>
     </svg>
   );
 }
