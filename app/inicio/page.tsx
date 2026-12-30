@@ -32,6 +32,8 @@ import { correcoesVisiveis, correcaoConcluida, podeMarcarCanal, type Correcao, t
 import { campoResolucao, campoSemAcaoLinha, lerResolucoes, lerSemAcaoLinhas, resolucaoVale, rotuloStatus, serializarResolucao, type Resolucao, type StatusResolucao } from "../../lib/notifResolucao";
 import { comPrazoDe, ultimoAdiamento, type Adiamento } from "../../lib/tarefasVencidas";
 import { EVENTO_TAREFAS_ALTERADAS } from "../components/BloqueioTarefaVencida";
+import TarefaExtras from "../components/TarefaExtras";
+import { FILTROS_VAZIOS, passaFiltros, temFiltro, type Comentario, type FiltrosTarefas, type Subtarefa } from "../../lib/tarefasRicas";
 import { resumirDevolucoesPorCanal, type ResumoCanalDev } from "../../lib/devolucaoMotivos";
 import { foraDePromocao, type PromoValidade, type MarcaPromovido } from "../../lib/foraPromocao";
 import { avisoPendente, type Monitorado } from "../../lib/estoqueConcorrencia/regras";
@@ -88,6 +90,9 @@ export default function InicioPage() {
   const [conclusoes, setConclusoes] = useState<Conclusao[]>([]);
   const [adiamentos, setAdiamentos] = useState<Adiamento[]>([]);
   const [anexos, setAnexos] = useState<any[]>([]);
+  const [subtarefas, setSubtarefas] = useState<Subtarefa[]>([]);        // checklist de todas as tarefas (carregado uma vez)
+  const [comentariosT, setComentariosT] = useState<Comentario[]>([]);   // comentários de todas as tarefas
+  const [filtros, setFiltros] = useState<FiltrosTarefas>(FILTROS_VAZIOS);
   const [usuariosLista, setUsuariosLista] = useState<any[]>([]);
   const [saldoFull, setSaldoFull] = useState<any[]>([]);
   const [lancFull, setLancFull] = useState<any[]>([]);
@@ -290,6 +295,16 @@ export default function InicioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // checklist e comentários das tarefas; se as tabelas ainda não existirem, as tarefas seguem normais, sem essa parte
+  const carregarExtrasTarefas = async () => {
+    const [sb, cm] = await Promise.all([
+      supabase.from("home_tarefas_subtarefas").select("*").order("ordem").order("id"),
+      supabase.from("home_tarefas_comentarios").select("*").order("created_at").order("id"),
+    ]);
+    setSubtarefas(sb.error ? [] : (sb.data as Subtarefa[]) || []);
+    setComentariosT(cm.error ? [] : (cm.data as Comentario[]) || []);
+  };
+
   const carregarHome = async () => {
     const [m, t, c, a] = await Promise.all([
       supabase.from("home_responsaveis_canais").select("*"),
@@ -305,6 +320,7 @@ export default function InicioPage() {
     setTarefas((t.data || []).filter((x: any) => !x.legado).map((x: any) => ({ ...x, responsaveis: (x.responsaveis || []).map((e: string) => String(e).trim().toLowerCase()) })));
     setConclusoes(c.data || []);
     setAnexos(a.data || []);
+    await carregarExtrasTarefas();
     // trocas de data feitas pelos analistas (tarefa vencida); se a tabela ainda não existir, segue sem elas
     const ad = await supabase.from("home_tarefas_adiamentos").select("*").order("id");
     setAdiamentos(ad.error ? [] : ad.data || []);
@@ -430,10 +446,28 @@ export default function InicioPage() {
     const v = vencimento(t, hojeData);
     return v.data ? `${v.data} ${v.hora || "23:59"}` : "9999-12-31 23:59";
   };
+  const canaisDaPessoa = useMemo(() => {
+    const m = new Map<string, string[]>();
+    mapeamentos.forEach((x: any) => { const e = String(x.email || "").trim().toLowerCase(); m.set(e, [...(m.get(e) || []), String(x.canal || "")]); });
+    return m;
+  }, [mapeamentos]);
+  const canaisDoFiltro = useMemo(() => Array.from(new Set(mapeamentos.map((x: any) => String(x.canal || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [mapeamentos]);
+  const subsDaTarefa = useMemo(() => {
+    const m = new Map<string, Subtarefa[]>();
+    subtarefas.forEach((x) => { const k = String(x.tarefa_id); m.set(k, [...(m.get(k) || []), x]); });
+    return m;
+  }, [subtarefas]);
+  const comentariosDaTarefa = useMemo(() => {
+    const m = new Map<string, Comentario[]>();
+    comentariosT.forEach((x) => { const k = String(x.tarefa_id); m.set(k, [...(m.get(k) || []), x]); });
+    return m;
+  }, [comentariosT]);
   const tarefasFiltradas = useMemo(() => {
+    const ctx = { meuEmail: usuario?.email || "", canaisDe: (e: string) => canaisDaPessoa.get(e) || [], nomeDe: (e: string) => nomeDoEmail(e), subsDe: (id: number | string) => subsDaTarefa.get(String(id)) || [] };
     const base = minhasTarefas.filter((t: any) => {
       const sit = situacaoDe(t);
-      return aba === "todos" ? true : aba === "vencidos" ? sit === "vencida" : aba === "no_prazo" ? sit === "no_prazo" : sit === "concluida";
+      const naAba = aba === "todos" ? true : aba === "vencidos" ? sit === "vencida" : aba === "no_prazo" ? sit === "no_prazo" : sit === "concluida";
+      return naAba && passaFiltros(t, filtros, ctx);
     });
     return base.slice().sort((a: any, b: any) => {
       const fa = tarefaFeita(a), fb = tarefaFeita(b);
@@ -441,7 +475,7 @@ export default function InicioPage() {
       return chaveVenc(a).localeCompare(chaveVenc(b)) || Number(a.id) - Number(b.id);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [minhasTarefas, aba, conclusoes, hojeData, hojeInfo.hora, emailRef]);
+  }, [minhasTarefas, aba, conclusoes, hojeData, hojeInfo.hora, emailRef, filtros, canaisDaPessoa, subsDaTarefa, usuario]);
   const pgT = paginar(tarefasFiltradas.length, pagTarefas.pagina, pagTarefas.tamanho);
   const tarefasPagina = tarefasFiltradas.slice(pgT.inicio, pgT.fim);
 
@@ -1241,8 +1275,27 @@ export default function InicioPage() {
               ))}
             </div>
 
+            {/* busca e filtros das tarefas */}
+            <div className="flex flex-wrap items-center gap-2 mb-4" data-filtros-tarefas>
+              <input data-filtro-busca type="search" value={filtros.busca} onChange={(e) => { setFiltros({ ...filtros, busca: e.target.value }); pagTarefas.voltarAoInicio(); }} placeholder="🔎 Buscar por título, descrição, pessoa ou passo…"
+                className="flex-1 min-w-[14rem] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-indigo-500" />
+              <select data-filtro-prioridade value={filtros.prioridade} onChange={(e) => { setFiltros({ ...filtros, prioridade: e.target.value }); pagTarefas.voltarAoInicio(); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
+                <option value="todas">Toda prioridade</option><option value="Alta">Alta</option><option value="Média">Média</option><option value="Baixa">Baixa</option>
+              </select>
+              <select data-filtro-canal value={filtros.canal} onChange={(e) => { setFiltros({ ...filtros, canal: e.target.value }); pagTarefas.voltarAoInicio(); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
+                <option value="todos">Todos os canais</option>{canaisDoFiltro.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select data-filtro-tipo value={filtros.tipo} onChange={(e) => { setFiltros({ ...filtros, tipo: e.target.value as FiltrosTarefas["tipo"] }); pagTarefas.voltarAoInicio(); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
+                <option value="todos">Todos os tipos</option><option value="prazo">Com prazo</option><option value="ciclica">Cíclicas</option><option value="minhas">Só minhas (para mim)</option>
+              </select>
+              <select data-filtro-checklist value={filtros.checklist} onChange={(e) => { setFiltros({ ...filtros, checklist: e.target.value as FiltrosTarefas["checklist"] }); pagTarefas.voltarAoInicio(); }} className="bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none cursor-pointer">
+                <option value="todos">Com ou sem checklist</option><option value="com">Com checklist</option><option value="pendente">Com passos pendentes</option>
+              </select>
+              {temFiltro(filtros) && <button type="button" data-filtro-limpar onClick={() => { setFiltros(FILTROS_VAZIOS); pagTarefas.voltarAoInicio(); }} className="px-3 py-2 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white cursor-pointer">Limpar filtros</button>}
+            </div>
+
             <div className="space-y-2">
-              {tarefasPagina.length === 0 && <p data-tarefas-vazio className="text-xs text-slate-500 py-6 text-center">{ROTULO_SITUACAO[aba].vazio}</p>}
+              {tarefasPagina.length === 0 && <p data-tarefas-vazio className="text-xs text-slate-500 py-6 text-center">{temFiltro(filtros) ? "Nenhuma tarefa com esses filtros nesta aba." : ROTULO_SITUACAO[aba].vazio}</p>}
               {tarefasPagina.map((t: any) => {
                 const v = vencimento(t, hoje);
                 const cicl = ehCiclica(t);
@@ -1305,6 +1358,8 @@ export default function InicioPage() {
                           ))}
                         </div>
                       )}
+                      <TarefaExtras tarefa={t} subs={subsDaTarefa.get(String(t.id)) || []} comentarios={comentariosDaTarefa.get(String(t.id)) || []} meuEmail={meuEmail} admin={isAdmin}
+                        podeEditar={podeMexerNaTarefa(isAdmin, t, meuEmail)} nomeDe={nomeDoEmail} aoMudar={carregarExtrasTarefas} />
                     </div>
                     {podeMexerNaTarefa(isAdmin, t, meuEmail) && (
                       <div className="flex flex-col items-center gap-2 flex-shrink-0">

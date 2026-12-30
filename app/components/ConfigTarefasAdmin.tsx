@@ -8,7 +8,9 @@ import { buscarTudo } from "../../lib/buscarTudo";
 import { acessoTotal } from "../../lib/perfis";
 import { carregarFeriadosExtras, salvarFeriadosExtras } from "../../lib/diasUteisDb";
 import { feriadosExtras } from "../../lib/diasUteis";
-import { DIAS_SEMANA, ehCiclica, hhmm, textoCiclo } from "../../lib/tarefas";
+import { DIAS_SEMANA, agoraSP, ehCiclica, hhmm, textoCiclo } from "../../lib/tarefas";
+import { linhasDeChecklist, prazoDoModelo, type ModeloTarefa } from "../../lib/tarefasRicas";
+import ModelosTarefaAdmin from "./ModelosTarefaAdmin";
 import { nomeDeExibicao } from "../../lib/nomes";
 import Paginacao from "./Paginacao";
 import { usePaginacao } from "./usePaginacao";
@@ -29,6 +31,7 @@ const tarefaVazia = {
   ciclo: "diaria" as "diaria" | "semanal" | "mensal", ciclo_dia_semana: 1,
   responsaveis: [] as string[],
   avisoValor: "5", avisoUnidade: "1" as "1" | "60" | "1440",   // minutos / horas / dias
+  checklist: "",                                                // um passo por linha (só ao criar; depois o checklist se edita no cartão da tarefa, no Início)
 };
 
 export default function ConfigTarefasAdmin({ email, editarId }: { email: string; editarId?: string | null }) {
@@ -123,10 +126,25 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
       data_entrega: t.data_entrega ? String(t.data_entrega).slice(0, 10) : "", hora_entrega: hhmm(t.hora_entrega),
       ciclo: (t.ciclo === "semanal" || t.ciclo === "mensal" ? t.ciclo : "diaria") as "diaria" | "semanal" | "mensal", ciclo_dia_semana: Number.isInteger(t.ciclo_dia_semana) ? Number(t.ciclo_dia_semana) : 1,
       responsaveis: [...(t.responsaveis || [])],
-      avisoValor: m > 0 ? String(m / Number(unidade)) : "", avisoUnidade: unidade,
+      avisoValor: m > 0 ? String(m / Number(unidade)) : "", avisoUnidade: unidade, checklist: "",
     });
     setArquivosNovos([]);
     setEditandoId(t.id);
+    if (typeof window !== "undefined") setTimeout(() => document.querySelector("[data-form-tarefa]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+  // preenche o formulário (tarefa nova) com um modelo salvo
+  const usarModelo = (m: ModeloTarefa) => {
+    const min = Number(m.aviso_minutos) || 0;
+    const unidade: "1" | "60" | "1440" = min > 0 && min % 1440 === 0 ? "1440" : min > 0 && min % 60 === 0 ? "60" : "1";
+    const validos = new Set(analistas.map((a) => a.email));
+    setEditandoId(null); setArquivosNovos([]);
+    setNovaTarefa({
+      titulo: m.titulo || "", descricao: m.descricao || "", prioridade: m.prioridade || "Média",
+      tipo: m.tipo === "ciclica" ? "ciclica" : "prazo", data_entrega: prazoDoModelo(m, agoraSP().data), hora_entrega: hhmm(m.hora_entrega),
+      ciclo: (m.ciclo === "semanal" || m.ciclo === "mensal" ? m.ciclo : "diaria") as "diaria" | "semanal" | "mensal", ciclo_dia_semana: Number.isInteger(m.ciclo_dia_semana) ? Number(m.ciclo_dia_semana) : 1,
+      responsaveis: (m.responsaveis || []).map((e) => String(e).trim().toLowerCase()).filter((e) => validos.has(e)),
+      avisoValor: min > 0 ? String(min / Number(unidade)) : "", avisoUnidade: unidade, checklist: (m.subtarefas || []).join("\n"),
+    });
     if (typeof window !== "undefined") setTimeout(() => document.querySelector("[data-form-tarefa]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
   const cancelarEdicao = () => { setEditandoId(null); setNovaTarefa(tarefaVazia); setArquivosNovos([]); };
@@ -190,6 +208,12 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
       const { data: criada, error } = await supabase.from("home_tarefas").insert({ ...linha, criado_por: email, concluida: false }).select().single();
       if (error || !criada) { setSalvando(false); return alert("Erro ao criar a tarefa (a migração 20261104170000 já foi executada?): " + (error?.message || "")); }
       tarefaId = criada.id;
+      // checklist digitado no formulário (um passo por linha): vira os passos da tarefa nova
+      const passos = linhasDeChecklist(n.checklist);
+      if (passos.length) {
+        const { error: eSub } = await supabase.from("home_tarefas_subtarefas").insert(passos.map((titulo, i) => ({ tarefa_id: tarefaId, titulo, ordem: i + 1, criado_por: email })));
+        if (eSub) alert("A tarefa foi criada, mas não consegui salvar o checklist: " + eSub.message);
+      }
     }
 
     // anexos: sobe cada arquivo para o bucket "anexos" (pasta tarefas/<id>/) e registra na tabela
@@ -238,6 +262,7 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
       </div>
       <div hidden={!aberta} className="space-y-4" data-conteudo-config-tarefas>
       {faltaMigration && <div className="bg-amber-950/30 border border-amber-800/50 text-amber-200 text-xs rounded-xl p-4">⚠️ As tabelas da tela inicial ainda não existem no banco. Execute o SQL <strong>20261104150000_tela_inicial.sql</strong> no Supabase.</div>}
+      <ModelosTarefaAdmin email={email} form={novaTarefa} hoje={agoraSP().data} desativado={editandoId !== null} aoUsar={usarModelo} />
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" data-painel-admin>
               <form onSubmit={criarTarefa} data-form-tarefa className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl space-y-3">
                 <div className="flex items-center justify-between">
@@ -246,6 +271,11 @@ export default function ConfigTarefasAdmin({ email, editarId }: { email: string;
                 </div>
                 <input value={novaTarefa.titulo} onChange={(e) => setNovaTarefa({ ...novaTarefa, titulo: e.target.value })} placeholder="Título da tarefa" required className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500" />
                 <textarea value={novaTarefa.descricao} onChange={(e) => setNovaTarefa({ ...novaTarefa, descricao: e.target.value })} placeholder="Descrição / instruções (opcional)" rows={3} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500" />
+                {editandoId === null ? (
+                  <textarea data-checklist-novo value={novaTarefa.checklist} onChange={(e) => setNovaTarefa({ ...novaTarefa, checklist: e.target.value })} placeholder={"Checklist (opcional): um passo por linha\nEx.: Conferir preços\nAtualizar planilha"} rows={3} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white outline-none focus:border-cyan-500 resize-y" />
+                ) : (
+                  <p className="text-[10px] text-slate-500">O checklist e os comentários desta tarefa se editam no cartão dela, na aba Início.</p>
+                )}
 
                 {/* Responsáveis: uma tarefa só, com o status de cada pessoa */}
                 <div>
