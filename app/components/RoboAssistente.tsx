@@ -195,6 +195,7 @@ export default function RoboAssistente() {
   const [copiado, setCopiado] = useState("");
   const [caixa, setCaixa] = useState<{ id: string; tipo: "post" | "concorrente" | "varredura"; titulo: string; dados: any; em: number }[]>([]);   // enviado pela extensão do Chrome
   const [resumo, setResumo] = useState<string | null>(null);
+  const [resumosAuto, setResumosAuto] = useState<{ tipo: "dia" | "semana"; texto: string }[]>([]);   // resumo do dia (analista) e da semana (gestor), de /api/resumo
   const avatarAtual = useAvatarRobo();
   const [trocandoAvatar, setTrocandoAvatar] = useState(false);   // parabéns da semana ainda não lido
   const fim = useRef<HTMLDivElement>(null);
@@ -267,6 +268,21 @@ export default function RoboAssistente() {
     return () => clearTimeout(t);
   }, [email]);
 
+  // resumos automáticos: o do dia (analista) e o da semana (gestor); a rota calcula uma vez por dia/semana e só devolve o que ainda não foi lido
+  useEffect(() => {
+    if (!email) return;
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch("/api/resumo", { cache: "no-store" });
+        if (!r.ok) return;
+        const j = await r.json();
+        const itens = Array.isArray(j?.itens) ? j.itens.filter((x: any) => (x?.tipo === "dia" || x?.tipo === "semana") && typeof x.texto === "string" && x.texto) : [];
+        if (itens.length) setResumosAuto(itens);
+      } catch { /* sem rede: tenta na próxima visita */ }
+    }, 18000);
+    return () => clearTimeout(t);
+  }, [email]);
+
   const abrir = useCallback(() => setAberto(true), []);
   useEffect(() => {
     window.addEventListener(EVENTO_ROBO_ABRIR, abrir);
@@ -280,6 +296,15 @@ export default function RoboAssistente() {
     setResumo(null);
     try { localStorage.setItem(`robo_resumo_${email}`, JSON.stringify({ semana: semanaDe(), texto: resumo, lido: true })); } catch { /* ignora */ }
   }, [aberto, resumo, email]);
+
+  // ao abrir, os resumos do dia/semana entram na conversa (uma vez) e ficam marcados como lidos
+  useEffect(() => {
+    if (!aberto || !resumosAuto.length) return;
+    const itens = resumosAuto;
+    setResumosAuto([]);
+    setMsgs((m) => [...m, ...itens.map((x) => ({ role: "assistant" as const, content: x.texto }))]);
+    fetch("/api/resumo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "lido" }) }).catch(() => {});
+  }, [aberto, resumosAuto]);
 
   useEffect(() => { if (aberto) window.dispatchEvent(new Event(EVENTO_ROBO_PAINEL)); }, [aberto]);
   useEffect(() => {
@@ -375,7 +400,7 @@ export default function RoboAssistente() {
         className="group fixed bottom-[88px] right-6 z-[8950] w-12 h-12 rounded-full bg-gradient-to-br from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 shadow-xl shadow-cyan-900/40 cursor-pointer flex items-center justify-center print:hidden">
         <RoboCabeca tamanho={30} />
         {caixa.length > 0 && !aberto && <span data-robo-caixa-aviso title="Enviado pela extensão do Chrome" className="absolute -top-1 -left-1 min-w-4 h-4 px-1 rounded-full bg-fuchsia-500 border-2 border-slate-950 text-[9px] font-black text-white flex items-center justify-center">{caixa.length}</span>}
-        {resumo && !aberto && <span data-robo-assistente-aviso className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 border-2 border-slate-950 text-[9px] font-black text-white flex items-center justify-center">1</span>}
+        {(resumo ? 1 : 0) + resumosAuto.length > 0 && !aberto && <span data-robo-assistente-aviso className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 border-2 border-slate-950 text-[9px] font-black text-white flex items-center justify-center">{(resumo ? 1 : 0) + resumosAuto.length}</span>}
         <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] font-bold text-slate-100 opacity-0 group-hover:opacity-100 transition-opacity">Assistente</span>
       </button>
 
