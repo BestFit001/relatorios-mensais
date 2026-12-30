@@ -1,6 +1,7 @@
 // Agendador dos agentes do robozinho: todo dia 10:30 UTC (07:30 em Brasília) roda cada agente ligado que ainda não tem relatório de hoje.
 // Cada agente roda numa chamada própria (/api/agentes, limite de 60 s por agente) e estas chamadas saem em paralelo.
 import { NextResponse } from "next/server";
+import { comRegistro } from "../../../../lib/saudeRegistro";
 import { autorizarCron } from "../../../../lib/concorrentes/servidor";
 import { hojeIso } from "../../../../lib/agentes";
 import { todosAgentes } from "../../../../lib/agentesServidor";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const MAX_POR_VEZ = 25;
 
-export async function GET(req: Request) {
+async function tratar(req: Request) {
   const a = autorizarCron(req);
   if (a === "sem_segredo") return NextResponse.json({ erro: "CRON_SECRET não configurado." }, { status: 503 });
   if (a !== "ok") return NextResponse.json({ erro: "Negado." }, { status: 401 });
@@ -30,3 +31,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 }
+
+export const GET = comRegistro("agentes", tratar);

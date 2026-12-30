@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { comRegistro } from "../../../../lib/saudeRegistro";
 import { capturarDiario } from "../../../../lib/concorrentes/captura";
 import { capturarEstoque } from "../../../../lib/estoqueConcorrencia/servidor";
 import { autorizarCron, supabaseServidor } from "../../../../lib/concorrentes/servidor";
@@ -30,5 +31,6 @@ async function tratar(req: Request) {
   }
 }
 
-export const GET = tratar;
-export const POST = tratar;
+const registrada = comRegistro("daily-scraper", tratar);
+export const GET = registrada;
+export const POST = registrada;

@@ -16,6 +16,7 @@ import { OPCOES_PERIODO, descreverPeriodo, hojeSP, resolverPeriodo, type Periodo
 import PrazosEntregas from "./PrazosEntregas";
 import ConfigTarefasAdmin from "../components/ConfigTarefasAdmin";
 import RoboVisitaGestor from "../components/RoboVisitaGestor";
+import SaudeHub from "../components/SaudeHub";
 import Paginacao from "../components/Paginacao";
 import { usePaginacao } from "../components/usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
@@ -55,11 +56,12 @@ const usuario = (): { email: string; perfil: string; paginas: string[] } | null 
 const campo = "bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500 cursor-pointer";
 const rotuloMes = (m: string) => resolverPeriodo({ tipo: "mes", mes: m, inicio: "", fim: "" }).rotulo;
 
-type AbaGestor = "entregas" | "faturamento" | "ajustes";
+type AbaGestor = "entregas" | "faturamento" | "ajustes" | "saude";
 const ABAS: { id: AbaGestor; rotulo: string }[] = [
   { id: "entregas", rotulo: "📋 Entregas" },
   { id: "faturamento", rotulo: "💰 Faturamento" },
   { id: "ajustes", rotulo: "🛠️ Ajustes e-commerce" },
+  { id: "saude", rotulo: "🩺 Saúde do Hub" },
 ];
 
 export default function AreaGestorPage() {
@@ -265,7 +267,7 @@ export default function AreaGestorPage() {
             ))}
           </div>
           {/* o período vale para Entregas e Faturamento */}
-          {aba !== "ajustes" && (
+          {aba !== "ajustes" && aba !== "saude" && (
             <div className="flex flex-wrap items-end gap-3 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3" data-barra-periodo>
               <label className="text-[10px] font-bold uppercase text-slate-500 space-y-1 block">Período
                 <select data-tipo-periodo value={sel.tipo} onChange={(e) => { const tipo = e.target.value as TipoPeriodo; setSel(tipo === "custom" ? { ...sel, tipo, inicio: sel.inicio || periodo.inicio, fim: sel.fim || periodo.fim } : { ...sel, tipo }); }} className={campo + " block normal-case"}>
@@ -333,6 +335,8 @@ export default function AreaGestorPage() {
             {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
             <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
           </>)}
+
+          {aba === "saude" && <div className="bg-slate-900/90 p-6 rounded-2xl border border-emerald-900/40 shadow-xl"><SaudeHub /></div>}
 
           {/* ---------- ajustes e-commerce: fotos dos cadastros ---------- */}
           {aba === "ajustes" && (

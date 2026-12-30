@@ -1,6 +1,7 @@
 // Traz as notas fiscais do MÊS ATUAL de uma conta do Tiny (v3) para o banco, sozinho. Chamado por um agendador (?conta=best para a Best Fit; sem nada, GCA).
 // Só relê o mês corrente (para pegar cancelamentos de notas do mês); meses anteriores ficam como estão.
 import { NextResponse } from "next/server";
+import { comRegistro } from "../../../../lib/saudeRegistro";
 import { autorizarCron } from "../../../../lib/concorrentes/servidor";
 import { contaDe, mesAtual } from "../../../../lib/contasTiny";
 import { refletirNotasNosFaturados, sincronizarPaginaNotas } from "../../../../lib/tinyGcaNotas";
@@ -9,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function GET(req: Request) {
+async function tratar(req: Request) {
   const a = autorizarCron(req);
   if (a === "sem_segredo") return NextResponse.json({ erro: "CRON_SECRET não configurado." }, { status: 503 });
   if (a !== "ok") return NextResponse.json({ erro: "Negado." }, { status: 401 });
@@ -37,3 +38,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, motivo: "falha" }, { status: 500 });
   }
 }
+
+export const GET = comRegistro((req) => (new URL(req.url).searchParams.get("conta") === "best" ? "gca-notas-best" : "gca-notas"), tratar);
