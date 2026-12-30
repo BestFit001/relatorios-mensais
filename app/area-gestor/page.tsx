@@ -15,6 +15,7 @@ import { canalDasLivesDoBanco, pedidosDeLive, removerVendasDeLive } from "../../
 import { OPCOES_PERIODO, descreverPeriodo, hojeSP, resolverPeriodo, type PeriodoSel, type TipoPeriodo } from "../../lib/periodoRanking";
 import PrazosEntregas from "./PrazosEntregas";
 import ConfigTarefasAdmin from "../components/ConfigTarefasAdmin";
+import RoboVisitaGestor from "../components/RoboVisitaGestor";
 import Paginacao from "../components/Paginacao";
 import { usePaginacao } from "../components/usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
@@ -325,6 +326,9 @@ export default function AreaGestorPage() {
           {aba === "entregas" && (<>
             {/* ---------- entregas no prazo x atrasos ---------- */}
             <PrazosEntregas inicio={periodo.inicio} fim={periodo.fim} rotuloPeriodo={descreverPeriodo(periodo)} />
+
+            {/* ---------- o robô visita os colaboradores escolhidos ---------- */}
+            <div className="bg-slate-900/90 p-6 rounded-2xl border border-cyan-900/40 shadow-xl"><RoboVisitaGestor /></div>
 
             {/* ---------- tarefas e configurações do administrador (alimentam a aba Início) ---------- */}
             <ConfigTarefasAdmin email={email} editarId={editarTarefaId} />
