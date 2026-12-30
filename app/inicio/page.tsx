@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import Navbar from "../components/Navbar";
 import Avatar from "../components/Avatar";
+import LinksClicaveis from "../components/LinksClicaveis";
 import DatasComerciais from "./DatasComerciais";
 import AgentesRelatorios from "../components/AgentesRelatorios";
 import FormularioEvento from "./FormularioEvento";
@@ -835,7 +836,7 @@ export default function InicioPage() {
                       <div className="text-sm font-bold text-white">{e.tipo === "ferias" ? `🏖️ ${nomeDoEmail(e.email)} — férias` : `🗓️ ${e.titulo}`}</div>
                       {pode && <button type="button" data-editar-evento onClick={() => abrirEdicaoEvento(e)} title={e.tipo === "ferias" ? "Editar férias" : "Editar evento"} className="text-slate-400 hover:text-cyan-300 text-sm cursor-pointer">✏️</button>}
                     </div>
-                    {e.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line">{e.descricao}</div>}
+                    {e.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line break-words"><LinksClicaveis texto={e.descricao} /></div>}
                     <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-slate-400">
                       {e.tipo === "ferias"
                         ? <span>{dataBR(e.data_inicio)} a {dataBR(e.data_fim)} · {diasDoPeriodo(e)} dia(s)</span>
@@ -855,7 +856,7 @@ export default function InicioPage() {
                       <div className={`text-sm font-bold ${feita ? "text-slate-500 line-through" : "text-white"}`}>{ehCiclica(t) && "🔁 "}{t.titulo}</div>
                       {isAdmin && <button data-editar-cal onClick={() => iniciarEdicao(t)} title="Editar tarefa" className="text-slate-500 hover:text-cyan-300 text-sm cursor-pointer">✏️</button>}
                     </div>
-                    {t.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line">{t.descricao}</div>}
+                    {t.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line break-words"><LinksClicaveis texto={t.descricao} /></div>}
                     <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px]">
                       <span className={`px-2 py-0.5 rounded border font-bold ${corPrioridade(t.prioridade)}`}>{t.prioridade}</span>
                       <span className="text-slate-400">{rotuloPapel(o.papel)}{hhmm(t.hora_entrega) ? ` · até ${hhmm(t.hora_entrega)}` : ""}{ehCiclica(t) ? ` · ${textoCiclo(t)}` : ""}</span>
@@ -1263,7 +1264,7 @@ export default function InicioPage() {
                         <div className={`text-sm font-bold ${feita ? "text-slate-500 line-through" : "text-white"}`}>{cicl && <span title={textoCiclo(t)}>🔁 </span>}{t.titulo}{ehAutoAtribuida(t) && <span data-tarefa-propria title={ehTarefaPropria(t, meuEmail) ? "Criada por você, só para você" : `Criada por ${nomeDoEmail(String(t.criado_por))}, só para si`} className="ml-2 align-middle text-[9px] font-bold px-1.5 py-0.5 rounded border border-indigo-800/60 bg-indigo-950/40 text-indigo-300">{ehTarefaPropria(t, meuEmail) ? "👤 minha" : "👤 própria"}</span>}</div>
                         <button type="button" data-enviar-chat-tarefa title="Enviar esta tarefa no chat" onClick={() => compartilharNoChat({ tipo: "tarefa", tarefa_id: t.id })} className="shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:text-white cursor-pointer">💬 Enviar no chat</button>
                       </div>
-                      {t.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line">{t.descricao}</div>}
+                      {t.descricao && <div className="text-[11px] text-slate-400 mt-0.5 whitespace-pre-line break-words"><LinksClicaveis texto={t.descricao} /></div>}
 
                       {/* status de cada responsável */}
                       <div className="flex flex-wrap items-center gap-1.5 mt-2">

@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "./Avatar";
+import LinksClicaveis from "./LinksClicaveis";
 import { type MensagemChat, horaSP, nomeDoEmail, pdfDaMensagem, rotaDaNotificacao, rotuloDoLink, tamanhoLegivel, URL_NO_TEXTO } from "../../lib/chat";
 
 const chip = "px-1.5 py-0.5 rounded text-[10px] font-bold border";
@@ -85,7 +86,7 @@ function CartaoTarefa({ p, abrir }: { p: any; abrir: () => void }) {
     <div className="w-60 sm:w-64 space-y-1.5" data-card-tarefa>
       <p className="text-[10px] font-bold uppercase text-slate-400">📝 Tarefa</p>
       <p className={`text-xs font-bold leading-snug ${p.concluida ? "line-through text-slate-400" : "text-white"}`}>{p.titulo}</p>
-      {p.descricao && <p className="text-[11px] text-slate-300 line-clamp-3">{p.descricao}</p>}
+      {p.descricao && <p className="text-[11px] text-slate-300 line-clamp-3 break-words"><LinksClicaveis texto={p.descricao} curto /></p>}
       <div className="flex flex-wrap gap-1">
         {prazo && <span className={`${chip} bg-slate-800 text-slate-300 border-slate-700`}>{prazo}</span>}
         {p.prioridade && <span className={`${chip} bg-amber-950/60 text-amber-300 border-amber-800/60`}>{p.prioridade}</span>}
