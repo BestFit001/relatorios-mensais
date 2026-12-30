@@ -196,8 +196,48 @@ const GATO: Partes = {
     : <path d="M60 57 L60 59.5 M53 59.5 Q56.5 64.5 60 59.5 Q63.5 64.5 67 59.5" fill="none" stroke={c.olho} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />,
 };
 
+// ---------- Robozinha bruxa: chapéu pontudo com estrela, vassoura e cílios ----------
+const BRUXA: Partes = {
+  pele: { cabeca: "#f3e8ff", borda: "#7e22ce", corpo: "#d8b4fe", membro: "#c084fc", mao: "#f3e8ff", pe: "#581c87" },
+  atras: (<g>
+    <line x1="106" y1="64" x2="100" y2="134" stroke="#92400e" strokeWidth="3.4" strokeLinecap="round" />
+    <path d="M92 130 L110 128 L116 146 L88 147 Z" fill="#fbbf24" stroke="#b45309" strokeWidth="1.4" strokeLinejoin="round" />
+    <line x1="97" y1="133" x2="95" y2="145" stroke="#b45309" strokeWidth="1.2" /><line x1="103" y1="132" x2="102" y2="146" stroke="#b45309" strokeWidth="1.2" /><line x1="109" y1="131" x2="109" y2="146" stroke="#b45309" strokeWidth="1.2" />
+    <rect x="91" y="127" width="20" height="5" rx="2.5" fill="#7e22ce" />
+  </g>),
+  atrasCabeca: (<g>
+    <rect x="17" y="40" width="7" height="16" rx="3.5" fill="#c084fc" /><rect x="96" y="40" width="7" height="16" rx="3.5" fill="#c084fc" />
+  </g>),
+  topo: (<g>
+    <path d="M42 26 C45 15 52 8 64 4 C69 2.5 74 4 77 8 C72 7 69 10 70 14 C72 18 77 22 80 26 Z" fill="#4c1d95" stroke="#2e1065" strokeWidth="1.4" strokeLinejoin="round" />
+    <ellipse cx="60" cy="26" rx="36" ry="5.5" fill="#5b21b6" stroke="#2e1065" strokeWidth="1.4" />
+    <path d="M44 23.5 Q60 28 78 23.5 L77.5 20 Q60 24.5 44.5 20 Z" fill="#facc15" />
+    <path d="M60 11.5 L61.6 15 L65.4 15.4 L62.5 17.9 L63.4 21.6 L60 19.7 L56.6 21.6 L57.5 17.9 L54.6 15.4 L58.4 15 Z" fill="#fde68a" className="robo-antena" />
+  </g>),
+};
+
+// ---------- Robô cavaleiro: capacete de aço com penacho, protetores laterais e escudo ----------
+const CAVALEIRO: Partes = {
+  pele: { cabeca: "#f1f5f9", borda: "#475569", corpo: "#cbd5e1", membro: "#94a3b8", mao: "#e2e8f0", pe: "#334155" },
+  atras: (<g>
+    <path d="M90 84 L116 84 L116 106 C116 116 108 122 103 126 C98 122 90 116 90 106 Z" fill="#2563eb" stroke="#1e3a8a" strokeWidth="1.8" strokeLinejoin="round" />
+    <path d="M103 90 L105.6 96 L112 96.6 L107.2 100.8 L108.7 107 L103 103.7 L97.3 107 L98.8 100.8 L94 96.6 L100.4 96 Z" fill="#fde68a" />
+  </g>),
+  atrasCabeca: (<g>
+    <path d="M24 38 L12 44 L12 62 L24 66 Z" fill="#94a3b8" stroke="#475569" strokeWidth="1.6" strokeLinejoin="round" />
+    <path d="M96 38 L108 44 L108 62 L96 66 Z" fill="#94a3b8" stroke="#475569" strokeWidth="1.6" strokeLinejoin="round" />
+  </g>),
+  topo: (<g>
+    <path d="M30 34 Q60 14 90 34 L90 38 Q60 20 30 38 Z" fill="#94a3b8" stroke="#475569" strokeWidth="1.6" strokeLinejoin="round" />
+    <rect x="56" y="14" width="8" height="12" rx="3" fill="#64748b" stroke="#475569" strokeWidth="1.4" />
+    <path d="M60 14 C58 4 66 -1 78 2 C74 4 72 7 74 11 C70 9 66 11 64 14 Z" fill="#f59e0b" stroke="#b45309" strokeWidth="1.3" strokeLinejoin="round" className="robo-antena" />
+    <circle cx="36" cy="36" r="1.7" fill="#475569" /><circle cx="84" cy="36" r="1.7" fill="#475569" />
+  </g>),
+};
+
 const PARTES: Record<Exclude<AvatarId, "robo">, { partes: Partes; cilios?: boolean }> = {
   robozinha: { partes: ROBOZINHA, cilios: true }, dragao: { partes: DRAGAO }, ete: { partes: ETE }, cachorro: { partes: CACHORRO }, gato: { partes: GATO },
+  bruxa: { partes: BRUXA, cilios: true }, cavaleiro: { partes: CAVALEIRO },
 };
 
 /** Corpo inteiro de um personagem novo (o robozinho clássico continua em RoboTarefas.tsx). */

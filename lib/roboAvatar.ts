@@ -6,6 +6,8 @@ export const AVATARES = [
   { id: "ete", nome: "Etezinho" },
   { id: "cachorro", nome: "Cachorrinho" },
   { id: "gato", nome: "Gatinho" },
+  { id: "bruxa", nome: "Robozinha bruxa" },
+  { id: "cavaleiro", nome: "Robô cavaleiro" },
 ] as const;
 export type AvatarId = (typeof AVATARES)[number]["id"];
 export const AVATAR_PADRAO: AvatarId = "robo";
