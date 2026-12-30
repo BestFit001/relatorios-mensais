@@ -105,10 +105,16 @@ export default function CorrecaoAnunciosPage() {
       const avisosIA: string[] = [];
       const pedidos = planilha.grupos.flatMap((g) => {
         const esc = escolhas[g.chave]; const modelo = modeloDe(esc?.modeloId ?? null);
-        if (!esc?.usarIA || !modelo || !String(modelo.descricao_complementar || "").trim()) return [];
+        // anúncio de referência (link ou texto colado): a descrição se inspira nele, mesmo sem marcar "usar IA"
+        const temAnuncio = !!(esc?.linkAnuncio || esc?.textoAnuncio);
+        if (!modelo) return [];
+        if (!temAnuncio && (!esc?.usarIA || !String(modelo.descricao_complementar || "").trim())) return [];
         const marca = g.marca || "Best Fit";
         const c = conteudoPeloModelo(nomeParaComparar(g.nomeAtual), marca, modelo, linhasExtras);
-        return [{ chave: g.chave, descricaoModelo: String(modelo.descricao_complementar), trocas: c.comparacao.trocas, marca }];
+        return [{
+          chave: g.chave, descricaoModelo: String(modelo.descricao_complementar || ""), trocas: c.comparacao.trocas, marca,
+          ...(temAnuncio ? { nome: (esc.titulo || "").trim() || c.titulo, linkAnuncio: esc.linkAnuncio || "", textoAnuncio: esc.textoAnuncio || "" } : {}),
+        }];
       });
       for (let i = 0; i < pedidos.length; i += 3) {
         setOcupado(`A IA está reescrevendo as descrições (${Math.min(i + 3, pedidos.length)} de ${pedidos.length})…`);

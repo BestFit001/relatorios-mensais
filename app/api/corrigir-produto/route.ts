@@ -8,6 +8,8 @@ import { gerarTexto, provedoresConfigurados, resumirFalhas } from "../../../lib/
 import { MOTIVO_SEM_CHAVE } from "../../../lib/adaptarModelo";
 import { ErroValidacao } from "../../../lib/concorrentes/tipos";
 import { lerAnuncioML } from "../../../lib/anuncioML";
+import { anuncioDeTextoColado } from "../../../lib/anuncioTextoColado";
+import { idDoAnuncio } from "../../../lib/concorrentes/mercadolivre/url";
 import {
   CAMPOS_TEXTO, TEXTO_VAZIO, conferirGravacao, corpoAtualizarProdutoV3, lerCorrecao, mudancas, pedidoCorrecaoProduto, textoDoProdutoV3,
   type CampoTexto, type TextoProduto,
@@ -84,8 +86,14 @@ export async function POST(req: Request) {
       const provedores = provedoresConfigurados();
       if (!provedores.length) return json({ erro: MOTIVO_SEM_CHAVE }, 503);
       const atual = textoRecebido(c?.atual);
+      // texto colado pelo usuário (o Mercado Livre bloqueia a leitura pelo servidor) vale no lugar da leitura do link
+      const textoColado = String(c?.textoAnuncio || "").slice(0, 20000);
       let anuncio = null;
-      if (link) {
+      if (textoColado) {
+        const t = anuncioDeTextoColado(textoColado, link, idDoAnuncio(link) || "");
+        if (!t.anuncio) return json({ erro: t.erro, anuncio: true }, 400);
+        anuncio = t.anuncio;
+      } else if (link) {
         try { anuncio = await lerAnuncioML(link); }
         catch (e: any) { return json({ erro: e?.message || "Não consegui ler o anúncio do Mercado Livre.", anuncio: true }, e instanceof ErroValidacao ? 400 : 502); }
       }

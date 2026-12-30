@@ -11,6 +11,8 @@ import { salvarFotoNoBanco } from "../../lib/bancoImagens";
 import { MAX_FOTOS } from "../../lib/imagensAnuncio";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import type { AnuncioML } from "../../lib/anuncioML";
+import { anuncioDeTextoColado } from "../../lib/anuncioTextoColado";
+import ColarTextoAnuncio from "./ColarTextoAnuncio";
 import Paginacao from "./Paginacao";
 import { usePaginacao } from "./usePaginacao";
 import { fotoDoAnuncio } from "./AnuncioReferenciaPai";
@@ -49,6 +51,7 @@ export default function CorrigirProdutoTiny() {
   const [lendoLink, setLendoLink] = useState(false);
   const [anuncio, setAnuncio] = useState<AnuncioML | null>(null);
   const [erroLink, setErroLink] = useState("");
+  const [textoColado, setTextoColado] = useState("");   // página do anúncio colada (plano B quando o servidor não consegue ler o link)
   const [fotosML, setFotosML] = useState<string[]>([]);
   const pagFotos = usePaginacao("correcao_produto_fotos", 10);
 
@@ -99,7 +102,7 @@ export default function CorrigirProdutoTiny() {
 
   async function lerLink() {
     if (!link.trim() || lendoLink) return;
-    setLendoLink(true); setErroLink(""); setAnuncio(null); setFotosML([]);
+    setLendoLink(true); setErroLink(""); setAnuncio(null); setFotosML([]); setTextoColado("");
     try {
       const r = await fetch("/api/anuncio-ml", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "ler", url: link.trim() }) });
       const j = await r.json().catch(() => ({}));
@@ -107,6 +110,12 @@ export default function CorrigirProdutoTiny() {
       setAnuncio(j.anuncio); pagFotos.voltarAoInicio();
     } catch (e: any) { setErroLink(String(e?.message || e)); }
     setLendoLink(false);
+  }
+  function usarTextoColado(colado: string): string | null {
+    const r = anuncioDeTextoColado(colado, /^https?:\/\//i.test(link.trim()) ? link.trim() : "");
+    if (!r.anuncio) return r.erro;
+    setErroLink(""); setFotosML([]); setAnuncio(r.anuncio); setTextoColado(r.anuncio.descricao);
+    return null;
   }
 
   const camposEscolhidos = useMemo(() => CAMPOS_TEXTO.map((c) => c.campo).filter((c) => campos.has(c)), [campos]);
@@ -118,7 +127,7 @@ export default function CorrigirProdutoTiny() {
     try {
       const j = await chamar({
         acao: "gerar", atual: produto.texto, marca: produto.marca, campos: camposEscolhidos,
-        instrucao: comAjuste ? ajuste : instrucao, linkAnuncio: anuncio?.url || "", proposta: comAjuste ? proposta : null,
+        instrucao: comAjuste ? ajuste : instrucao, linkAnuncio: anuncio?.url || "", ...(anuncio?.fonte === "texto" && textoColado ? { textoAnuncio: textoColado } : {}), proposta: comAjuste ? proposta : null,
       });
       setProposta(j.proposta); if (comAjuste) setAjuste("");
       setAviso({ ok: true, texto: `Proposta pronta (${j.ia || "IA"}). Revise, edite se quiser e envie ao Tiny. Nada foi alterado no Tiny ainda.` });
@@ -264,15 +273,22 @@ export default function CorrigirProdutoTiny() {
             <div className="flex flex-col sm:flex-row gap-2">
               <input type="url" data-cp-link value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); lerLink(); } }} placeholder="https://produto.mercadolivre.com.br/MLB-5633095397-..." className={campo + " flex-1"} />
               <button type="button" data-cp-ler-link onClick={lerLink} disabled={lendoLink || !link.trim()} className={`${botao} bg-purple-600 text-white hover:bg-purple-500`}>{lendoLink ? "Lendo anúncio..." : "Ler anúncio"}</button>
-              {anuncio && <button type="button" onClick={() => { setAnuncio(null); setLink(""); setFotosML([]); }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Remover</button>}
+              {anuncio && <button type="button" onClick={() => { setAnuncio(null); setLink(""); setFotosML([]); setTextoColado(""); }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Remover</button>}
             </div>
-            {erroLink && <p data-cp-erro-link className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2">{erroLink}</p>}
+            {erroLink && (
+              <div data-cp-erro-link className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2 space-y-1">
+                <p className="font-semibold">Não consegui ler esse anúncio pelo servidor.</p>
+                <p className="text-rose-200/80">O Mercado Livre costuma bloquear a leitura automática. Sem problema: use o texto copiado do anúncio (passo a passo logo abaixo).</p>
+                <details className="text-rose-200/60"><summary className="cursor-pointer">Detalhe técnico</summary><p className="mt-1">{erroLink}</p></details>
+              </div>
+            )}
+            {!anuncio && <ColarTextoAnuncio prefixo="cpa" aberto={!!erroLink} onUsar={usarTextoColado} />}
             {anuncio && (
               <div data-cp-anuncio className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex gap-3">
                 {anuncio.fotos[0] && /* eslint-disable-next-line @next/next/no-img-element */ <img src={fotoDoAnuncio(anuncio.fotos[0])} alt="" className="w-16 h-16 object-cover rounded-md bg-black/30 shrink-0" />}
                 <div className="min-w-0 text-xs text-slate-300 space-y-0.5">
                   <p className="text-sm font-semibold text-white">{anuncio.titulo}</p>
-                  <p className="text-slate-400">{[anuncio.marca && `Marca: ${anuncio.marca}`, anuncio.mlb_id].filter(Boolean).join(" · ")} · {anuncio.atributos.length} item(ns) na ficha · {anuncio.fotos.length} foto(s) · {anuncio.descricao ? `descrição com ${anuncio.descricao.length} caracteres` : "sem descrição"}</p>
+                  <p className="text-slate-400">{anuncio.fonte === "texto" ? `Texto colado com ${anuncio.descricao.length.toLocaleString("pt-BR")} caracteres${anuncio.preco != null ? ` · R$ ${anuncio.preco.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : ""}` : <>{[anuncio.marca && `Marca: ${anuncio.marca}`, anuncio.mlb_id].filter(Boolean).join(" · ")} · {anuncio.atributos.length} item(ns) na ficha · {anuncio.fotos.length} foto(s) · {anuncio.descricao ? `descrição com ${anuncio.descricao.length} caracteres` : "sem descrição"}</>}</p>
                   {anuncio.fonte === "pagina" && <p className="text-amber-300">Li pela página (a API do Mercado Livre não respondeu): pode haver menos detalhes.</p>}
                 </div>
               </div>

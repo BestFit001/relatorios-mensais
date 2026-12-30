@@ -147,7 +147,7 @@ export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaCo
       const sim = e.decisao === "sim" && !!modeloDe(e.modeloId);
       out[p.chave] = {
         modeloId: sim ? e.modeloId : null, ...(sim && txtSku(modeloDe(e.modeloId)?.sku) ? { modeloSku: txtSku(modeloDe(e.modeloId)?.sku) } : {}), titulo: sim ? e.titulo.trim() : "", usarIA: iaConfigurada && e.usarIA && (modo === "cadastro" || sim),
-        ...(modo === "cadastro" && (e.linkAnuncio || e.textoAnuncio) ? { linkAnuncio: e.linkAnuncio, ...(e.textoAnuncio ? { textoAnuncio: e.textoAnuncio } : {}), fotosAnuncio: e.fotosAnuncio } : {}),
+        ...(e.linkAnuncio || e.textoAnuncio ? { linkAnuncio: e.linkAnuncio, ...(e.textoAnuncio ? { textoAnuncio: e.textoAnuncio } : {}), ...(modo === "cadastro" ? { fotosAnuncio: e.fotosAnuncio } : {}) } : {}),
       };
     }
     onConfirmar(out);
@@ -274,7 +274,7 @@ export default function ComparacaoModelos({ pais, modelos: modelosIniciais, iaCo
                     : "Sem modelo de referência: o título fica como o nome do produto, a categoria fica em branco e as medidas vêm da aba Dimensões e Peso ou do cadastro (só se não houver nenhuma informação ficam as genéricas 20×20×20 cm e 0,5 kg). A descrição sai genérica."}</p>
                 )}
 
-                {modo === "cadastro" && <AnuncioReferenciaPai id={p.chave} iaConfigurada={iaConfigurada} aoMudar={(v) => mudar(p.chave, (x) => ({ ...x, linkAnuncio: v.link, textoAnuncio: v.texto || "", fotosAnuncio: v.fotos }))} />}
+                {(modo === "cadastro" || e.decisao === "sim") && <AnuncioReferenciaPai id={p.chave} iaConfigurada={iaConfigurada} semFotos={modo === "correcao"} aoMudar={(v) => mudar(p.chave, (x) => ({ ...x, linkAnuncio: v.link, textoAnuncio: v.texto || "", fotosAnuncio: v.fotos }))} />}
 
                 {(modo === "cadastro" || e.decisao === "sim") && <label className={`flex items-center gap-2 text-xs ${iaConfigurada ? "text-gray-300" : "text-gray-600"}`}>
                   <input data-comp-ia type="checkbox" disabled={!iaConfigurada} checked={iaConfigurada && e.usarIA} onChange={(ev) => mudar(p.chave, (x) => ({ ...x, usarIA: ev.target.checked }))} className="accent-purple-600" />

@@ -9,14 +9,17 @@ import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { MAX_FOTOS } from "../../lib/imagensAnuncio";
 import type { AnuncioML } from "../../lib/anuncioML";
 import { anuncioDeTextoColado } from "../../lib/anuncioTextoColado";
+import ColarTextoAnuncio from "./ColarTextoAnuncio";
 
 const reais = (n: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 export const fotoDoAnuncio = (u: string) => `/api/anuncio-ml?foto=${encodeURIComponent(u)}`;
 
-export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
+export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar, semFotos = false }: {
   /** identifica o produto pai (guarda o tamanho de página por tela) */
   id: string;
   iaConfigurada: boolean;
+  /** Correção de anúncios: só a descrição usa o anúncio (nada de escolher fotos) */
+  semFotos?: boolean;
   /** `link` só vem preenchido depois que o anúncio foi lido com sucesso; `texto` = página colada pelo usuário (quando o servidor não consegue ler o link); `fotos` = fotos escolhidas como base (vazio = nenhuma) */
   aoMudar: (v: { link: string; texto?: string; fotos: string[] }) => void;
 }) {
@@ -25,8 +28,6 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
   const [colando, setColando] = useState(false);
-  const [colado, setColado] = useState("");
-  const [erroColado, setErroColado] = useState("");
   const [anuncio, setAnuncio] = useState<AnuncioML | null>(null);
   const [usarFotos, setUsarFotos] = useState<boolean | null>(null);
   const [escolhidas, setEscolhidas] = useState<string[]>([]);
@@ -44,14 +45,15 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
     setLendo(false);
   }
   /** Plano B: o Mercado Livre bloqueia o servidor, mas o navegador do usuário abre o anúncio; ele copia a página e cola aqui. */
-  function usarTextoColado() {
+  function usarTextoColado(colado: string): string | null {
     const link = /^https?:\/\//i.test(texto.trim()) ? texto.trim() : "";
     const r = anuncioDeTextoColado(colado, link);
-    if (!r.anuncio) { setErroColado(r.erro); return; }
-    setErroColado(""); setErro(""); setUsarFotos(null); setEscolhidas([]); setAnuncio(r.anuncio); setColando(false);
+    if (!r.anuncio) return r.erro;
+    setErro(""); setUsarFotos(null); setEscolhidas([]); setAnuncio(r.anuncio); setColando(false);
     aoMudar({ link, texto: r.anuncio.descricao, fotos: [] });
+    return null;
   }
-  function limpar() { setTexto(""); setColado(""); setColando(false); setErroColado(""); setAnuncio(null); setErro(""); setUsarFotos(null); setEscolhidas([]); aoMudar({ link: "", fotos: [] }); }
+  function limpar() { setTexto(""); setColando(false); setAnuncio(null); setErro(""); setUsarFotos(null); setEscolhidas([]); aoMudar({ link: "", fotos: [] }); }
 
   function escolher(sim: boolean) {
     setUsarFotos(sim);
@@ -87,30 +89,7 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
           <details className="text-rose-200/60"><summary className="cursor-pointer">Detalhe técnico</summary><p className="mt-1">{erro}</p></details>
         </div>
       )}
-      {!anuncio && (
-        <div className="space-y-2" data-ml-colar>
-          {!colando
-            ? <button type="button" data-ml-colar-abrir onClick={() => setColando(true)} className="text-xs text-purple-300 hover:text-purple-200 underline underline-offset-2 cursor-pointer">📋 Ou colar o texto copiado do anúncio</button>
-            : (
-              <div className="border border-purple-800/60 rounded-lg p-3 space-y-2 bg-[#1b1f38]/60">
-                <p className="text-xs font-semibold text-purple-200">Colar o texto do anúncio</p>
-                <ol className="text-xs text-gray-300 list-decimal pl-4 space-y-0.5">
-                  <li>Abra o anúncio no Mercado Livre (nesta ou em outra aba).</li>
-                  <li>Aperte <b>Ctrl+A</b> (seleciona a página toda) e <b>Ctrl+C</b> (copia).</li>
-                  <li>Cole aqui embaixo (<b>Ctrl+V</b>) e clique em “Usar este texto”.</li>
-                </ol>
-                <textarea data-ml-texto value={colado} onChange={(e) => { setColado(e.target.value); setErroColado(""); }} rows={6} placeholder="Cole aqui o texto da página do anúncio…"
-                  className="w-full bg-[#1b1f38] text-xs text-white px-3 py-2 rounded-lg border border-gray-700 focus:border-purple-500 outline-none resize-y" />
-                {erroColado && <p data-ml-erro-colado className="text-xs text-rose-300">{erroColado}</p>}
-                <div className="flex items-center gap-2">
-                  <button type="button" data-ml-usar-texto onClick={usarTextoColado} disabled={!colado.trim()} className={`${botao} bg-purple-600 hover:bg-purple-500 text-white`}>Usar este texto</button>
-                  <span className="text-xs text-gray-500">{colado.length ? `${colado.length.toLocaleString("pt-BR")} caracteres` : ""}</span>
-                </div>
-                <p className="text-xs text-gray-500">Quando o texto vem da página colada, as fotos do anúncio não ficam disponíveis (só a descrição é gerada).</p>
-              </div>
-            )}
-        </div>
-      )}
+      {!anuncio && <ColarTextoAnuncio prefixo="ml" aberto={colando} onUsar={usarTextoColado} />}
 
       {anuncio && (
         <div className="space-y-2" data-ml-anuncio>
@@ -125,7 +104,7 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
             </div>
           </div>
 
-          {anuncio.fotos.length > 0 && (
+          {!semFotos && anuncio.fotos.length > 0 && (
             <div className="border border-gray-700 rounded-lg p-3 space-y-2" data-ml-fotos>
               <p className="text-sm text-white font-medium">Quer usar as fotos deste anúncio como base para as suas imagens?</p>
               <div className="flex flex-wrap gap-2">
