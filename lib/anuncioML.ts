@@ -18,7 +18,7 @@ export interface AnuncioML {
   descricao: string;
   atributos: AtributoML[];
   fotos: string[];
-  fonte: "api" | "pagina";
+  fonte: "api" | "pagina" | "texto";
 }
 
 export const MAX_FOTOS_ANUNCIO = 12;

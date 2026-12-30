@@ -8,6 +8,7 @@ import { usePaginacao } from "./usePaginacao";
 import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import { MAX_FOTOS } from "../../lib/imagensAnuncio";
 import type { AnuncioML } from "../../lib/anuncioML";
+import { anuncioDeTextoColado } from "../../lib/anuncioTextoColado";
 
 const reais = (n: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 export const fotoDoAnuncio = (u: string) => `/api/anuncio-ml?foto=${encodeURIComponent(u)}`;
@@ -16,13 +17,16 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
   /** identifica o produto pai (guarda o tamanho de página por tela) */
   id: string;
   iaConfigurada: boolean;
-  /** `link` só vem preenchido depois que o anúncio foi lido com sucesso; `fotos` = fotos escolhidas como base (vazio = nenhuma) */
-  aoMudar: (v: { link: string; fotos: string[] }) => void;
+  /** `link` só vem preenchido depois que o anúncio foi lido com sucesso; `texto` = página colada pelo usuário (quando o servidor não consegue ler o link); `fotos` = fotos escolhidas como base (vazio = nenhuma) */
+  aoMudar: (v: { link: string; texto?: string; fotos: string[] }) => void;
 }) {
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState("");
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
+  const [colando, setColando] = useState(false);
+  const [colado, setColado] = useState("");
+  const [erroColado, setErroColado] = useState("");
   const [anuncio, setAnuncio] = useState<AnuncioML | null>(null);
   const [usarFotos, setUsarFotos] = useState<boolean | null>(null);
   const [escolhidas, setEscolhidas] = useState<string[]>([]);
@@ -36,10 +40,18 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j?.erro || `Erro ${r.status}`);
       setAnuncio(j.anuncio); pagFotos.voltarAoInicio(); aoMudar({ link: j.anuncio.url, fotos: [] });
-    } catch (e: any) { setErro(e?.message || String(e)); }
+    } catch (e: any) { setErro(e?.message || String(e)); setColando(true); }
     setLendo(false);
   }
-  function limpar() { setTexto(""); setAnuncio(null); setErro(""); setUsarFotos(null); setEscolhidas([]); aoMudar({ link: "", fotos: [] }); }
+  /** Plano B: o Mercado Livre bloqueia o servidor, mas o navegador do usuário abre o anúncio; ele copia a página e cola aqui. */
+  function usarTextoColado() {
+    const link = /^https?:\/\//i.test(texto.trim()) ? texto.trim() : "";
+    const r = anuncioDeTextoColado(colado, link);
+    if (!r.anuncio) { setErroColado(r.erro); return; }
+    setErroColado(""); setErro(""); setUsarFotos(null); setEscolhidas([]); setAnuncio(r.anuncio); setColando(false);
+    aoMudar({ link, texto: r.anuncio.descricao, fotos: [] });
+  }
+  function limpar() { setTexto(""); setColado(""); setColando(false); setErroColado(""); setAnuncio(null); setErro(""); setUsarFotos(null); setEscolhidas([]); aoMudar({ link: "", fotos: [] }); }
 
   function escolher(sim: boolean) {
     setUsarFotos(sim);
@@ -65,10 +77,40 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
       <div className="flex flex-col sm:flex-row gap-2">
         <input type="url" data-ml-link value={texto} onChange={(e) => setTexto(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ler(); } }}
           placeholder="https://produto.mercadolivre.com.br/MLB-5633095397-..." className="flex-1 bg-[#1b1f38] text-sm text-white px-3 py-2 rounded-lg border border-gray-700 focus:border-purple-500 outline-none" />
-        <button type="button" data-ml-ler onClick={ler} disabled={lendo || !texto.trim()} className={`${botao} bg-purple-600 hover:bg-purple-500 text-white`}>{lendo ? "Lendo anúncio..." : anuncio ? "Ler de novo" : "Ler anúncio"}</button>
+        <button type="button" data-ml-ler onClick={ler} disabled={lendo || !texto.trim()} className={`${botao} bg-purple-600 hover:bg-purple-500 text-white`}>{lendo ? "Lendo anúncio..." : anuncio && anuncio.fonte !== "texto" ? "Ler de novo" : "Ler anúncio"}</button>
         <button type="button" data-ml-remover onClick={() => { limpar(); setAberto(false); }} className={`${botao} bg-gray-700 hover:bg-gray-600 text-white`}>Remover</button>
       </div>
-      {erro && <p data-ml-erro className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2">{erro}</p>}
+      {erro && (
+        <div data-ml-erro className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2 space-y-1">
+          <p className="font-semibold">Não consegui ler esse anúncio pelo servidor.</p>
+          <p className="text-rose-200/80">O Mercado Livre costuma bloquear a leitura automática. Sem problema: use o texto copiado do anúncio (passo a passo logo abaixo).</p>
+          <details className="text-rose-200/60"><summary className="cursor-pointer">Detalhe técnico</summary><p className="mt-1">{erro}</p></details>
+        </div>
+      )}
+      {!anuncio && (
+        <div className="space-y-2" data-ml-colar>
+          {!colando
+            ? <button type="button" data-ml-colar-abrir onClick={() => setColando(true)} className="text-xs text-purple-300 hover:text-purple-200 underline underline-offset-2 cursor-pointer">📋 Ou colar o texto copiado do anúncio</button>
+            : (
+              <div className="border border-purple-800/60 rounded-lg p-3 space-y-2 bg-[#1b1f38]/60">
+                <p className="text-xs font-semibold text-purple-200">Colar o texto do anúncio</p>
+                <ol className="text-xs text-gray-300 list-decimal pl-4 space-y-0.5">
+                  <li>Abra o anúncio no Mercado Livre (nesta ou em outra aba).</li>
+                  <li>Aperte <b>Ctrl+A</b> (seleciona a página toda) e <b>Ctrl+C</b> (copia).</li>
+                  <li>Cole aqui embaixo (<b>Ctrl+V</b>) e clique em “Usar este texto”.</li>
+                </ol>
+                <textarea data-ml-texto value={colado} onChange={(e) => { setColado(e.target.value); setErroColado(""); }} rows={6} placeholder="Cole aqui o texto da página do anúncio…"
+                  className="w-full bg-[#1b1f38] text-xs text-white px-3 py-2 rounded-lg border border-gray-700 focus:border-purple-500 outline-none resize-y" />
+                {erroColado && <p data-ml-erro-colado className="text-xs text-rose-300">{erroColado}</p>}
+                <div className="flex items-center gap-2">
+                  <button type="button" data-ml-usar-texto onClick={usarTextoColado} disabled={!colado.trim()} className={`${botao} bg-purple-600 hover:bg-purple-500 text-white`}>Usar este texto</button>
+                  <span className="text-xs text-gray-500">{colado.length ? `${colado.length.toLocaleString("pt-BR")} caracteres` : ""}</span>
+                </div>
+                <p className="text-xs text-gray-500">Quando o texto vem da página colada, as fotos do anúncio não ficam disponíveis (só a descrição é gerada).</p>
+              </div>
+            )}
+        </div>
+      )}
 
       {anuncio && (
         <div className="space-y-2" data-ml-anuncio>
@@ -77,7 +119,7 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar }: {
             <div className="min-w-0 text-xs text-gray-300 space-y-0.5">
               <p className="text-sm font-semibold text-white">{anuncio.titulo}</p>
               <p>{[anuncio.marca && `Marca: ${anuncio.marca}`, anuncio.preco != null && reais(anuncio.preco), anuncio.mlb_id].filter(Boolean).join(" · ")}</p>
-              <p className="text-gray-400">{anuncio.atributos.length} item(ns) na ficha técnica · {anuncio.fotos.length} foto(s) · {anuncio.descricao ? `descrição com ${anuncio.descricao.length} caracteres` : "sem descrição"}</p>
+              <p className="text-gray-400">{anuncio.fonte === "texto" ? "" : `${anuncio.atributos.length} item(ns) na ficha técnica · ${anuncio.fotos.length} foto(s) · `}{anuncio.fonte === "texto" ? `texto colado com ${anuncio.descricao.length.toLocaleString("pt-BR")} caracteres` : anuncio.descricao ? `descrição com ${anuncio.descricao.length} caracteres` : "sem descrição"}</p>
               {anuncio.fonte === "pagina" && <p className="text-amber-300">Li pela página do anúncio (a API do Mercado Livre não respondeu): pode haver menos detalhes.</p>}
               <p data-ml-resumo className="text-emerald-300">✓ Ao confirmar, a IA escreve a descrição deste produto com os dados do anúncio, no padrão da Best Fit (sem copiar frases). Título, SEO, medidas e categoria seguem como definido acima.</p>
             </div>

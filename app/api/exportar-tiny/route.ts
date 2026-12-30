@@ -7,6 +7,8 @@ import { normSkuPai } from "../../../lib/dimensoesPeso";
 import { limparDescricao } from "../../../lib/textoDescricao";
 import { conteudoPeloModelo, pedidoDescricaoDoModelo, pedidoDescricaoGenerica } from "../../../lib/comparacaoModelos";
 import { lerAnuncioML, pedidoDescricaoDoAnuncio } from "../../../lib/anuncioML";
+import { anuncioDeTextoColado } from "../../../lib/anuncioTextoColado";
+import { idDoAnuncio } from "../../../lib/concorrentes/mercadolivre/url";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,6 +92,8 @@ interface Escolha {
   usarIA?: boolean;
   /** link de um anúncio do Mercado Livre usado como fonte de dados para a IA escrever a descrição (as fotos do anúncio são tratadas só no navegador) */
   linkAnuncio?: string;
+  /** texto da página do anúncio colado pelo usuário (o Mercado Livre bloqueia a leitura pelo servidor); quando vem, o servidor não tenta ler o link */
+  textoAnuncio?: string;
 }
 
 function textoPadraoSemIA(nomePaiFormatado: string, marcaPai: string): string {
@@ -161,14 +165,20 @@ async function conteudoDoPai(
   linhas: string[] = []
 ): Promise<ConteudoPai> {
   const link = typeof escolha.linkAnuncio === "string" ? escolha.linkAnuncio.trim().slice(0, 500) : "";
-  // descrição já aprovada no histórico do SKU sempre vale; sem link, o caminho é o de sempre
-  if (!link || histSku?.resposta_ia) return conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, escolha, provedores, prazoFinal, linhas);
+  const textoColado = typeof escolha.textoAnuncio === "string" ? escolha.textoAnuncio.slice(0, 20000) : "";
+  // descrição já aprovada no histórico do SKU sempre vale; sem link nem texto, o caminho é o de sempre
+  if ((!link && !textoColado) || histSku?.resposta_ia) return conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, escolha, provedores, prazoFinal, linhas);
 
   let motivo = "";
   if (!provedores.length) motivo = `anúncio de referência: ${MOTIVO_SEM_CHAVE}`;
   else {
     try {
-      const anuncio = await lerAnuncioML(link);
+      let anuncio;
+      if (textoColado) {
+        const t = anuncioDeTextoColado(textoColado, link, idDoAnuncio(link) || "");
+        if (!t.anuncio) throw new Error(t.erro);
+        anuncio = t.anuncio;
+      } else anuncio = await lerAnuncioML(link);
       const modeloTexto = modelo && String(modelo.descricao_complementar || "").trim() ? limparDescricao(modelo.descricao_complementar) : "";
       const res = await gerarTexto(provedores, pedidoDescricaoDoAnuncio(anuncio, nomePaiFormatado, marcaPai, modeloTexto), { prazoFinal, maxTokens: MAX_TOKENS_DESCRICAO });
       if (res.texto) {
@@ -177,7 +187,7 @@ async function conteudoDoPai(
         return { ...base, descricao: limparDescricao(res.texto), fonte: "anuncio-ia", provedorIA: res.provedor || undefined, modeloSemIA: false, motivoIA: undefined };
       }
       motivo = `anúncio de referência: a IA devolveu uma resposta vazia. ${resumirFalhas(res.falhas)}`.trim();
-    } catch (e: any) { motivo = `anúncio de referência (${link.slice(0, 80)}): ${e?.message || e}`; }
+    } catch (e: any) { motivo = `anúncio de referência (${link ? link.slice(0, 80) : "texto colado"}): ${e?.message || e}`; }
   }
   // não deu para usar o anúncio: segue como se não houvesse link e avisa por quê
   const base = await conteudoDoPaiBase(nomePaiFormatado, marcaPai, histSku, modelo, escolha, provedores, prazoFinal, linhas);
