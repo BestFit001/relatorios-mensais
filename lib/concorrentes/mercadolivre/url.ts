@@ -78,6 +78,18 @@ export function normalizarUrlAnuncio(bruta: string): { url: string; mlb_id: stri
   return { url: limpa, mlb_id };
 }
 
+/**
+ * Link de "produto do usuário" (…/slug/up/MLBU123456789), formato novo das páginas do ML: o código tem um U depois de MLB e não serve na API de itens.
+ * Só valida domínio/https e devolve o link limpo; devolve null se o link não for desse formato (aí vale normalizarUrlAnuncio).
+ */
+export function normalizarUrlProdutoUsuario(bruta: string): { url: string; mlb_id: string } | null {
+  let u: URL;
+  try { u = analisar(bruta); } catch { return null; }
+  const m = /\/up\/(MLBU-?\d{6,})/i.exec(u.pathname) || /(MLBU\d{6,})/i.exec(u.pathname);
+  if (!m) return null;
+  return { url: `${u.protocol}//${u.hostname}${u.pathname}`, mlb_id: m[1].replace("-", "").toUpperCase() };
+}
+
 /** Página pública de um anúncio a partir do id (o Mercado Livre redireciona para o endereço com o título). */
 export function urlCanonicaDoAnuncio(mlb_id: string): string {
   return `https://produto.mercadolivre.com.br/MLB-${mlb_id.replace(/^MLB-?/i, "")}`;

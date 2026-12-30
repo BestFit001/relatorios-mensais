@@ -33,7 +33,8 @@ export async function POST(req: Request) {
       const anuncio = await lerAnuncioML(corpo.url);
       return NextResponse.json({ anuncio, medidas: medidasDoAnuncio(anuncio.atributos) });
     } catch (e: any) {
-      return NextResponse.json({ erro: e?.message || "Não consegui ler o anúncio." }, { status: e instanceof ErroValidacao ? 400 : 502 });
+      const invalido = e instanceof ErroValidacao;
+      return NextResponse.json({ erro: e?.message || "Não consegui ler o anúncio.", bloqueio: !invalido }, { status: invalido ? 400 : 502 });
     }
   }
 

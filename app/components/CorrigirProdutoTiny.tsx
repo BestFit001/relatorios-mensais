@@ -13,6 +13,7 @@ import { OPCOES_PAGINA, paginar } from "../../lib/cadastroCanais";
 import type { AnuncioML } from "../../lib/anuncioML";
 import { anuncioDeTextoColado } from "../../lib/anuncioTextoColado";
 import ColarTextoAnuncio from "./ColarTextoAnuncio";
+import ErroLeituraAnuncio from "./ErroLeituraAnuncio";
 import Paginacao from "./Paginacao";
 import { usePaginacao } from "./usePaginacao";
 import { fotoDoAnuncio } from "./AnuncioReferenciaPai";
@@ -51,6 +52,7 @@ export default function CorrigirProdutoTiny() {
   const [lendoLink, setLendoLink] = useState(false);
   const [anuncio, setAnuncio] = useState<AnuncioML | null>(null);
   const [erroLink, setErroLink] = useState("");
+  const [bloqueioLink, setBloqueioLink] = useState(false);
   const [textoColado, setTextoColado] = useState("");   // página do anúncio colada (plano B quando o servidor não consegue ler o link)
   const [fotosML, setFotosML] = useState<string[]>([]);
   const pagFotos = usePaginacao("correcao_produto_fotos", 10);
@@ -102,13 +104,13 @@ export default function CorrigirProdutoTiny() {
 
   async function lerLink() {
     if (!link.trim() || lendoLink) return;
-    setLendoLink(true); setErroLink(""); setAnuncio(null); setFotosML([]); setTextoColado("");
+    setLendoLink(true); setErroLink(""); setBloqueioLink(false); setAnuncio(null); setFotosML([]); setTextoColado("");
     try {
       const r = await fetch("/api/anuncio-ml", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "ler", url: link.trim() }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.erro || `Erro ${r.status}`);
+      if (!r.ok) throw Object.assign(new Error(j?.erro || `Erro ${r.status}`), { bloqueio: j?.bloqueio !== false });
       setAnuncio(j.anuncio); pagFotos.voltarAoInicio();
-    } catch (e: any) { setErroLink(String(e?.message || e)); }
+    } catch (e: any) { setErroLink(String(e?.message || e)); setBloqueioLink(e?.bloqueio !== false); }
     setLendoLink(false);
   }
   function usarTextoColado(colado: string): string | null {
@@ -275,13 +277,7 @@ export default function CorrigirProdutoTiny() {
               <button type="button" data-cp-ler-link onClick={lerLink} disabled={lendoLink || !link.trim()} className={`${botao} bg-purple-600 text-white hover:bg-purple-500`}>{lendoLink ? "Lendo anúncio..." : "Ler anúncio"}</button>
               {anuncio && <button type="button" onClick={() => { setAnuncio(null); setLink(""); setFotosML([]); setTextoColado(""); }} className={`${botao} bg-slate-800 text-slate-200 hover:bg-slate-700`}>Remover</button>}
             </div>
-            {erroLink && (
-              <div data-cp-erro-link className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2 space-y-1">
-                <p className="font-semibold">Não consegui ler esse anúncio pelo servidor.</p>
-                <p className="text-rose-200/80">O Mercado Livre costuma bloquear a leitura automática. Sem problema: use o texto copiado do anúncio (passo a passo logo abaixo).</p>
-                <details className="text-rose-200/60"><summary className="cursor-pointer">Detalhe técnico</summary><p className="mt-1">{erroLink}</p></details>
-              </div>
-            )}
+            {erroLink && <ErroLeituraAnuncio erro={erroLink} bloqueio={bloqueioLink} atributo="data-cp-erro-link" />}
             {!anuncio && <ColarTextoAnuncio prefixo="cpa" aberto={!!erroLink} onUsar={usarTextoColado} />}
             {anuncio && (
               <div data-cp-anuncio className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex gap-3">

@@ -10,6 +10,7 @@ import { MAX_FOTOS } from "../../lib/imagensAnuncio";
 import type { AnuncioML } from "../../lib/anuncioML";
 import { anuncioDeTextoColado } from "../../lib/anuncioTextoColado";
 import ColarTextoAnuncio from "./ColarTextoAnuncio";
+import ErroLeituraAnuncio from "./ErroLeituraAnuncio";
 
 const reais = (n: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 export const fotoDoAnuncio = (u: string) => `/api/anuncio-ml?foto=${encodeURIComponent(u)}`;
@@ -27,6 +28,7 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar, semFo
   const [texto, setTexto] = useState("");
   const [lendo, setLendo] = useState(false);
   const [erro, setErro] = useState("");
+  const [bloqueio, setBloqueio] = useState(false);   // true = o ML barrou o servidor; false = link que o app não reconhece
   const [colando, setColando] = useState(false);
   const [anuncio, setAnuncio] = useState<AnuncioML | null>(null);
   const [usarFotos, setUsarFotos] = useState<boolean | null>(null);
@@ -35,13 +37,13 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar, semFo
 
   async function ler() {
     if (!texto.trim() || lendo) return;
-    setLendo(true); setErro(""); setUsarFotos(null); setEscolhidas([]); setAnuncio(null); aoMudar({ link: "", fotos: [] });
+    setLendo(true); setErro(""); setBloqueio(false); setUsarFotos(null); setEscolhidas([]); setAnuncio(null); aoMudar({ link: "", fotos: [] });
     try {
       const r = await fetch("/api/anuncio-ml", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "ler", url: texto.trim() }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.erro || `Erro ${r.status}`);
+      if (!r.ok) throw Object.assign(new Error(j?.erro || `Erro ${r.status}`), { bloqueio: j?.bloqueio !== false });
       setAnuncio(j.anuncio); pagFotos.voltarAoInicio(); aoMudar({ link: j.anuncio.url, fotos: [] });
-    } catch (e: any) { setErro(e?.message || String(e)); setColando(true); }
+    } catch (e: any) { setErro(e?.message || String(e)); setBloqueio(e?.bloqueio !== false); setColando(true); }
     setLendo(false);
   }
   /** Plano B: o Mercado Livre bloqueia o servidor, mas o navegador do usuário abre o anúncio; ele copia a página e cola aqui. */
@@ -82,13 +84,7 @@ export default function AnuncioReferenciaPai({ id, iaConfigurada, aoMudar, semFo
         <button type="button" data-ml-ler onClick={ler} disabled={lendo || !texto.trim()} className={`${botao} bg-purple-600 hover:bg-purple-500 text-white`}>{lendo ? "Lendo anúncio..." : anuncio && anuncio.fonte !== "texto" ? "Ler de novo" : "Ler anúncio"}</button>
         <button type="button" data-ml-remover onClick={() => { limpar(); setAberto(false); }} className={`${botao} bg-gray-700 hover:bg-gray-600 text-white`}>Remover</button>
       </div>
-      {erro && (
-        <div data-ml-erro className="text-xs text-rose-300 bg-rose-950/40 border border-rose-900 rounded-lg px-3 py-2 space-y-1">
-          <p className="font-semibold">Não consegui ler esse anúncio pelo servidor.</p>
-          <p className="text-rose-200/80">O Mercado Livre costuma bloquear a leitura automática. Sem problema: use o texto copiado do anúncio (passo a passo logo abaixo).</p>
-          <details className="text-rose-200/60"><summary className="cursor-pointer">Detalhe técnico</summary><p className="mt-1">{erro}</p></details>
-        </div>
-      )}
+      {erro && <ErroLeituraAnuncio erro={erro} bloqueio={bloqueio} atributo="data-ml-erro" />}
       {!anuncio && <ColarTextoAnuncio prefixo="ml" aberto={colando} onUsar={usarTextoColado} />}
 
       {anuncio && (

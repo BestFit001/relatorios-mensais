@@ -4,7 +4,7 @@
 import * as cheerio from "cheerio";
 import { ErroValidacao } from "./concorrentes/tipos";
 import { INSTRUCAO_FORMATO_DESCRICAO } from "./textoDescricao";
-import { normalizarUrlAnuncio } from "./concorrentes/mercadolivre/url";
+import { normalizarUrlAnuncio, normalizarUrlProdutoUsuario } from "./concorrentes/mercadolivre/url";
 import { apiGet, baixarHtml } from "./concorrentes/mercadolivre/fontes";
 
 export interface AtributoML { nome: string; valor: string }
@@ -151,10 +151,12 @@ export function anuncioDaPagina(html: string, url: string, mlb_id: string): Anun
 export async function lerAnuncioML(linkBruto: unknown): Promise<AnuncioML> {
   const bruto = String(linkBruto ?? "").trim();
   if (!bruto) throw new ErroValidacao("Cole o link do anúncio do Mercado Livre.");
-  const { url, mlb_id } = normalizarUrlAnuncio(bruto);
+  // link novo "…/up/MLBU…" (produto do usuário): não tem id de item para a API, só a página
+  const produtoUsuario = normalizarUrlProdutoUsuario(bruto);
+  const { url, mlb_id } = produtoUsuario ?? normalizarUrlAnuncio(bruto);
   const motivos: string[] = [];
 
-  try {
+  if (!produtoUsuario) try {
     const item = await apiGet(`/items/${mlb_id}`);
     let descricao: unknown = "";
     try { descricao = await apiGet(`/items/${mlb_id}/description`); } catch { /* anúncio sem descrição ou API recusou só essa parte */ }
